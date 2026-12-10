@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareVersions, formatVersion, parseVersion } from "../src/semver.js";
+import { compareVersions, formatVersion, parseExactVersion, parseVersion } from "../src/semver.js";
 
 function v(text: string) {
   const version = parseVersion(text);
@@ -31,7 +31,26 @@ describe("compareVersions", () => {
     ["1.0.0-dev", "1.0.0", -1],
     ["1.0.0", "1.0.0-dev", 1],
     ["1.0.0-alpha", "1.0.0-beta", -1],
+    // Prerelease identifiers compare one by one, numbers numerically (semver 2.0.0, rule 11).
+    ["1.0.0-beta.9", "1.0.0-beta.10", -1],
+    ["1.0.0-beta.10", "1.0.0-beta.9", 1],
+    ["1.0.0-rc.2", "1.0.0-rc.11", -1],
+    ["1.0.0-1", "1.0.0-alpha", -1],
+    ["1.0.0-alpha", "1.0.0-alpha.1", -1],
+    ["1.0.0-alpha.1", "1.0.0-alpha.beta", -1],
+    ["1.0.0-beta.11", "1.0.0-rc.1", -1],
+    ["1.0.0-beta.2", "1.0.0-beta.2", 0],
   ])("%s vs %s", (a, b, sign) => {
     expect(Math.sign(compareVersions(v(a), v(b)))).toBe(sign);
+  });
+});
+
+describe("parseExactVersion", () => {
+  it.each(["1.2.3", "0.1.0-beta.10", "1.0.0-x-y.1"])("accepts %s", (text) => {
+    expect(formatVersion(parseExactVersion(text) ?? v("0.0.0"))).toBe(text);
+  });
+
+  it.each(["v1.2.3", "1.2", "1.2.3 ", "1.2.3-", "1.2.3-beta..1", "1.2.3; rm -rf /", ""])("refuses %j", (text) => {
+    expect(parseExactVersion(text)).toBeUndefined();
   });
 });

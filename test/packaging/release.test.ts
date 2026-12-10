@@ -74,6 +74,13 @@ describe("release check", () => {
     expect(result.output).toContain("0.1.0 → 0.2.0");
   });
 
+  it("orders numeric prerelease identifiers numerically: beta.10 follows beta.9", () => {
+    const result = run(repo("0.0.0-dev", "1.0.0-beta.9"), "check", "1.0.0-beta.10");
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("1.0.0-beta.9 → 1.0.0-beta.10");
+    expect(run(repo("0.0.0-dev", "1.0.0-beta.10"), "check", "1.0.0-beta.9").code).toBe(1);
+  });
+
   it.each(["0.1.0", "0.0.9", "0.1.0-beta.1"])("refuses %s after 0.1.0", (version) => {
     const result = run(repo("0.0.0-dev", "0.1.0"), "check", version);
     expect(result.code).toBe(1);

@@ -6,23 +6,10 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+// Node 22.18+ loads TypeScript directly; this is the same comparison `hum doctor` uses.
+import { compareVersions, parseExactVersion } from "../src/semver.ts";
 
 const MANIFESTS = ["plugin/package.json", "plugin/.claude-plugin/plugin.json"];
-const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
-
-function parse(version) {
-  const match = SEMVER.exec(version);
-  if (!match) return undefined;
-  return { core: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] };
-}
-
-function greater(a, b) {
-  for (let i = 0; i < 3; i++) if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i];
-  if (a.pre === b.pre) return false;
-  if (a.pre === undefined) return true;
-  if (b.pre === undefined) return false;
-  return a.pre > b.pre;
-}
 
 function git(...args) {
   try {
@@ -41,7 +28,7 @@ const [action, version] = process.argv.slice(2);
 if (!["check", "set"].includes(action ?? "") || !version) {
   fail("usage: node tools/release.mjs check|set <version>");
 }
-const next = parse(version);
+const next = parseExactVersion(version);
 if (!next) fail(`"${version}" is not a version like 1.2.3 or 1.2.3-beta.1`);
 
 if (action === "check") {
@@ -49,8 +36,8 @@ if (action === "check") {
   const released = git("show", "origin/release:plugin/package.json");
   if (released) {
     const current = JSON.parse(released).version;
-    const last = parse(current);
-    if (last && !greater(next, last)) fail(`${version} is not higher than the last release, ${current}`);
+    const last = parseExactVersion(current);
+    if (last && compareVersions(next, last) <= 0) fail(`${version} is not higher than the last release, ${current}`);
     console.log(`release: ${current} → ${version}`);
   } else {
     console.log(`release: first release, ${version}`);

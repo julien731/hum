@@ -93,6 +93,11 @@ describe("hum doctor", () => {
     expect(text).toContain("1 problem found.");
   });
 
+  it("sees beta.10 as newer than beta.9", async () => {
+    const { text } = await report(env({ hum: "1.0.0-beta.9", latest: { kind: "found", version: "1.0.0-beta.10" } }));
+    expect(text).toContain("! Hum 1.0.0-beta.9: version 1.0.0-beta.10 is available");
+  });
+
   it("lists every tool's update command when no tool is installed", async () => {
     const { text } = await report(env({ tools: {}, latest: { kind: "found", version: "2.0.0" } }));
     expect(text).toContain("codex plugin marketplace upgrade hum");
