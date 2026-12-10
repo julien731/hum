@@ -12,3 +12,8 @@ Hum is a framework for building software with AI agents. It is pre-alpha. Read [
 
 - TypeScript on Node for the `hum` CLI.
 - Workflows are written once as Agent Skills (`SKILL.md`) and installed into each tool through its plugin system.
+
+## Where things go
+
+- `hum/` holds Hum's own specs and plans. Read the relevant spec and plan before working on a milestone. The current one is [M1](hum/specs/m1-data-model/plan.md).
+- Never put skills or agents in `.claude/`, `.agents/`, `.codex/` or `.opencode/`. Agent tools load those folders automatically, so contributors would run Hum's unreleased workflows by accident.
