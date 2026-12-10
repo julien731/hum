@@ -60,7 +60,11 @@ describe("evidence", () => {
   });
 
   it.each([
-    ["the marker is gone", (t: string) => t.replace(/<!--.*-->/, ""), "has no Hum evidence marker"],
+    [
+      "the marker is gone",
+      (t: string) => t.replace("<!-- hum:evidence item=SL-2 -->", ""),
+      "has no Hum evidence marker",
+    ],
     ["a section was deleted", (t: string) => t.replace("## Proof", "## Testing"), 'missing "## Proof"'],
     ["the risk level is unknown", (t: string) => t.replace("**Level:** low", "**Level:** tiny"), "must start with"],
     ["the risk level is gone", (t: string) => t.replace("**Level:** low\n\n", ""), "must start with"],
