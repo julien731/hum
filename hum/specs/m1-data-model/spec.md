@@ -2,7 +2,7 @@
 id: m1-data-model
 key: M1
 title: Data model, control room and packaging
-status: draft
+status: approved
 ---
 
 # M1: Data model, control room and packaging
