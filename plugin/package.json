@@ -1,0 +1,28 @@
+{
+  "name": "@julien731/hum",
+  "version": "0.0.0-dev",
+  "description": "Plan, build, review and verify software with AI agents.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://github.com/julien731/hum",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/julien731/hum.git",
+    "directory": "plugin"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "hum": "scripts/hum.js"
+  },
+  "exports": {
+    "./server": "./opencode/server.js"
+  },
+  "files": [
+    ".claude-plugin/",
+    "opencode/",
+    "scripts/hum.js",
+    "skills/"
+  ]
+}
