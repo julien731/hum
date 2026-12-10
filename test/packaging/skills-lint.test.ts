@@ -3,6 +3,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { ROLES } from "../../src/model/roles.js";
 import { pluginRoot } from "../helpers.js";
 
 const skillsDir = join(pluginRoot, "skills");
@@ -23,12 +25,23 @@ function frontmatter(text: string): Map<string, string> {
   return fields;
 }
 
+/** The role a skill declares in `metadata.hum-role` (M1-2 AC-6), or undefined. */
+function declaredRole(text: string): unknown {
+  const yaml = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? "";
+  return (parse(yaml) as { metadata?: Record<string, unknown> } | null)?.metadata?.["hum-role"];
+}
+
 // Paths a skill gives the model, relative to the skill's folder: `<skill folder>/../../scripts/hum.js`.
 const CLI_PATH = /<skill folder>\/([^\s`]+)/g;
 
 describe("skills", () => {
   it("there is at least one skill", () => {
     expect(skills.length).toBeGreaterThan(0);
+  });
+
+  it("reads the role a skill declares", () => {
+    expect(declaredRole("---\nname: x\nmetadata:\n  hum-role: fast-cheap\n---\n")).toBe("fast-cheap");
+    expect(declaredRole("---\nname: x\n---\n")).toBeUndefined();
   });
 
   describe.each(skills)("$folder", ({ folder, path, text }) => {
@@ -43,6 +56,11 @@ describe("skills", () => {
       expect(fields.get("name")).toBe(folder);
       expect(fields.get("description")?.length ?? 0).toBeGreaterThan(20);
       expect(folder).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    });
+
+    it("declares a known role, if it declares one", () => {
+      const role = declaredRole(text);
+      if (role !== undefined) expect(ROLES).toContain(role);
     });
 
     it("doesn't rely on features only one tool has", () => {

@@ -1,0 +1,14 @@
+# A made-up project: a recipe box app.
+control_room:
+  adapter: github
+  repository: example-org/recipe-box
+trust:
+  allow: [sam-cook]
+roles:
+  strong-reasoning:
+    claude-code: opus
+    codex: gpt-5.5
+    opencode: anthropic/claude-opus-5-5
+  fast-cheap:
+    claude-code: haiku
+    codex: gpt-5.5-mini

@@ -1,0 +1,199 @@
+import { z } from "zod";
+import {
+  DOCUMENT_STATUSES,
+  type Entry,
+  ITEM_TYPES,
+  type ItemType,
+  type Plan,
+  SHARED_FILE_RULES,
+  type WorkItem,
+} from "../model/documents.js";
+import { dependencyCycles, unknownDependencies } from "../model/graph.js";
+import { type Line, matchIdEntry, readMarkdown } from "./markdown.js";
+import { duplicateIds, type Parsed } from "./spec.js";
+import { checkSchema, parseLocatedYaml } from "./yaml.js";
+
+export const PlanFrontmatterSchema = z.strictObject({
+  spec: z.string().min(1),
+  status: z.enum(DOCUMENT_STATUSES),
+  // Reasons are checked separately, with a clearer message than a schema error.
+  shared_files: z
+    .array(z.strictObject({ path: z.string().min(1), rule: z.enum(SHARED_FILE_RULES), reason: z.string().optional() }))
+    .default([]),
+});
+
+export const ItemBlockSchema = z.strictObject({
+  id: z.string().min(1),
+  // The type and dependency reasons are checked separately, with clearer messages.
+  type: z.string(),
+  depends_on: z.array(z.strictObject({ item: z.string().min(1), reason: z.string().optional() })).default([]),
+  footprint: z
+    .strictObject({ areas: z.array(z.string()).default([]), paths: z.array(z.string()).default([]) })
+    .default({ areas: [], paths: [] }),
+});
+
+const ITEM_HEADING = /^## ([A-Z][A-Z0-9]*-\d+): (.+)$/;
+
+interface ItemSection {
+  headingId: string;
+  title: string;
+  line: number;
+  yaml?: { text: string; firstLine: number };
+  criteria: Entry[];
+  tests: string[];
+  /** Top-level list items under "Acceptance criteria" that have no ID. */
+  unnumbered: number[];
+}
+
+function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection[] } {
+  const decisions: Entry[] = [];
+  const sections: ItemSection[] = [];
+  let section: ItemSection | undefined;
+  let mode: "none" | "criteria" | "tests" = "none";
+  let yamlLines: string[] | undefined;
+
+  for (const line of body) {
+    if (section && yamlLines !== undefined) {
+      if (/^\s*(```|~~~)\s*$/.test(line.text)) {
+        section.yaml = { text: yamlLines.join("\n"), firstLine: line.number - yamlLines.length };
+        yamlLines = undefined;
+      } else {
+        yamlLines.push(line.text);
+      }
+      continue;
+    }
+    if (line.inFence) {
+      // The first code block of an item section, if it's YAML, holds the item's data.
+      if (section && !section.yaml && /^\s*(```|~~~)ya?ml\s*$/.test(line.text)) yamlLines = [];
+      continue;
+    }
+    if (line.text.startsWith("## ")) {
+      const heading = ITEM_HEADING.exec(line.text);
+      section = heading
+        ? {
+            headingId: heading[1] ?? "",
+            title: (heading[2] ?? "").trim(),
+            line: line.number,
+            criteria: [],
+            tests: [],
+            unnumbered: [],
+          }
+        : undefined;
+      if (section) sections.push(section);
+      mode = "none";
+      continue;
+    }
+    if (!section) {
+      const decision = matchIdEntry(line, "TD-\\d+");
+      if (decision) decisions.push(decision);
+      continue;
+    }
+    if (/^\*\*Acceptance criteria\*\*\s*$/i.test(line.text)) mode = "criteria";
+    else if (/^\*\*Tests\*\*\s*$/i.test(line.text)) mode = "tests";
+    else if (/^\*\*[^*]+\*\*\s*$/.test(line.text)) mode = "none";
+    else if (mode === "criteria" && line.text.startsWith("- ")) {
+      const criterion = matchIdEntry(line, "AC-\\d+");
+      if (criterion) section.criteria.push(criterion);
+      else section.unnumbered.push(line.number);
+    } else if (mode === "tests" && line.text.startsWith("- ")) {
+      section.tests.push(line.text.slice(2).trim());
+    }
+  }
+  return { decisions, sections };
+}
+
+export function parsePlan(text: string, file: string): Parsed<Plan> {
+  const markdown = readMarkdown(text);
+  if (markdown.frontmatter === undefined) {
+    return {
+      value: undefined,
+      diagnostics: [{ file, line: 1, message: "A plan starts with frontmatter between `---` lines" }],
+    };
+  }
+  const located = parseLocatedYaml(markdown.frontmatter, file, markdown.frontmatterLine);
+  const { value: front, diagnostics } = checkSchema(located, PlanFrontmatterSchema, file, "Frontmatter");
+  const at = (line: number, message: string) => diagnostics.push({ file, line, message });
+
+  for (const [index, rule] of (front?.shared_files ?? []).entries()) {
+    if (!rule.reason?.trim())
+      at(located.lineOf(["shared_files", index]), `Shared-file rule for "${rule.path}" has no reason`);
+  }
+
+  const { decisions, sections } = readSections(markdown.body);
+  diagnostics.push(...duplicateIds(decisions, file, "technical decision"));
+
+  const items: WorkItem[] = [];
+  for (const section of sections) {
+    const label = section.headingId;
+    if (!section.yaml) {
+      at(section.line, `${label} has no \`yaml\` block with its id, type, dependencies and footprint`);
+      continue;
+    }
+    const block = parseLocatedYaml(section.yaml.text, file, section.yaml.firstLine);
+    const { value: data, diagnostics: blockProblems } = checkSchema(block, ItemBlockSchema, file, label);
+    diagnostics.push(...blockProblems);
+    if (!data) continue;
+
+    if (data.id !== section.headingId) {
+      at(block.lineOf(["id"]), `The heading says ${section.headingId} but the block says id: ${data.id}`);
+    }
+    if (!(ITEM_TYPES as readonly string[]).includes(data.type)) {
+      at(block.lineOf(["type"]), `${label} has unknown type "${data.type}" (expected ${ITEM_TYPES.join(" or ")})`);
+    }
+    const dependsOn = data.depends_on.map((dep, index) => ({
+      item: dep.item,
+      reason: dep.reason?.trim() ?? "",
+      line: block.lineOf(["depends_on", index]),
+    }));
+    for (const dep of dependsOn) {
+      if (!dep.reason) at(dep.line, `${label}'s dependency on ${dep.item} has no reason`);
+    }
+    if (data.footprint.areas.length === 0 && data.footprint.paths.length === 0) {
+      at(block.lineOf(["footprint"]), `${label} has an empty footprint: list at least one area or path`);
+    }
+    if (section.criteria.length === 0) at(section.line, `${label} has no acceptance criteria`);
+    for (const line of section.unnumbered) {
+      at(line, `${label} has an acceptance criterion without an ID (\`- **AC-1.** …\`)`);
+    }
+    diagnostics.push(...duplicateIds(section.criteria, file, `acceptance criterion in ${label}:`));
+    if (section.tests.length === 0) at(section.line, `${label} has no tests: add a **Tests** list`);
+
+    items.push({
+      id: data.id,
+      title: section.title,
+      type: data.type as ItemType,
+      dependsOn,
+      footprint: data.footprint,
+      criteria: section.criteria,
+      tests: section.tests,
+      line: section.line,
+    });
+  }
+
+  diagnostics.push(...duplicateIds(items, file, "work item"));
+  const lineOfItem = new Map(items.map((item) => [item.id, item]));
+  for (const { item, dependency } of unknownDependencies(items)) {
+    const dep = lineOfItem.get(item)?.dependsOn.find((d) => d.item === dependency);
+    at(dep?.line ?? 1, `${item} depends on unknown item ${dependency}`);
+  }
+  for (const cycle of dependencyCycles(items)) {
+    at(lineOfItem.get(cycle[0] ?? "")?.line ?? 1, `Dependency cycle: ${cycle.join(" → ")}`);
+  }
+
+  if (!front) return { value: undefined, diagnostics };
+  return {
+    value: {
+      file,
+      spec: front.spec,
+      status: front.status,
+      sharedFiles: front.shared_files.map((rule) => ({
+        path: rule.path,
+        rule: rule.rule,
+        reason: rule.reason?.trim() ?? "",
+      })),
+      decisions,
+      items,
+    },
+    diagnostics,
+  };
+}

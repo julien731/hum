@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { dependencyCycles, topologicalOrder, unknownDependencies } from "../../src/model/graph.js";
+
+/** Builds items from `{ A: ["B"] }`, meaning A depends on B. */
+function items(graph: Record<string, string[]>) {
+  return Object.entries(graph).map(([id, deps]) => ({
+    id,
+    dependsOn: deps.map((item) => ({ item, reason: "r", line: 1 })),
+  }));
+}
+
+describe("dependency graph", () => {
+  it("orders a diamond so each item follows its dependencies", () => {
+    // D depends on B and C, which both depend on A.
+    const diamond = items({ D: ["B", "C"], C: ["A"], B: ["A"], A: [] });
+    expect(dependencyCycles(diamond)).toEqual([]);
+    expect(topologicalOrder(diamond)).toEqual(["A", "C", "B", "D"]);
+  });
+
+  it("keeps the plan's order among items that are free to go", () => {
+    expect(topologicalOrder(items({ A: [], B: [], C: ["A"] }))).toEqual(["A", "B", "C"]);
+  });
+
+  it("finds unknown dependencies and ignores them when ordering", () => {
+    const graph = items({ A: ["Z"], B: ["A", "Y"] });
+    expect(unknownDependencies(graph)).toEqual([
+      { item: "A", dependency: "Z" },
+      { item: "B", dependency: "Y" },
+    ]);
+    expect(topologicalOrder(graph)).toEqual(["A", "B"]);
+  });
+
+  it("reports each cycle once, starting from the earliest item in the plan", () => {
+    const graph = items({ A: ["C"], B: ["A"], C: ["B"], D: ["D"], E: [] });
+    expect(dependencyCycles(graph)).toEqual([
+      ["A", "C", "B", "A"],
+      ["D", "D"],
+    ]);
+    expect(topologicalOrder(graph)).toBeUndefined();
+  });
+
+  it("finds a cycle reached from an item outside it", () => {
+    expect(dependencyCycles(items({ A: ["B"], B: ["C"], C: ["B"] }))).toEqual([["B", "C", "B"]]);
+  });
+});

@@ -1,0 +1,7 @@
+{
+  "title": "Clearing an empty list shows an error",
+  "description": "Found while building SL-2: clearing a list with no ticked items returns a 500.",
+  "foundIn": "SL-2",
+  "filedBy": "2026-12-01-shopping-list",
+  "status": "candidate"
+}
