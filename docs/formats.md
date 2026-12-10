@@ -122,6 +122,7 @@ footprint:
 - an item with no acceptance criteria, no tests, an empty footprint or an unknown type;
 - a shared file with no reason;
 - an item whose ID doesn't start with the spec's key.
+- a heading that looks like a work item but isn't written as `## <ID>: <title>`, which would otherwise drop the item.
 
 ### Lifecycle of a work item
 

@@ -149,6 +149,30 @@ describe("parsing edge cases", () => {
     ]);
   });
 
+  it.each([
+    ["a lowercase ID", "## x-2: Second"],
+    ["a missing colon", "## X-2 Second"],
+    ["the wrong heading level", "### X-2: Second"],
+    ["no ID at all, but an item's yaml block", "## Second item"],
+  ])("reports a work-item heading with %s instead of skipping the item", (_, heading) => {
+    const item = (head: string, id: string) =>
+      `${head}\n\`\`\`yaml\nid: ${id}\ntype: build\nfootprint: { areas: [a] }\n\`\`\`\n**Acceptance criteria**\n- **AC-1.** A.\n**Tests**\n- T.\n`;
+    const text = `---\nstatus: draft\n---\n${item("## X-1: First", "X-1")}${item(heading, "X-2")}`;
+    expect(parsePlan(text, "p.md", "x").diagnostics).toEqual([
+      { file: "p.md", line: 14, message: expect.stringMatching(/^This looks like a work item/) },
+    ]);
+  });
+
+  it("reports acceptance criteria under a heading that isn't an item's", () => {
+    const text = "---\nstatus: draft\n---\n## Next steps\n**Acceptance criteria**\n- **AC-1.** A.\n";
+    expect(parsePlan(text, "p.md", "x").diagnostics.map((d) => d.line)).toEqual([4]);
+  });
+
+  it("leaves ordinary sections alone", () => {
+    const text = "---\nstatus: draft\n---\n## Rollout\n\nShip SL-1 first.\n\n### Notes on X-1\n\n```json\n{}\n```\n";
+    expect(parsePlan(text, "p.md", "x").diagnostics).toEqual([]);
+  });
+
   it("reports an item without tests", () => {
     const text =
       "---\nstatus: draft\n---\n## X-1: A\n```yaml\nid: X-1\ntype: build\nfootprint: { paths: [a] }\n```\n**Acceptance criteria**\n- **AC-1.** A.\n";

@@ -32,6 +32,8 @@ export const ItemBlockSchema = z.strictObject({
 });
 
 const ITEM_HEADING = /^## ([A-Z][A-Z0-9]*-\d+): (.+)$/;
+/** Any heading that starts with something like an item ID, whatever its level, case or punctuation. */
+const ITEM_LIKE_HEADING = /^#{1,6}\s*[A-Za-z][A-Za-z0-9]*-\d+\b/;
 
 interface ItemSection {
   headingId: string;
@@ -44,10 +46,17 @@ interface ItemSection {
   unnumbered: number[];
 }
 
-function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection[] } {
+/**
+ * Splits a plan's body into item sections. Also returns the lines of headings that look like work
+ * items but aren't written as `## <ID>: <title>`: skipping them quietly would drop planned work.
+ */
+function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection[]; malformed: number[] } {
   const decisions: Entry[] = [];
   const sections: ItemSection[] = [];
+  const malformed = new Set<number>();
   let section: ItemSection | undefined;
+  /** The `##` section being read when it isn't an item section. */
+  let other: { line: number } | undefined;
   let mode: "none" | "criteria" | "tests" = "none";
   let yamlLines: string[] | undefined;
 
@@ -64,11 +73,23 @@ function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection
     if (line.inFence) {
       // The first YAML code block of an item section holds the item's data.
       const info = line.fence?.kind === "open" ? line.fence.info : undefined;
-      if (section && !section.yaml && info !== undefined && /^ya?ml\b/.test(info)) yamlLines = [];
+      const isYaml = info !== undefined && /^ya?ml\b/.test(info);
+      if (section && !section.yaml && isYaml) yamlLines = [];
+      // Outside an item, a YAML block under a `##` heading is an item whose heading is wrong.
+      if (other && isYaml) malformed.add(other.line);
+      continue;
+    }
+    if (ITEM_LIKE_HEADING.test(line.text) && !ITEM_HEADING.test(line.text)) {
+      // Ends the item before it too, so its content isn't read as part of that item.
+      malformed.add(line.number);
+      section = undefined;
+      other = { line: line.number };
+      mode = "none";
       continue;
     }
     if (line.text.startsWith("## ")) {
       const heading = ITEM_HEADING.exec(line.text);
+      other = heading ? undefined : { line: line.number };
       section = heading
         ? {
             headingId: heading[1] ?? "",
@@ -86,6 +107,7 @@ function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection
     if (!section) {
       const decision = matchIdEntry(line, "TD-\\d+");
       if (decision) decisions.push(decision);
+      if (other && /^\*\*Acceptance criteria\*\*\s*$/i.test(line.text)) malformed.add(other.line);
       continue;
     }
     if (/^\*\*Acceptance criteria\*\*\s*$/i.test(line.text)) mode = "criteria";
@@ -99,7 +121,7 @@ function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection
       section.tests.push(line.text.slice(2).trim());
     }
   }
-  return { decisions, sections };
+  return { decisions, sections, malformed: [...malformed] };
 }
 
 /** Parses a plan. `feature` is the name of the folder it's in. */
@@ -120,8 +142,14 @@ export function parsePlan(text: string, file: string, feature: string): Parsed<P
       at(located.lineOf(["shared_files", index]), `Shared-file rule for "${rule.path}" has no reason`);
   }
 
-  const { decisions, sections } = readSections(markdown.body);
+  const { decisions, sections, malformed } = readSections(markdown.body);
   diagnostics.push(...duplicateIds(decisions, file, "technical decision"));
+  for (const line of malformed) {
+    at(
+      line,
+      "This looks like a work item, but its heading isn't `## <ID>: <title>` (for example `## SL-1: Build a list`), so it would be skipped",
+    );
+  }
 
   const items: WorkItem[] = [];
   for (const section of sections) {

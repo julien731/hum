@@ -58,6 +58,12 @@ const cases: Array<{ fixture: string; line: number; message: string }> = [
     message: 'SL-1 has unknown type "feature" (expected build or spike)',
   },
   {
+    fixture: "malformed-heading.plan.md",
+    line: 7,
+    message:
+      "This looks like a work item, but its heading isn't `## <ID>: <title>` (for example `## SL-1: Build a list`), so it would be skipped",
+  },
+  {
     fixture: "unknown-role.config.yaml",
     line: 7,
     message: "Config has an unknown key `roles.cheap`",
