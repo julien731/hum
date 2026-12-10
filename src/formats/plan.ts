@@ -46,6 +46,13 @@ interface ItemSection {
   unnumbered: number[];
 }
 
+/** True for YAML with an item's top-level `id` and at least one other field only items have. */
+function looksLikeItemData(lines: readonly string[]): boolean {
+  return (
+    lines.some((line) => /^id:\s*\S/.test(line)) && lines.some((line) => /^(type|depends_on|footprint):/.test(line))
+  );
+}
+
 /**
  * Splits a plan's body into item sections. Also returns the lines of headings that look like work
  * items but aren't written as `## <ID>: <title>`: skipping them quietly would drop planned work.
@@ -59,6 +66,8 @@ function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection
   let other: { line: number } | undefined;
   let mode: "none" | "criteria" | "tests" = "none";
   let yamlLines: string[] | undefined;
+  /** A YAML block being read outside an item section, to tell item data from an ordinary example. */
+  let otherYaml: string[] | undefined;
 
   for (const line of body) {
     if (section && yamlLines !== undefined) {
@@ -70,13 +79,23 @@ function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection
       }
       continue;
     }
+    if (otherYaml !== undefined) {
+      if (line.fence?.kind === "close") {
+        // Outside an item, a block holding item data means the item's heading is wrong. Other
+        // YAML, such as an example in a technical decision, is left alone.
+        if (other && looksLikeItemData(otherYaml)) malformed.add(other.line);
+        otherYaml = undefined;
+      } else {
+        otherYaml.push(line.text);
+      }
+      continue;
+    }
     if (line.inFence) {
       // The first YAML code block of an item section holds the item's data.
       const info = line.fence?.kind === "open" ? line.fence.info : undefined;
       const isYaml = info !== undefined && /^ya?ml\b/.test(info);
       if (section && !section.yaml && isYaml) yamlLines = [];
-      // Outside an item, a YAML block under a `##` heading is an item whose heading is wrong.
-      if (other && isYaml) malformed.add(other.line);
+      else if (!section && other && isYaml) otherYaml = [];
       continue;
     }
     if (ITEM_LIKE_HEADING.test(line.text) && !ITEM_HEADING.test(line.text)) {

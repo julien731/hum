@@ -168,8 +168,24 @@ describe("parsing edge cases", () => {
     expect(parsePlan(text, "p.md", "x").diagnostics.map((d) => d.line)).toEqual([4]);
   });
 
-  it("leaves ordinary sections alone", () => {
-    const text = "---\nstatus: draft\n---\n## Rollout\n\nShip SL-1 first.\n\n### Notes on X-1\n\n```json\n{}\n```\n";
+  it("leaves ordinary sections alone, including YAML examples", () => {
+    const text = [
+      "---",
+      "status: draft",
+      "---",
+      "## Technical decisions",
+      "- **TD-1. Two replicas.** Deployed like this:",
+      "```yaml",
+      "replicas: 2",
+      "id: web",
+      "```",
+      "## Rollout",
+      "Ship SL-1 first.",
+      "### Notes on X-1",
+      "```json",
+      "{}",
+      "```",
+    ].join("\n");
     expect(parsePlan(text, "p.md", "x").diagnostics).toEqual([]);
   });
 
