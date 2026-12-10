@@ -37,7 +37,9 @@ describe("hum validate", () => {
   it("passes the valid fixture, by folder or by file", async () => {
     expect((await validate(join(fixtures, "valid"))).stdout).toBe("Checked 3 files: no problems found.\n");
     const one = await validate(join(fixtures, "valid"), "hum/specs/shopping-list/plan.md");
-    expect(one).toMatchObject({ code: 0, stdout: "Checked 1 file: no problems found.\n" });
+    expect(one).toMatchObject({ code: 0, stdout: "Checked 2 files: no problems found.\n" });
+    const config = await validate(join(fixtures, "valid"), "hum/config.yaml");
+    expect(config).toMatchObject({ code: 0, stdout: "Checked 1 file: no problems found.\n" });
   });
 
   it("lists every problem with file and line, and exits 1", async () => {

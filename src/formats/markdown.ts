@@ -7,6 +7,8 @@ export interface Line {
   text: string;
   /** True for lines inside a fenced code block, including the fences themselves. */
   inFence: boolean;
+  /** Set on a fence line: the opening one with its info string (such as `yaml`), or the closing one. */
+  fence?: { kind: "open"; info: string } | { kind: "close" } | undefined;
 }
 
 export interface MarkdownFile {
@@ -18,7 +20,37 @@ export interface MarkdownFile {
   body: Line[];
 }
 
-const FENCE = /^\s*(```|~~~)/;
+// CommonMark fences: at least three backticks or tildes, indented by up to three spaces. A block
+// closes on a fence of the same character that is at least as long, with nothing after it.
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
+
+/** Marks which lines are inside fenced code blocks. `first` is the line number of `lines[0]`. */
+export function scanFences(lines: readonly string[], first = 1): Line[] {
+  const result: Line[] = [];
+  let open: string | undefined;
+  for (const [index, text] of lines.entries()) {
+    const number = first + index;
+    if (open === undefined) {
+      const match = FENCE_OPEN.exec(text);
+      const marker = match?.[1] ?? "";
+      const info = (match?.[2] ?? "").trim();
+      // A backtick fence's info string can't contain a backtick.
+      if (match && !(marker.startsWith("`") && info.includes("`"))) {
+        open = marker;
+        result.push({ number, text, inFence: true, fence: { kind: "open", info } });
+      } else {
+        result.push({ number, text, inFence: false });
+      }
+      continue;
+    }
+    const close = FENCE_CLOSE.exec(text)?.[1];
+    const closes = close !== undefined && close[0] === open[0] && close.length >= open.length;
+    if (closes) open = undefined;
+    result.push({ number, text, inFence: true, ...(closes ? { fence: { kind: "close" as const } } : {}) });
+  }
+  return result;
+}
 
 export function readMarkdown(text: string): MarkdownFile {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -31,22 +63,7 @@ export function readMarkdown(text: string): MarkdownFile {
       start = end + 1;
     }
   }
-  const body: Line[] = [];
-  let fence: string | undefined;
-  for (let i = start; i < lines.length; i++) {
-    const text = lines[i] ?? "";
-    const marker = FENCE.exec(text)?.[1];
-    if (fence === undefined && marker) {
-      fence = marker;
-      body.push({ number: i + 1, text, inFence: true });
-    } else if (fence !== undefined) {
-      if (marker === fence && text.trim() === fence) fence = undefined;
-      body.push({ number: i + 1, text, inFence: true });
-    } else {
-      body.push({ number: i + 1, text, inFence: false });
-    }
-  }
-  return { frontmatter, frontmatterLine: 2, body };
+  return { frontmatter, frontmatterLine: 2, body: scanFences(lines.slice(start), start + 1) };
 }
 
 /** An entry with an ID in bold at the start of a top-level list item: `- **BR-1. Title.** Text`. */

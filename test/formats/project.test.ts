@@ -35,11 +35,22 @@ describe("validatePath", () => {
   it("checks a plan named on its own against the spec next to it", () => {
     edit("spec.md", "key: SL", "key: LIST");
     const { files, diagnostics } = validatePath(`${feature}/plan.md`, dir);
-    expect(files).toEqual([`${feature}/plan.md`]);
+    expect(files).toEqual([`${feature}/plan.md`, `${feature}/spec.md`]);
     expect(diagnostics.map((d) => [d.line, d.message])).toEqual([
       [19, "SL-1 should start with the spec's key, LIST- (for example LIST-1)"],
       [40, "SL-2 should start with the spec's key, LIST- (for example LIST-1)"],
       [61, "SL-3 should start with the spec's key, LIST- (for example LIST-1)"],
+    ]);
+  });
+
+  it("reports a broken spec next to a plan named on its own, instead of skipping its checks", () => {
+    edit("spec.md", "status: approved", "status: done");
+    expect(validatePath(`${feature}/plan.md`, dir).diagnostics).toEqual([
+      {
+        file: `${feature}/spec.md`,
+        line: 4,
+        message: expect.stringMatching(/^Frontmatter `status`/),
+      },
     ]);
   });
 

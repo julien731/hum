@@ -53,7 +53,7 @@ function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection
 
   for (const line of body) {
     if (section && yamlLines !== undefined) {
-      if (/^\s*(```|~~~)\s*$/.test(line.text)) {
+      if (line.fence?.kind === "close") {
         section.yaml = { text: yamlLines.join("\n"), firstLine: line.number - yamlLines.length };
         yamlLines = undefined;
       } else {
@@ -62,8 +62,9 @@ function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection
       continue;
     }
     if (line.inFence) {
-      // The first code block of an item section, if it's YAML, holds the item's data.
-      if (section && !section.yaml && /^\s*(```|~~~)ya?ml\s*$/.test(line.text)) yamlLines = [];
+      // The first YAML code block of an item section holds the item's data.
+      const info = line.fence?.kind === "open" ? line.fence.info : undefined;
+      if (section && !section.yaml && info !== undefined && /^ya?ml\b/.test(info)) yamlLines = [];
       continue;
     }
     if (line.text.startsWith("## ")) {

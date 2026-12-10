@@ -61,12 +61,20 @@ export function validatePath(target: string, cwd: string): ValidationResult {
   };
   for (const path of files) load(path);
 
-  // A plan is checked against the spec next to it, even when only the plan was named.
+  // A plan is checked against the spec next to it, even when only the plan was named. That spec is
+  // then checked too: if it's broken, the plan can't be checked against it, and saying nothing
+  // would let the plan pass.
   for (const plan of plans) {
     const folder = dirname(plan.file);
     const specPath = join(folder, "spec.md");
-    if (!specs.has(folder) && !files.includes(specPath) && existsSync(specPath)) {
-      const { value } = parseSpec(readFileSync(specPath, "utf8"), relative(cwd, specPath), basename(folder));
+    if (!files.includes(specPath) && existsSync(specPath)) {
+      files.push(specPath);
+      const { value, diagnostics: found } = parseSpec(
+        readFileSync(specPath, "utf8"),
+        relative(cwd, specPath),
+        basename(folder),
+      );
+      diagnostics.push(...found);
       if (value) specs.set(folder, value);
     }
     diagnostics.push(

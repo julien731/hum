@@ -2,6 +2,8 @@
 // says what it does, how it was proven, how risky it is, how AI was involved, and where a reviewer
 // should look. Hum writes it, people may edit it, and Hum reads it back.
 
+import { scanFences } from "./markdown.js";
+
 export const RISK_LEVELS = ["low", "medium", "high"] as const;
 export type RiskLevel = (typeof RISK_LEVELS)[number];
 
@@ -61,15 +63,13 @@ export function parseEvidence(description: string): ParsedEvidence {
 
   const sections = new Map<string, string[]>();
   let current: string[] | undefined;
-  let inFence = false;
-  for (const line of text.split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
-    const heading = inFence ? undefined : /^##\s+(.+?)\s*#*\s*$/.exec(line)?.[1];
+  for (const line of scanFences(text.split("\n"))) {
+    const heading = line.inFence ? undefined : /^##\s+(.+?)\s*#*\s*$/.exec(line.text)?.[1];
     if (heading !== undefined) {
       current = [];
       sections.set(heading.toLowerCase(), current);
     } else {
-      current?.push(line);
+      current?.push(line.text);
     }
   }
 
