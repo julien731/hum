@@ -71,10 +71,6 @@ Out of scope, for later milestones:
 ## Open questions
 
 - **OQ-1. Where is an approval recorded?** Answered: merging is the approval. A spec or plan is approved once it is on the default branch with `status: approved`, through a pull request merged by a trusted person. Usually the same pull request drafts the document and approves it: `status: approved` is set as part of the review, so approval never costs a second pull request. `status: draft` is only for deliberately merging a document that isn't approved yet. Git keeps the content and GitHub keeps who merged it. Changing an approved document later is another pull request, and its merge approves the change.
-- **OQ-2. Which repository and accounts do the live GitHub tests use?** The contract suite writes to GitHub on every run, so it needs a sandbox repository other than this one, and a token that can only reach that repository. To decide:
-  - whether the sandbox is public or private;
-  - whether a second GitHub account plays the untrusted outsider in live tests, or those cases are tested only against the in-memory GitHub.
-
-  Blocks the live part of M1-4 only.
+- **OQ-2. Which repository and accounts do the live GitHub tests use?** Answered: a public sandbox repository, `hum-sandbox`, created by the owner, and a fine-grained token that can only reach it. The repository is public so that an outsider can open issues and comment, which the trust tests need. A second GitHub account playing the outsider is optional. Without its token, the live outsider tests are reported as skipped, and those cases are covered only by the in-memory GitHub.
 - **OQ-3. Does the npm package name and publishing account hold?** Proposed: `@julien731/hum`, published from a protected release environment that the owner approves. Blocks the npm part of M1-1 only.
 - **OQ-4. Which Node.js version is the minimum?** Proposed: 22. The bundled CLI runs on the user's own Node.js, so a lower minimum reaches more users. To settle in M1-1.

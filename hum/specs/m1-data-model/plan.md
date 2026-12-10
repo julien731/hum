@@ -261,7 +261,11 @@ The first real control room, and the command that syncs a plan to it. Finishing 
 - **AC3.** Trust uses the owner of the repository and GitHub's collaborator permission (write or higher), cached for the length of one sync. Label authors come from the issue's event history.
 - **AC4.** The token comes from `GITHUB_TOKEN`, or from `gh auth token` when that is unset. Hum never prints or stores it.
 - **AC5.** `hum sync [plan]` syncs one plan, or every plan under `hum/`. `--dry-run` lists the changes without making them. The output says what was created, updated, restored and closed. Rate limits are respected and temporary errors retried a few times.
-- **AC6.** The GitHub adapter passes the contract suite against the in-memory GitHub client in CI, and against real GitHub when `HUM_TEST_GITHUB_REPO` and a token are set (OQ-2).
+- **AC6.** The GitHub adapter passes the contract suite against the in-memory GitHub client in CI. It also passes against the public sandbox repository (OQ-2) when these are set in a local `.env`:
+  - `HUM_TEST_GITHUB_REPO`, the sandbox's `owner/name`;
+  - `HUM_TEST_GITHUB_TOKEN`, a token that can only reach the sandbox.
+
+  The outsider cases also run live when `HUM_TEST_GITHUB_OUTSIDER_TOKEN` is set, a token of an account that is not a collaborator. Without it they are reported as skipped. Every test run marks what it creates with a run ID and closes it at the end.
 - **AC7.** Run by the owner, `hum sync` on this plan creates M1's issues in this repository, and a second run reports no changes (spec AC-2).
 
 **Tests**
