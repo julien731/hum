@@ -132,7 +132,7 @@ footprint:
     - hum/
 ```
 
-Defines every file Hum reads and writes, with a parser and a validator, and the lifecycle of a work item. Settles OQ-1.
+Defines every file Hum reads and writes, with a parser and a validator, and the lifecycle of a work item, including the approval rule from OQ-1.
 
 **Acceptance criteria**
 
@@ -160,7 +160,7 @@ Defines every file Hum reads and writes, with a parser and a validator, and the 
   - an empty footprint;
   - a shared-file rule with no reason;
   - an unknown item type.
-- **AC8.** OQ-1 is settled and recorded in the spec, and the approval rule is part of the model.
+- **AC8.** The approval rule (OQ-1) is part of the model: a document counts as approved only when its `status: approved` reached the default branch through a pull request merged by a trusted person. A document that says `approved` on a branch, or that was merged by someone untrusted, does not count.
 - **AC9.** This spec and plan are updated to the final format and pass `hum validate` (spec AC-1). CI runs `hum validate hum/`.
 - **AC10.** `docs/formats.md` describes each format with a short example taken from the test fixtures.
 
@@ -171,6 +171,7 @@ Defines every file Hum reads and writes, with a parser and a validator, and the 
 - Lifecycle: every allowed transition succeeds and every other one is refused; derived states are computed correctly from given facts.
 - Evidence: rendering then parsing a pull-request description gives back the same evidence; a description edited by a person still parses, or fails with a clear error.
 - Config: role resolution for each tool, a missing mapping, an unknown role.
+- Approval: drafted and approved in one merge; `approved` only on a branch; merged by an untrusted account; an approved plan changed by a later merge.
 - CLI: `hum validate` exit codes and output on the fixtures and on `hum/`.
 
 ## M1-3: Control-room contract, in-memory adapter and trust rules

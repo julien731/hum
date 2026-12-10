@@ -48,7 +48,7 @@ Out of scope, for later milestones:
 - **BR-3. One writer per field.** Hum writes statuses, evidence and run reports. People write priorities, holds and answers. Neither overwrites the other.
 - **BR-4. Syncing is idempotent.** Syncing a plan that hasn't changed changes nothing in the control room. The link between a plan's item IDs and the control room's records is kept in the control room itself, so syncing works from any clone.
 - **BR-5. Only trusted input becomes work.** By default the repository owner and its collaborators with write access are trusted; the project configuration can add people. Every adapter reports who created each record, applied each label and wrote each comment. Anything from an untrusted person is never treated as work, never changes state, and is never passed to an agent as instructions or context.
-- **BR-6. Every gate is a recorded state change.** Approving a spec or a plan, and accepting a run, leave a record a person or a written rule can produce and anyone can inspect.
+- **BR-6. Every gate is a recorded state change.** Approving a spec or a plan, and accepting a run, leave a record a person or a written rule can produce and anyone can inspect. A spec or plan is approved by merging it with `status: approved` (OQ-1).
 - **BR-7. Item IDs are stable.** Once a plan is approved, an item keeps its ID for good. Renaming, reordering or rewording an item never changes its ID, and a removed item's ID is not reused.
 - **BR-8. Work items can be spikes.** A spike answers an open question with a throwaway prototype. Its result is a written finding, not code to merge.
 - **BR-9. Agents file discovered work instead of fixing or dropping it.** Work an agent finds outside its item becomes a candidate in the control room. It only becomes planned work through a change to a plan.
@@ -70,7 +70,11 @@ Out of scope, for later milestones:
 
 ## Open questions
 
-- **OQ-1. Where is an approval recorded?** Proposed: a spec or plan is approved when the pull request that sets `status: approved` is merged by a trusted person. Git keeps the change and GitHub keeps who merged it. To settle in M1-2.
-- **OQ-2. Which repository do live GitHub tests use?** The contract suite needs a throwaway repository and a token limited to it. The owner creates both. Blocks the live part of M1-4 only.
+- **OQ-1. Where is an approval recorded?** Answered: merging is the approval. A spec or plan is approved once it is on the default branch with `status: approved`, through a pull request merged by a trusted person. Usually the same pull request drafts the document and approves it: `status: approved` is set as part of the review, so approval never costs a second pull request. `status: draft` is only for deliberately merging a document that isn't approved yet. Git keeps the content and GitHub keeps who merged it. Changing an approved document later is another pull request, and its merge approves the change.
+- **OQ-2. Which repository and accounts do the live GitHub tests use?** The contract suite writes to GitHub on every run, so it needs a sandbox repository other than this one, and a token that can only reach that repository. To decide:
+  - whether the sandbox is public or private;
+  - whether a second GitHub account plays the untrusted outsider in live tests, or those cases are tested only against the in-memory GitHub.
+
+  Blocks the live part of M1-4 only.
 - **OQ-3. Does the npm package name and publishing account hold?** Proposed: `@julien731/hum`, published from a protected release environment that the owner approves. Blocks the npm part of M1-1 only.
 - **OQ-4. Which Node.js version is the minimum?** Proposed: 22. The bundled CLI runs on the user's own Node.js, so a lower minimum reaches more users. To settle in M1-1.
