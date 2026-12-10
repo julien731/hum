@@ -14,7 +14,6 @@ import { duplicateIds, type Parsed } from "./spec.js";
 import { checkSchema, parseLocatedYaml } from "./yaml.js";
 
 export const PlanFrontmatterSchema = z.strictObject({
-  spec: z.string().min(1),
   status: z.enum(DOCUMENT_STATUSES),
   // Reasons are checked separately, with a clearer message than a schema error.
   shared_files: z
@@ -102,7 +101,8 @@ function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection
   return { decisions, sections };
 }
 
-export function parsePlan(text: string, file: string): Parsed<Plan> {
+/** Parses a plan. `feature` is the name of the folder it's in. */
+export function parsePlan(text: string, file: string, feature: string): Parsed<Plan> {
   const markdown = readMarkdown(text);
   if (markdown.frontmatter === undefined) {
     return {
@@ -184,8 +184,9 @@ export function parsePlan(text: string, file: string): Parsed<Plan> {
   return {
     value: {
       file,
-      spec: front.spec,
+      spec: feature,
       status: front.status,
+      statusLine: located.lineOf(["status"]),
       sharedFiles: front.shared_files.map((rule) => ({
         path: rule.path,
         rule: rule.rule,

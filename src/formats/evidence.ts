@@ -12,8 +12,11 @@ export interface Evidence {
   /** Tests run and their results, screenshots, logs. */
   proof: string;
   risk: { level: RiskLevel; notes: string };
-  /** Which agents and models wrote and reviewed the change. */
-  aiDisclosure: string;
+  /**
+   * Which agents and models wrote and reviewed the change, so a reviewer knows what to watch for.
+   * Left out when the project turns it off (`evidence.ai_disclosure: false` in hum/config.yaml).
+   */
+  aiDisclosure?: string | undefined;
   /** Where a reviewer's attention matters most. */
   reviewFocus: string;
 }
@@ -36,9 +39,10 @@ export function renderEvidence(evidence: Evidence): string {
     `## ${SECTIONS.intent}\n\n${evidence.intent.trim()}`,
     `## ${SECTIONS.proof}\n\n${evidence.proof.trim()}`,
     `## ${SECTIONS.risk}\n\n${risk}`,
-    `## ${SECTIONS.aiDisclosure}\n\n${evidence.aiDisclosure.trim()}`,
+    evidence.aiDisclosure === undefined ? undefined : `## ${SECTIONS.aiDisclosure}\n\n${evidence.aiDisclosure.trim()}`,
     `## ${SECTIONS.reviewFocus}\n\n${evidence.reviewFocus.trim()}`,
   ]
+    .filter((section) => section !== undefined)
     .join("\n\n")
     .concat("\n");
 }
@@ -71,7 +75,8 @@ export function parseEvidence(description: string): ParsedEvidence {
 
   const read = (key: keyof typeof SECTIONS): string | undefined =>
     sections.get(SECTIONS[key].toLowerCase())?.join("\n").trim();
-  const missing = (Object.keys(SECTIONS) as (keyof typeof SECTIONS)[]).filter((key) => read(key) === undefined);
+  const required = (Object.keys(SECTIONS) as (keyof typeof SECTIONS)[]).filter((key) => key !== "aiDisclosure");
+  const missing = required.filter((key) => read(key) === undefined);
   if (missing.length > 0) {
     return {
       ok: false,
@@ -92,7 +97,7 @@ export function parseEvidence(description: string): ParsedEvidence {
       intent: read("intent") ?? "",
       proof: read("proof") ?? "",
       risk: { level: level as RiskLevel, notes: rest.join("\n").trim() },
-      aiDisclosure: read("aiDisclosure") ?? "",
+      aiDisclosure: read("aiDisclosure"),
       reviewFocus: read("reviewFocus") ?? "",
     },
   };

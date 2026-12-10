@@ -1,5 +1,4 @@
 ---
-id: shopping-list
 key: SL
 title: Shopping list from recipes
 status: draft

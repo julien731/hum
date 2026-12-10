@@ -17,10 +17,13 @@ Every example below is copied from Hum's test fixtures, and a test checks that t
 
 ## Spec
 
-A spec says what a feature must do and why, without saying how. Its frontmatter holds:
+A spec says what a feature must do and why, without saying how.
 
-- `id`: the feature's name in lowercase words joined by hyphens. It must match the spec's folder.
-- `key`: 1 to 10 uppercase letters or digits. The plan's work items start with it: `SL-1`, `SL-2`.
+A feature's name is the name of its folder, in lowercase words joined by hyphens: `hum/specs/shopping-list/`. Run records and the control room refer to the feature by it. The spec and the plan don't repeat it, so renaming the folder renames the feature.
+
+The spec's frontmatter holds:
+
+- `key`: 1 to 10 uppercase letters or digits. Every work item's ID starts with it (`SL-1`, `SL-2`), so items from different features never share an ID in the control room, while staying short enough for dependencies, issue titles and branch names.
 - `title`.
 - `status`: `draft` or `approved`. See [Approval](#approval).
 
@@ -29,7 +32,6 @@ Business rules (`BR-n`), acceptance criteria (`AC-n`) and open questions (`OQ-n`
 <!-- example: test/fixtures/valid/hum/specs/shopping-list/spec.md -->
 ```markdown
 ---
-id: shopping-list
 key: SL
 title: Shopping list from recipes
 status: approved
@@ -54,9 +56,8 @@ status: approved
 
 ## Plan
 
-A plan says how the spec will be built: the decisions made once for every item, and the work items themselves. Its frontmatter holds:
+A plan says how the spec next to it will be built: the decisions made once for every item, and the work items themselves. Its frontmatter holds:
 
-- `spec`: the `id` of the spec next to it.
 - `status`: `draft` or `approved`. A plan can only be approved once its spec is.
 - `shared_files` (optional): files that several items are likely to touch, each with a rule and a reason.
   - `serial`: items that touch the file run one after another, because the order of changes matters.
@@ -65,7 +66,6 @@ A plan says how the spec will be built: the decisions made once for every item, 
 <!-- example: test/fixtures/valid/hum/specs/shopping-list/plan.md -->
 ```markdown
 ---
-spec: shopping-list
 status: approved
 shared_files:
   - path: src/i18n/en.json
@@ -145,9 +145,10 @@ A spec or plan counts as approved only when `status: approved` reached the defau
 
 `hum/config.yaml` is optional, and so is each of its sections.
 
-- `control_room`: where Hum keeps its records. For now the only adapter is `github`, with the repository as `owner/name`.
+- `control_room`: where Hum keeps its records. `adapter` picks the control room, and the other fields are that adapter's own settings, since each one locates its records differently. For now the only adapter is `github`, whose one setting is `repository`, as `owner/name`.
 - `trust.allow`: people trusted on top of the repository owner and the collaborators with write access.
 - `roles`: the model each agent tool uses for a role. Skills name the kind of model they need, never a model, so a project can change models in one place. The roles are `strong-reasoning`, `fast-cheap` and `different-family`; the tools are `claude-code`, `codex` and `opencode`. A step fails with a clear message when its role has no model for the tool it runs in.
+- `evidence.ai_disclosure`: whether pull requests include the [AI disclosure](#evidence). It's on unless set to `false`. Run records name the models either way.
 
 <!-- example: test/fixtures/valid/hum/config.yaml -->
 ```yaml
@@ -175,7 +176,7 @@ metadata:
 
 ## Run record
 
-A run builds a plan's items in dependency order. Hum stores one record per run in the control room, as JSON. A run without `endedAt` is still going. Each item has an `outcome` once it's done: `built`, `blocked` (with a `blockedReason`), `failed` or `skipped`. `reviewCycles` counts how many times review sent the item back for fixes.
+A run builds a plan's items in dependency order. Hum stores one record per run in the control room, as JSON. A run without `endedAt` is still going. Each item has an `outcome` once it's done: `built`, `blocked` (with a `blockedReason`), `failed` or `skipped`. `reviewCycles` counts how many times review sent the item back for fixes. `models` says which role, tool and model did each step, so results can be compared across models.
 
 <!-- example: test/fixtures/records/run.json -->
 ```json
@@ -186,7 +187,15 @@ A run builds a plan's items in dependency order. Hum stores one record per run i
       "endedAt": "2026-12-01T10:12:00Z",
       "reviewCycles": 0,
       "costUsd": 1.13,
-      "blockedReason": "The list screen has no design for ticked items."
+      "blockedReason": "The list screen has no design for ticked items.",
+      "models": [
+        {
+          "step": "build",
+          "role": "strong-reasoning",
+          "tool": "claude-code",
+          "model": "opus"
+        }
+      ]
     }
 ```
 
@@ -207,12 +216,12 @@ When an agent finds work outside its own item, such as a bug that was already th
 
 ## Evidence
 
-Evidence is what every item's pull request must show a reviewer. Hum writes it into the pull request's description, people may edit it, and Hum reads it back. It starts with a marker naming the item, followed by five sections:
+Evidence is what every item's pull request must show a reviewer. Hum writes it into the pull request's description, people may edit it, and Hum reads it back. It starts with a marker naming the item, followed by these sections:
 
 - **Intent**: what the change does and why.
 - **Proof**: tests run and their results, screenshots, logs.
 - **Risk**: starts with `**Level:** low`, `medium` or `high`, then any notes.
-- **AI disclosure**: which agents and models wrote and reviewed the change.
+- **AI disclosure**: which agents and models wrote and reviewed the change. It tells a reviewer what to watch for, for example when models of the same family both wrote and reviewed it, and meets the disclosure rules many projects have. A project can leave it out with `evidence.ai_disclosure: false`.
 - **Where to look**: where a reviewer's attention matters most.
 
 Headings match whatever their case, text a person adds inside a section is read with it, and sections Hum doesn't know are ignored, so a person can add screenshots or notes freely.

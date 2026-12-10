@@ -12,7 +12,21 @@
       "endedAt": "2026-12-01T09:41:00Z",
       "reviewCycles": 1,
       "costUsd": 2.05,
-      "pullRequest": 14
+      "pullRequest": 14,
+      "models": [
+        {
+          "step": "build",
+          "role": "strong-reasoning",
+          "tool": "claude-code",
+          "model": "opus"
+        },
+        {
+          "step": "review",
+          "role": "different-family",
+          "tool": "codex",
+          "model": "gpt-5.5"
+        }
+      ]
     },
     {
       "item": "SL-2",
@@ -21,7 +35,15 @@
       "endedAt": "2026-12-01T10:12:00Z",
       "reviewCycles": 0,
       "costUsd": 1.13,
-      "blockedReason": "The list screen has no design for ticked items."
+      "blockedReason": "The list screen has no design for ticked items.",
+      "models": [
+        {
+          "step": "build",
+          "role": "strong-reasoning",
+          "tool": "claude-code",
+          "model": "opus"
+        }
+      ]
     }
   ]
 }

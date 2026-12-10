@@ -13,48 +13,48 @@ const folder = join(repoRoot, "test/fixtures/invalid");
 
 function check(name: string): Diagnostic[] {
   const text = readFileSync(join(folder, name), "utf8");
-  if (name.endsWith(".plan.md")) return parsePlan(text, name).diagnostics;
-  if (name.endsWith(".spec.md")) return parseSpec(text, name).diagnostics;
+  if (name.endsWith(".plan.md")) return parsePlan(text, name, "shopping-list").diagnostics;
+  if (name.endsWith(".spec.md")) return parseSpec(text, name, "shopping-list").diagnostics;
   return parseConfig(text, name).diagnostics;
 }
 
 const cases: Array<{ fixture: string; line: number; message: string }> = [
   {
     fixture: "duplicate-item.plan.md",
-    line: 26,
-    message: "Duplicate work item SL-1 (first used on line 8)",
+    line: 25,
+    message: "Duplicate work item SL-1 (first used on line 7)",
   },
   {
     fixture: "duplicate-criterion.plan.md",
-    line: 21,
-    message: "Duplicate acceptance criterion in SL-1: AC-1 (first used on line 20)",
+    line: 20,
+    message: "Duplicate acceptance criterion in SL-1: AC-1 (first used on line 19)",
   },
   {
     fixture: "duplicate-rule.spec.md",
-    line: 13,
-    message: "Duplicate business rule BR-1 (first used on line 12)",
+    line: 12,
+    message: "Duplicate business rule BR-1 (first used on line 11)",
   },
-  { fixture: "unknown-dependency.plan.md", line: 14, message: "SL-1 depends on unknown item SL-9" },
-  { fixture: "dependency-cycle.plan.md", line: 8, message: "Dependency cycle: SL-1 → SL-2 → SL-1" },
+  { fixture: "unknown-dependency.plan.md", line: 13, message: "SL-1 depends on unknown item SL-9" },
+  { fixture: "dependency-cycle.plan.md", line: 7, message: "Dependency cycle: SL-1 → SL-2 → SL-1" },
   {
     fixture: "dependency-without-reason.plan.md",
-    line: 32,
+    line: 31,
     message: "SL-2's dependency on SL-1 has no reason",
   },
-  { fixture: "no-acceptance-criteria.plan.md", line: 8, message: "SL-1 has no acceptance criteria" },
+  { fixture: "no-acceptance-criteria.plan.md", line: 7, message: "SL-1 has no acceptance criteria" },
   {
     fixture: "empty-footprint.plan.md",
-    line: 14,
+    line: 13,
     message: "SL-1 has an empty footprint: list at least one area or path",
   },
   {
     fixture: "shared-file-without-reason.plan.md",
-    line: 5,
+    line: 4,
     message: 'Shared-file rule for "db/migrations/" has no reason',
   },
   {
     fixture: "unknown-type.plan.md",
-    line: 12,
+    line: 11,
     message: 'SL-1 has unknown type "feature" (expected build or spike)',
   },
   {

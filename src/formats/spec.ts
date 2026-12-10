@@ -5,7 +5,6 @@ import { matchIdEntry, readMarkdown } from "./markdown.js";
 import { checkSchema, parseLocatedYaml } from "./yaml.js";
 
 export const SpecFrontmatterSchema = z.strictObject({
-  id: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, { error: "use lowercase words joined by hyphens" }),
   key: z
     .string()
     .regex(/^[A-Z][A-Z0-9]{0,9}$/, { error: "use 1 to 10 uppercase letters or digits, starting with a letter" }),
@@ -39,7 +38,8 @@ export function duplicateIds(
   return diagnostics;
 }
 
-export function parseSpec(text: string, file: string): Parsed<Spec> {
+/** Parses a spec. `feature` is the name of the folder it's in. */
+export function parseSpec(text: string, file: string, feature: string): Parsed<Spec> {
   const markdown = readMarkdown(text);
   if (markdown.frontmatter === undefined) {
     return {
@@ -75,5 +75,5 @@ export function parseSpec(text: string, file: string): Parsed<Spec> {
   }
 
   if (!front) return { value: undefined, diagnostics };
-  return { value: { file, ...front, rules, criteria, questions }, diagnostics };
+  return { value: { file, id: feature, ...front, rules, criteria, questions }, diagnostics };
 }

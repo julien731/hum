@@ -29,6 +29,13 @@ describe("evidence", () => {
     });
   });
 
+  it("leaves out the AI disclosure when the project turns it off", () => {
+    const { aiDisclosure: _, ...withoutDisclosure } = evidence;
+    const text = renderEvidence(withoutDisclosure);
+    expect(text).not.toContain("AI disclosure");
+    expect(parseEvidence(text)).toEqual({ ok: true, evidence: { ...withoutDisclosure, aiDisclosure: undefined } });
+  });
+
   it("keeps a risk with no notes", () => {
     const quiet = { ...evidence, risk: { level: "high" as const, notes: "" } };
     expect(parseEvidence(renderEvidence(quiet))).toEqual({ ok: true, evidence: quiet });

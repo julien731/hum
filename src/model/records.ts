@@ -2,6 +2,7 @@
 // the adapters (M1-3, M1-4); these schemas are the single definition of their shape (TD-7).
 
 import { z } from "zod";
+import { AGENT_TOOLS, ROLES } from "./roles.js";
 
 const itemId = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, { error: "expected an item ID such as M1-2" });
 const timestamp = z.iso.datetime({ offset: true, error: "expected an ISO 8601 date and time" });
@@ -18,6 +19,20 @@ export const RunItemSchema = z.strictObject({
   costUsd: z.number().nonnegative().optional(),
   pullRequest: z.int().positive().optional(),
   blockedReason: z.string().min(1).optional(),
+  /**
+   * Which model did each step, such as building or reviewing the item. Kept even when pull requests
+   * leave out the AI disclosure, so results can be compared across models.
+   */
+  models: z
+    .array(
+      z.strictObject({
+        step: z.string().min(1),
+        role: z.enum(ROLES),
+        tool: z.enum(AGENT_TOOLS),
+        model: z.string().min(1),
+      }),
+    )
+    .default([]),
 });
 
 /** One run: a plan's items built in dependency order. Runs without `endedAt` are still going. */

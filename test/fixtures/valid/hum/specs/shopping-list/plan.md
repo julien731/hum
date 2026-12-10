@@ -1,5 +1,4 @@
 ---
-spec: shopping-list
 status: approved
 shared_files:
   - path: src/i18n/en.json

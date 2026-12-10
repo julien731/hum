@@ -25,6 +25,7 @@ describe("run records", () => {
   it("accepts a run in progress and fills in defaults", () => {
     const parsed = RunRecordSchema.parse(run);
     expect(parsed.items[1]?.reviewCycles).toBe(0);
+    expect(parsed.items[1]?.models).toEqual([]);
     expect(isRunActive(parsed, "SL-2")).toBe(true);
     expect(isRunActive(parsed, "SL-1")).toBe(false);
     expect(isRunActive(parsed, "SL-3")).toBe(false);
@@ -43,6 +44,11 @@ describe("run records", () => {
     ["a date without a time zone", { ...run, startedAt: "2026-12-01 09:00" }, "expected an ISO 8601 date and time"],
     ["a negative cost", { ...run, costUsd: -1 }, "Too small"],
     ["an unknown field", { ...run, owner: "x" }, "Unrecognized key"],
+    [
+      "a model for an unknown role",
+      { ...run, items: [{ item: "SL-1", models: [{ step: "build", role: "smart", tool: "codex", model: "m" }] }] },
+      "Invalid option",
+    ],
   ])("refuses %s", (_, record, message) => {
     const result = RunRecordSchema.safeParse(record);
     expect(result.success).toBe(false);

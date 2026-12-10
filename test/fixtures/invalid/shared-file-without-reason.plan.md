@@ -1,5 +1,4 @@
 ---
-spec: shopping-list
 status: draft
 shared_files:
   - path: db/migrations/

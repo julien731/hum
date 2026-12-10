@@ -1,6 +1,6 @@
 // Checks across files: a plan against the spec next to it, and a spec against its folder.
 
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -37,32 +37,34 @@ describe("validatePath", () => {
     const { files, diagnostics } = validatePath(`${feature}/plan.md`, dir);
     expect(files).toEqual([`${feature}/plan.md`]);
     expect(diagnostics.map((d) => [d.line, d.message])).toEqual([
-      [20, "SL-1 should start with the spec's key, LIST- (for example LIST-1)"],
-      [41, "SL-2 should start with the spec's key, LIST- (for example LIST-1)"],
-      [62, "SL-3 should start with the spec's key, LIST- (for example LIST-1)"],
+      [19, "SL-1 should start with the spec's key, LIST- (for example LIST-1)"],
+      [40, "SL-2 should start with the spec's key, LIST- (for example LIST-1)"],
+      [61, "SL-3 should start with the spec's key, LIST- (for example LIST-1)"],
     ]);
   });
 
   it("refuses an approved plan whose spec is a draft", () => {
     edit("spec.md", "status: approved", "status: draft");
     expect(validatePath("hum", dir).diagnostics).toEqual([
-      { file: `${feature}/plan.md`, line: 3, message: "The plan is approved but its spec is still a draft" },
+      { file: `${feature}/plan.md`, line: 2, message: "The plan is approved but its spec is still a draft" },
     ]);
   });
 
-  it("refuses a plan for another spec, and a spec outside its folder", () => {
-    edit("plan.md", "spec: shopping-list", "spec: pantry");
-    edit("spec.md", "id: shopping-list", "id: shopping");
-    expect(validatePath("hum", dir).diagnostics.map((d) => d.message)).toEqual([
-      'The plan says spec "pantry", but the spec next to it is "shopping"',
-      'The spec\'s id "shopping" doesn\'t match its folder "shopping-list"',
+  it("takes the feature's name from its folder, and refuses a badly named one", () => {
+    renameSync(join(dir, feature), join(dir, "hum/specs/Shopping_List"));
+    expect(validatePath("hum", dir).diagnostics).toEqual([
+      {
+        file: "hum/specs/Shopping_List/spec.md",
+        line: 1,
+        message: 'The feature folder "Shopping_List" should be named in lowercase words joined by hyphens',
+      },
     ]);
   });
 
   it("refuses a plan without a spec", () => {
     rmSync(join(dir, feature, "spec.md"));
     expect(validatePath("hum", dir).diagnostics.map((d) => d.message)).toEqual([
-      'The plan is for spec "shopping-list", but there is no spec.md next to it',
+      "A plan needs its spec: there is no spec.md next to it",
     ]);
   });
 

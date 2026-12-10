@@ -1,6 +1,12 @@
 // What Hum reads from a spec and a plan. The file formats themselves are in src/formats/.
 
 export const DOCUMENT_STATUSES = ["draft", "approved"] as const;
+
+/**
+ * A feature's name is the name of its folder, `hum/specs/<feature>/`: lowercase words joined by
+ * hyphens. The spec and the plan don't repeat it, so it can't disagree with the folder.
+ */
+export const FEATURE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 
 /** An entry with a stable ID: a business rule, an acceptance criterion, a technical decision. */
@@ -20,6 +26,7 @@ export interface OpenQuestion extends Entry {
 
 export interface Spec {
   file: string;
+  /** The feature's name, from its folder. */
   id: string;
   /** Short uppercase prefix for the plan's item IDs, for example `M1` in `M1-2`. */
   key: string;
@@ -78,8 +85,11 @@ export interface SharedFileRule {
 
 export interface Plan {
   file: string;
+  /** The feature's name, from its folder. The plan belongs to the spec next to it. */
   spec: string;
   status: DocumentStatus;
+  /** Line of `status` in the frontmatter. */
+  statusLine: number;
   sharedFiles: SharedFileRule[];
   decisions: Entry[];
   items: WorkItem[];

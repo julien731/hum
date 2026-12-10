@@ -13,12 +13,16 @@ const fixture = "test/fixtures/valid/hum";
 
 describe("the valid fixture", () => {
   it("parses the spec with its IDs", () => {
-    const { value, diagnostics } = parseSpec(read(`${fixture}/specs/shopping-list/spec.md`), "spec.md");
+    const { value, diagnostics } = parseSpec(
+      read(`${fixture}/specs/shopping-list/spec.md`),
+      "spec.md",
+      "shopping-list",
+    );
     expect(diagnostics).toEqual([]);
     expect(value).toMatchObject({ id: "shopping-list", key: "SL", status: "approved" });
     expect(value?.rules.map((r) => [r.id, r.title, r.line])).toEqual([
-      ["BR-1", "Quantities add up", 17],
-      ["BR-2", "The list belongs to one person", 18],
+      ["BR-1", "Quantities add up", 16],
+      ["BR-2", "The list belongs to one person", 17],
     ]);
     expect(value?.criteria.map((c) => c.id)).toEqual(["AC-1", "AC-2"]);
     expect(value?.questions.map((q) => [q.id, q.answered])).toEqual([
@@ -28,7 +32,11 @@ describe("the valid fixture", () => {
   });
 
   it("parses the plan's shared files, decisions and items", () => {
-    const { value, diagnostics } = parsePlan(read(`${fixture}/specs/shopping-list/plan.md`), "plan.md");
+    const { value, diagnostics } = parsePlan(
+      read(`${fixture}/specs/shopping-list/plan.md`),
+      "plan.md",
+      "shopping-list",
+    );
     expect(diagnostics).toEqual([]);
     expect(value?.sharedFiles).toEqual([
       { path: "src/i18n/en.json", rule: "add-only", reason: "Every screen adds its own strings." },
@@ -42,7 +50,7 @@ describe("the valid fixture", () => {
     ]);
     const second = value?.items[1];
     expect(second?.title).toBe("Tick items off");
-    expect(second?.dependsOn).toEqual([{ item: "SL-1", reason: "Needs the list that SL-1 creates.", line: 47 }]);
+    expect(second?.dependsOn).toEqual([{ item: "SL-1", reason: "Needs the list that SL-1 creates.", line: 46 }]);
     expect(second?.footprint).toEqual({ areas: ["lists"], paths: [] });
   });
 
@@ -60,17 +68,17 @@ describe("Hum's own M1 spec and plan", () => {
   const planText = read("hum/specs/m1-data-model/plan.md");
 
   it("parse without problems", () => {
-    expect(parseSpec(specText, "spec.md").diagnostics).toEqual([]);
-    expect(parsePlan(planText, "plan.md").diagnostics).toEqual([]);
+    expect(parseSpec(specText, "spec.md", "m1-data-model").diagnostics).toEqual([]);
+    expect(parsePlan(planText, "plan.md", "m1-data-model").diagnostics).toEqual([]);
   });
 
   it("find every acceptance criterion and item", () => {
-    const spec = parseSpec(specText, "spec.md").value;
+    const spec = parseSpec(specText, "spec.md", "m1-data-model").value;
     expect(spec?.key).toBe("M1");
     // Counted independently of the parser: entries at the start of a line.
     expect(spec?.criteria.length).toBe(specText.match(/^- \*\*AC-\d+\./gm)?.length);
 
-    const plan = parsePlan(planText, "plan.md").value;
+    const plan = parsePlan(planText, "plan.md", "m1-data-model").value;
     expect(plan?.items.map((i) => i.id)).toEqual(["M1-1", "M1-2", "M1-3", "M1-4"]);
     const sections = planText.split(/^## M1-\d+: /m).slice(1);
     for (const [index, item] of (plan?.items ?? []).entries()) {
@@ -84,34 +92,40 @@ describe("Hum's own M1 spec and plan", () => {
 
 describe("parsing edge cases", () => {
   it("needs frontmatter", () => {
-    expect(parseSpec("# No frontmatter\n", "s.md").diagnostics[0]?.message).toMatch(/starts with frontmatter/);
-    expect(parsePlan("# No frontmatter\n", "p.md").diagnostics[0]?.message).toMatch(/starts with frontmatter/);
+    expect(parseSpec("# No frontmatter\n", "s.md", "x").diagnostics[0]?.message).toMatch(/starts with frontmatter/);
+    expect(parsePlan("# No frontmatter\n", "p.md", "x").diagnostics[0]?.message).toMatch(/starts with frontmatter/);
   });
 
   it("reports YAML syntax errors on their line", () => {
-    const { diagnostics } = parseSpec("---\nid: x\nkey: [\n---\n- **AC-1.** A.\n", "s.md");
-    expect(diagnostics[0]).toMatchObject({ line: 3, message: expect.stringMatching(/^Invalid YAML/) });
+    const { diagnostics } = parseSpec("---\nkey: [\n---\n- **AC-1.** A.\n", "s.md", "x");
+    expect(diagnostics[0]).toMatchObject({ line: 2, message: expect.stringMatching(/^Invalid YAML/) });
   });
 
   it("reports a missing frontmatter field on the frontmatter", () => {
-    const { diagnostics } = parseSpec("---\nid: x\nkey: X\ntitle: T\n---\n- **AC-1.** A.\n", "s.md");
+    const { diagnostics } = parseSpec("---\nkey: X\ntitle: T\n---\n- **AC-1.** A.\n", "s.md", "x");
     expect(diagnostics).toEqual([{ file: "s.md", line: 2, message: expect.stringMatching(/^Frontmatter `status`/) }]);
   });
 
+  it("refuses fields that repeat the folder's name", () => {
+    const spec = parseSpec("---\nid: x\nkey: X\ntitle: T\nstatus: draft\n---\n- **AC-1.** A.\n", "s.md", "x");
+    expect(spec.diagnostics).toEqual([{ file: "s.md", line: 2, message: "Frontmatter has an unknown key `id`" }]);
+    const plan = parsePlan("---\nspec: x\nstatus: draft\n---\n", "p.md", "x");
+    expect(plan.diagnostics).toEqual([{ file: "p.md", line: 2, message: "Frontmatter has an unknown key `spec`" }]);
+  });
+
   it("ignores IDs inside code blocks", () => {
-    const text = "---\nid: x\nkey: X\ntitle: T\nstatus: draft\n---\n- **AC-1.** A.\n```\n- **AC-1.** Example.\n```\n";
-    expect(parseSpec(text, "s.md").diagnostics).toEqual([]);
+    const text = "---\nkey: X\ntitle: T\nstatus: draft\n---\n- **AC-1.** A.\n```\n- **AC-1.** Example.\n```\n";
+    expect(parseSpec(text, "s.md", "x").diagnostics).toEqual([]);
   });
 
   it("needs a spec to have acceptance criteria", () => {
-    const { diagnostics } = parseSpec("---\nid: x\nkey: X\ntitle: T\nstatus: draft\n---\n# T\n", "s.md");
-    expect(diagnostics).toEqual([{ file: "s.md", line: 7, message: expect.stringMatching(/at least one acceptance/) }]);
+    const { diagnostics } = parseSpec("---\nkey: X\ntitle: T\nstatus: draft\n---\n# T\n", "s.md", "x");
+    expect(diagnostics).toEqual([{ file: "s.md", line: 6, message: expect.stringMatching(/at least one acceptance/) }]);
   });
 
   it("reports an item without a yaml block, and a heading that disagrees with its block", () => {
     const text = [
       "---",
-      "spec: x",
       "status: draft",
       "---",
       "## X-1: No block",
@@ -128,18 +142,18 @@ describe("parsing edge cases", () => {
       "**Tests**",
       "- T.",
     ].join("\n");
-    expect(parsePlan(text, "p.md").diagnostics.map((d) => [d.line, d.message])).toEqual([
-      [5, "X-1 has no `yaml` block with its id, type, dependencies and footprint"],
-      [9, "The heading says X-2 but the block says id: X-3"],
-      [15, "X-2 has an acceptance criterion without an ID (`- **AC-1.** …`)"],
+    expect(parsePlan(text, "p.md", "x").diagnostics.map((d) => [d.line, d.message])).toEqual([
+      [4, "X-1 has no `yaml` block with its id, type, dependencies and footprint"],
+      [8, "The heading says X-2 but the block says id: X-3"],
+      [14, "X-2 has an acceptance criterion without an ID (`- **AC-1.** …`)"],
     ]);
   });
 
   it("reports an item without tests", () => {
     const text =
-      "---\nspec: x\nstatus: draft\n---\n## X-1: A\n```yaml\nid: X-1\ntype: build\nfootprint: { paths: [a] }\n```\n**Acceptance criteria**\n- **AC-1.** A.\n";
-    expect(parsePlan(text, "p.md").diagnostics).toEqual([
-      { file: "p.md", line: 5, message: "X-1 has no tests: add a **Tests** list" },
+      "---\nstatus: draft\n---\n## X-1: A\n```yaml\nid: X-1\ntype: build\nfootprint: { paths: [a] }\n```\n**Acceptance criteria**\n- **AC-1.** A.\n";
+    expect(parsePlan(text, "p.md", "x").diagnostics).toEqual([
+      { file: "p.md", line: 4, message: "X-1 has no tests: add a **Tests** list" },
     ]);
   });
 });

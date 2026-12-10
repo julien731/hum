@@ -43,9 +43,9 @@ describe("hum validate", () => {
   it("lists every problem with file and line, and exits 1", async () => {
     const result = await validate(broken);
     expect(result.code).toBe(1);
-    expect(result.stdout).toBe(`hum/specs/shopping-list/plan.md:8: Dependency cycle: SL-1 → SL-2 → SL-1
-hum/specs/shopping-list/plan.md:8: SL-1 should start with the spec's key, LIST- (for example LIST-1)
-hum/specs/shopping-list/plan.md:28: SL-2 should start with the spec's key, LIST- (for example LIST-1)
+    expect(result.stdout).toBe(`hum/specs/shopping-list/plan.md:7: Dependency cycle: SL-1 → SL-2 → SL-1
+hum/specs/shopping-list/plan.md:7: SL-1 should start with the spec's key, LIST- (for example LIST-1)
+hum/specs/shopping-list/plan.md:27: SL-2 should start with the spec's key, LIST- (for example LIST-1)
 
 3 problems in 2 files.
 `);

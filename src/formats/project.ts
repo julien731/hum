@@ -2,7 +2,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import type { Plan, Spec } from "../model/documents.js";
+import { FEATURE_NAME, type Plan, type Spec } from "../model/documents.js";
 import { parseConfig } from "./config.js";
 import { type Diagnostic, sortDiagnostics } from "./diagnostics.js";
 import { parsePlan } from "./plan.js";
@@ -50,11 +50,11 @@ export function validatePath(target: string, cwd: string): ValidationResult {
     if (name === "config.yaml") {
       diagnostics.push(...parseConfig(text, file).diagnostics);
     } else if (name === "spec.md") {
-      const { value, diagnostics: found } = parseSpec(text, file);
+      const { value, diagnostics: found } = parseSpec(text, file, basename(dirname(path)));
       diagnostics.push(...found);
       if (value) specs.set(dirname(path), value);
     } else {
-      const { value, diagnostics: found } = parsePlan(text, file);
+      const { value, diagnostics: found } = parsePlan(text, file, basename(dirname(path)));
       diagnostics.push(...found);
       if (value) plans.push({ ...value, file: path });
     }
@@ -66,7 +66,7 @@ export function validatePath(target: string, cwd: string): ValidationResult {
     const folder = dirname(plan.file);
     const specPath = join(folder, "spec.md");
     if (!specs.has(folder) && !files.includes(specPath) && existsSync(specPath)) {
-      const { value } = parseSpec(readFileSync(specPath, "utf8"), relative(cwd, specPath));
+      const { value } = parseSpec(readFileSync(specPath, "utf8"), relative(cwd, specPath), basename(folder));
       if (value) specs.set(folder, value);
     }
     diagnostics.push(
@@ -74,11 +74,11 @@ export function validatePath(target: string, cwd: string): ValidationResult {
     );
   }
   for (const [folder, spec] of specs) {
-    if (spec.id !== basename(folder) && files.includes(join(folder, "spec.md"))) {
+    if (!FEATURE_NAME.test(spec.id) && files.includes(join(folder, "spec.md"))) {
       diagnostics.push({
         file: spec.file,
-        line: 2,
-        message: `The spec's id "${spec.id}" doesn't match its folder "${basename(folder)}"`,
+        line: 1,
+        message: `The feature folder "${spec.id}" should be named in lowercase words joined by hyphens`,
       });
     }
   }
@@ -88,13 +88,11 @@ export function validatePath(target: string, cwd: string): ValidationResult {
 
 function checkPlanAgainstSpec(plan: Plan, spec: Spec | undefined, specExists: boolean): Diagnostic[] {
   const at = (line: number, message: string) => ({ file: plan.file, line, message });
-  if (!specExists) return [at(2, `The plan is for spec "${plan.spec}", but there is no spec.md next to it`)];
+  if (!specExists) return [at(1, "A plan needs its spec: there is no spec.md next to it")];
   if (!spec) return []; // The spec has its own errors.
   const diagnostics: Diagnostic[] = [];
-  if (plan.spec !== spec.id)
-    diagnostics.push(at(2, `The plan says spec "${plan.spec}", but the spec next to it is "${spec.id}"`));
   if (plan.status === "approved" && spec.status !== "approved") {
-    diagnostics.push(at(3, "The plan is approved but its spec is still a draft"));
+    diagnostics.push(at(plan.statusLine, "The plan is approved but its spec is still a draft"));
   }
   for (const item of plan.items) {
     if (!item.id.startsWith(`${spec.key}-`)) {

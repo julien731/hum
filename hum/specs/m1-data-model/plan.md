@@ -1,5 +1,4 @@
 ---
-spec: m1-data-model
 status: approved
 shared_files:
   - path: package.json
@@ -144,7 +143,7 @@ Defines every file Hum reads and writes, with a parser and a validator, and the 
 
 **Acceptance criteria**
 
-- **AC-1. Spec format:** frontmatter (`id`, `key`, `title`, `status`) and sections whose business rules (`BR-n`), acceptance criteria (`AC-n`) and open questions (`OQ-n`) are parsed with their IDs.
+- **AC-1. Spec format:** frontmatter (`key`, `title`, `status`; the feature's name is its folder's, not repeated in the file) and sections whose business rules (`BR-n`), acceptance criteria (`AC-n`) and open questions (`OQ-n`) are parsed with their IDs.
 - **AC-2. Plan format:**
   - plan-level shared-file rules (`serial` or `add-only`, each with a reason);
   - technical decisions with IDs;
@@ -157,7 +156,8 @@ Defines every file Hum reads and writes, with a parser and a validator, and the 
 - **AC-6. Project configuration:** `hum/config.yaml` holds:
   - the control room (adapter and repository);
   - extra trusted people;
-  - the role → model mapping per tool.
+  - the role → model mapping per tool;
+  - whether pull requests include the AI disclosure. Run records name the models either way.
 
   Roles are a fixed list, for example `strong-reasoning`, `fast-cheap` and `different-family`. A skill declares the role it needs in its frontmatter `metadata`. A function resolves a role to a model for a given tool, and fails clearly when the mapping is missing.
 - **AC-7.** `hum validate [path]` checks a spec, a plan, a config file or a whole `hum/` folder. It reports every error with file and line, and exits non-zero on errors. It catches:
