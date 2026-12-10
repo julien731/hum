@@ -1,6 +1,6 @@
 ---
 spec: m1-data-model
-status: draft
+status: approved
 shared_files:
   - path: package.json
     rule: serial
@@ -32,7 +32,7 @@ This plan builds [the M1 spec](spec.md). It holds the technical decisions every 
 
 These apply to every item. Changing one means changing this plan through a pull request first.
 
-- **TD-1. Repository layout.** `plugin/` is the only folder that ships. `src/` holds the CLI source, `test/` the tests with made-up projects in `test/fixtures/`, `docs/` the documentation for people, and `hum/` Hum's own specs and plans. Each folder is created by the first item that puts a real file in it.
+- **TD-1. Repository layout.** `plugin/` is the only folder that ships. `src/` holds the CLI source, `test/` the tests with made-up projects in `test/fixtures/`, `tools/` the build and release scripts, `docs/` the documentation for people, and `hum/` Hum's own specs and plans. Each folder is created by the first item that puts a real file in it.
 - **TD-2. One plugin folder for all three tools.** Based on the packaging spike:
   - `.claude-plugin/marketplace.json` at the repository root and `plugin/.claude-plugin/plugin.json` serve both Claude Code and Codex CLI. No Codex-specific manifests, because Codex would use them instead of the shared ones.
   - The marketplace entry uses the `git-subdir` source: this repository's https URL, path `plugin`, ref `release`. Never the `github` source type, which Codex silently drops.
@@ -68,6 +68,9 @@ footprint:
     - plugin/
     - src/cli/
     - src/doctor/
+    - src/semver.ts
+    - src/version.ts
+    - tools/
     - test/packaging/
     - test/tools/
     - package.json
@@ -91,9 +94,9 @@ Creates the repository layout, the plugin folder that installs into all three to
 
   It works offline and says when it can't reach GitHub.
 - **AC4.** The `doctor` skill runs `hum doctor` through the relative path in TD-4 and shows its report. It loads as `/hum:doctor` in Claude Code, `$hum:doctor` in Codex and `hum-doctor` in OpenCode.
-- **AC5.** A working copy loads in each tool without a release, using the commands in CONTRIBUTING.md: `claude --plugin-dir ./plugin`, a local Codex marketplace, and a project `opencode.json` pointing at `./plugin`.
+- **AC5.** A working copy loads in each tool without a release, using the commands in CONTRIBUTING.md: `claude --plugin-dir ./plugin`, a local Codex marketplace in a temporary Codex home, and an `opencode.json` pointing at `plugin/` in a scratch folder outside the repository. An `opencode.json` inside the repository would load the working copy for every contributor, so the forbidden-folders check refuses one.
 - **AC6.** CI on every pull request runs typecheck, lint, unit tests, build, the package-contents check and the forbidden-folders check. All pass.
-- **AC7.** The release workflow, started by hand, builds the plugin, sets the version, commits it to `release` and tags it. Publishing to npm needs approval in a protected GitHub environment (OQ-3).
+- **AC7.** The release workflow, started by hand, builds the plugin, sets the version, commits it to `release` and tags it. Publishing to npm needs approval in a protected GitHub environment (OQ-3). `main` always carries the version `0.0.0-dev`; real versions exist only on `release`, so no release ever commits to `main`.
 - **AC8.** CONTRIBUTING.md and AGENTS.md describe the layout (TD-1), where skills go and where they must never go, how to load a working copy in each tool, and how to run each kind of test.
 
 **Tests**
