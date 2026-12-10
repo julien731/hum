@@ -7,3 +7,12 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Adding or upgrading a dependency is always reviewed by a person (PRINCIPLES.md).
+    open-pull-requests-limit: 5
+    groups:
+      dev-dependencies:
+        dependency-type: development

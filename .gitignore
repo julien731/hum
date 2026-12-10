@@ -13,3 +13,6 @@ coverage/
 .serena/
 .DS_Store
 *.log
+
+# Built CLI: only committed on the release branch
+plugin/scripts/hum.js

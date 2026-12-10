@@ -1,0 +1,27 @@
+{
+  "name": "hum-workspace",
+  "private": true,
+  "description": "Development workspace for Hum. The published package is in plugin/.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:tools": "node test/tools/run.mjs",
+    "check": "npm run typecheck && npm run lint && npm run build && npm test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "hum",
+  "owner": {
+    "name": "Hum"
+  },
+  "description": "Hum, a framework for building software with AI agents.",
+  "plugins": [
+    {
+      "name": "hum",
+      "description": "Plan, build, review and verify software with AI agents.",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/julien731/hum.git",
+        "path": "plugin",
+        "ref": "release"
+      }
+    }
+  ]
+}

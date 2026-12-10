@@ -16,4 +16,11 @@ Hum is a framework for building software with AI agents. It is pre-alpha. Read [
 ## Where things go
 
 - `hum/` holds Hum's own specs and plans. Read the relevant spec and plan before working on a milestone. The current one is [M1](hum/specs/m1-data-model/plan.md).
-- Never put skills or agents in `.claude/`, `.agents/`, `.codex/` or `.opencode/`. Agent tools load those folders automatically, so contributors would run Hum's unreleased workflows by accident.
+- `plugin/` is the only folder that ships. Skills go in `plugin/skills/<name>/SKILL.md`; the CLI source is in `src/` and is built into `plugin/scripts/hum.js`. See [CONTRIBUTING.md](CONTRIBUTING.md#repository-layout) for the full layout and the rules a skill must follow to work in every tool.
+- Never put skills, agents or plugin config in `.claude/`, `.agents/`, `.codex/`, `.opencode/` or an `opencode.json`. Agent tools load those automatically, so contributors would run Hum's unreleased workflows by accident.
+
+## Before you finish
+
+- `npm run check` must pass: typecheck, lint, build and tests.
+- If you changed a skill or the packaging, also run `npm run test:tools`, which runs the skills in every installed agent tool. It is local only and calls real models.
+- Adding a dependency needs the maintainer's approval first.

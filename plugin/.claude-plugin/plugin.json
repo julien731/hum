@@ -1,0 +1,11 @@
+{
+  "name": "hum",
+  "version": "0.0.0-dev",
+  "description": "Plan, build, review and verify software with AI agents.",
+  "author": {
+    "name": "Hum"
+  },
+  "homepage": "https://github.com/julien731/hum",
+  "repository": "https://github.com/julien731/hum",
+  "license": "MIT"
+}
