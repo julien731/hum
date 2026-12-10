@@ -27,6 +27,7 @@ jobs:
       contents: write
     outputs:
       tag: v${{ inputs.version }}
+      npm-tag: ${{ steps.npm-tag.outputs.npm-tag }}
     env:
       VERSION: ${{ inputs.version }}
     steps:
@@ -41,6 +42,9 @@ jobs:
       - run: npm ci
       - name: Check the version
         run: node tools/release.mjs check "$VERSION"
+      - name: Choose the npm distribution tag
+        id: npm-tag
+        run: echo "npm-tag=$(node tools/release.mjs npm-tag "$VERSION")" >> "$GITHUB_OUTPUT"
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
@@ -88,4 +92,8 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
       # Trusted publishing: npm checks this workflow's identity, so no npm token is stored.
-      - run: npx --yes npm@11 publish ./plugin --access public --provenance
+      # Prereleases go to the `next` tag; `latest` only ever points at a stable release.
+      # If this job fails, re-run just this job: the release branch, git tag and GitHub release already exist.
+      - run: npx --yes npm@11 publish ./plugin --access public --provenance --tag "$NPM_TAG"
+        env:
+          NPM_TAG: ${{ needs.release.outputs.npm-tag }}

@@ -88,7 +88,7 @@ Releases are cut by hand with the **Release** workflow (Actions → Release → 
 1. checks the version is higher than the last release and not yet tagged;
 2. runs every check, sets the version in both plugin manifests and builds the CLI;
 3. commits the result to the `release` branch, tags it `vX.Y.Z` and creates a GitHub release;
-4. publishes `plugin/` to npm as `@julien731/hum`, after a maintainer approves the run in the protected `npm` environment.
+4. publishes `plugin/` to npm as `@julien731/hum`, after a maintainer approves the run in the protected `npm` environment. A prerelease such as `1.0.0-beta.1` is published under the `next` tag, so `latest` always stays a stable release. If only this step fails, re-run just the npm job: the earlier steps can't run twice for the same version.
 
 `main` always carries the version `0.0.0-dev`. Claude Code and Codex CLI install from the `release` branch and only update when the version changes, so every release needs a new version.
 

@@ -108,3 +108,20 @@ describe("release set", () => {
     expect(versionIn(dir, "plugin/.claude-plugin/plugin.json")).toBe("1.4.0");
   });
 });
+
+describe("release npm-tag", () => {
+  it.each([
+    ["1.0.0", "latest"],
+    ["0.3.1", "latest"],
+    ["1.0.0-beta.1", "next"],
+    ["2.0.0-rc.10", "next"],
+  ])("publishes %s under %s", (version, tag) => {
+    const result = run(repo("0.0.0-dev"), "npm-tag", version);
+    expect(result.code).toBe(0);
+    expect(result.output.trim()).toBe(tag);
+  });
+
+  it("refuses a malformed version", () => {
+    expect(run(repo("0.0.0-dev"), "npm-tag", "latest").code).toBe(1);
+  });
+});

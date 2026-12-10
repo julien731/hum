@@ -3,6 +3,8 @@
 //   node tools/release.mjs check <version>  fails unless <version> is valid, not yet tagged,
 //                                           and higher than the version on the release branch
 //   node tools/release.mjs set <version>    writes <version> into both plugin manifests
+//   node tools/release.mjs npm-tag <version> prints the npm distribution tag: `next` for a
+//                                           prerelease, `latest` otherwise
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -25,13 +27,16 @@ function fail(message) {
 }
 
 const [action, version] = process.argv.slice(2);
-if (!["check", "set"].includes(action ?? "") || !version) {
-  fail("usage: node tools/release.mjs check|set <version>");
+if (!["check", "set", "npm-tag"].includes(action ?? "") || !version) {
+  fail("usage: node tools/release.mjs check|set|npm-tag <version>");
 }
 const next = parseExactVersion(version);
 if (!next) fail(`"${version}" is not a version like 1.2.3 or 1.2.3-beta.1`);
 
-if (action === "check") {
+if (action === "npm-tag") {
+  // npm refuses to publish a prerelease without an explicit tag, and `latest` must stay a stable release.
+  console.log(next.prerelease === undefined ? "latest" : "next");
+} else if (action === "check") {
   if (git("rev-parse", "--verify", "--quiet", `refs/tags/v${version}`)) fail(`tag v${version} already exists`);
   const released = git("show", "origin/release:plugin/package.json");
   if (released) {
