@@ -1,0 +1,75 @@
+import { type Document, isMap, isScalar, LineCounter, parseDocument } from "yaml";
+import type { z } from "zod";
+import type { Diagnostic } from "./diagnostics.js";
+
+/** A YAML document that remembers where it sits in its file, so problems can point at a line. */
+export interface LocatedYaml {
+  data: unknown;
+  /** 1-based line of the problem at `path`, or of the nearest parent that exists. */
+  lineOf(path: readonly (string | number)[]): number;
+  /** YAML syntax errors, already located. */
+  errors: Diagnostic[];
+}
+
+/**
+ * Parses YAML that starts on line `firstLine` of `file` (for example the line after a
+ * frontmatter `---`, or after a code fence).
+ */
+export function parseLocatedYaml(text: string, file: string, firstLine: number): LocatedYaml {
+  const lineCounter = new LineCounter();
+  const doc: Document = parseDocument(text, { lineCounter, prettyErrors: false, uniqueKeys: true });
+  const toLine = (offset: number) => firstLine + lineCounter.linePos(offset).line - 1;
+  const errors = doc.errors.map((error) => ({
+    file,
+    line: toLine(error.pos[0]),
+    message: `Invalid YAML: ${error.message.split("\n")[0]}`,
+  }));
+  return {
+    data: errors.length > 0 ? undefined : doc.toJS(),
+    errors,
+    lineOf(path) {
+      // A key points at its own line, not at its value's. A missing key has no node, so fall back
+      // to the nearest parent that exists.
+      for (let depth = path.length; depth >= 0; depth--) {
+        const parent: unknown = depth <= 1 ? doc.contents : doc.getIn(path.slice(0, depth - 1), true);
+        const key = path[depth - 1];
+        if (depth > 0 && typeof key === "string" && isMap(parent)) {
+          const pair = parent.items.find((p) => isScalar(p.key) && p.key.value === key);
+          const range = (pair?.key as { range?: [number, number, number] } | undefined)?.range;
+          if (range) return toLine(range[0]);
+          continue;
+        }
+        const node: unknown = depth === 0 ? doc.contents : doc.getIn(path.slice(0, depth), true);
+        const range = (node as { range?: [number, number, number] } | null | undefined)?.range;
+        if (range) return toLine(range[0]);
+      }
+      return firstLine;
+    },
+  };
+}
+
+/** Validates located YAML against a schema, turning each issue into a diagnostic on the right line. */
+export function checkSchema<T>(
+  located: LocatedYaml,
+  schema: z.ZodType<T>,
+  file: string,
+  describe: string,
+): { value: T | undefined; diagnostics: Diagnostic[] } {
+  if (located.errors.length > 0) return { value: undefined, diagnostics: located.errors };
+  const result = schema.safeParse(located.data ?? {});
+  if (result.success) return { value: result.data, diagnostics: [] };
+  const diagnostics = result.error.issues.flatMap((issue) => {
+    const path = issue.path as (string | number)[];
+    // Report each unknown key on its own line, with its full path.
+    if (issue.code === "unrecognized_keys") {
+      return issue.keys.map((key) => ({
+        file,
+        line: located.lineOf([...path, key]),
+        message: `${describe} has an unknown key \`${[...path, key].join(".")}\``,
+      }));
+    }
+    const where = path.length > 0 ? ` \`${path.join(".")}\`` : "";
+    return [{ file, line: located.lineOf(path), message: `${describe}${where}: ${issue.message}` }];
+  });
+  return { value: undefined, diagnostics };
+}

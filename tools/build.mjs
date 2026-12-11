@@ -16,7 +16,14 @@ await build({
   platform: "node",
   format: "esm",
   target: "node22",
-  banner: { js: "#!/usr/bin/env node" },
+  // Some bundled libraries are CommonJS and call require(); an ES module has none by default.
+  banner: {
+    js: [
+      "#!/usr/bin/env node",
+      'import { createRequire as __humCreateRequire } from "node:module";',
+      "const require = __humCreateRequire(import.meta.url);",
+    ].join("\n"),
+  },
   define: { __HUM_VERSION__: JSON.stringify(manifest.version) },
   legalComments: "inline",
   logLevel: "warning",

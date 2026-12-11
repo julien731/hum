@@ -1,0 +1,8 @@
+control_room:
+  adapter: github
+  repository: example-org/recipe-box
+roles:
+  strong-reasoning:
+    claude-code: opus
+  cheap:
+    codex: gpt-5.5-mini

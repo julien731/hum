@@ -1,0 +1,7 @@
+# Hum's own project settings. The format is described in docs/formats.md.
+control_room:
+  adapter: github
+  repository: julien731/hum
+# Pull requests don't name the models that wrote them; run records still do.
+evidence:
+  ai_disclosure: false

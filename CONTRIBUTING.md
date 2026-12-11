@@ -34,6 +34,7 @@ Hum is built with Hum, so this repository holds both the framework and a project
 | `src/` | The source of the `hum` CLI, in TypeScript | Built into `plugin/scripts/hum.js` |
 | `test/` | Tests, with made-up projects in `test/fixtures/` | No |
 | `tools/` | Build and release scripts | No |
+| `docs/` | Reference documentation, such as the [file formats](docs/formats.md) | No |
 | `hum/` | Hum's own specs and plans | No |
 
 Inside `plugin/`:
@@ -52,6 +53,7 @@ A skill must work unchanged in Claude Code, Codex CLI and OpenCode, and `test/pa
 - Frontmatter with `name` (the folder's name) and `description`, each on one line.
 - To run the CLI, give the path relative to the skill's own folder: `node <skill folder>/../../scripts/hum.js <command>`. All three tools tell the model where the skill's folder is. Don't use `${CLAUDE_PLUGIN_ROOT}` or `` !`command` `` shell injection: they only work in Claude Code.
 - A skill that runs a command declares `allowed-tools: Bash(node:*)`. Claude Code needs it to run the command without asking; the other tools ignore it.
+- A skill that needs a particular kind of model names its role, never a model: `metadata:` then `hum-role: strong-reasoning`, `fast-cheap` or `different-family`. Each project maps roles to models in `hum/config.yaml` ([formats](docs/formats.md#project-configuration)).
 
 ## Development
 
@@ -62,6 +64,7 @@ npm install
 npm run build        # builds plugin/scripts/hum.js
 npm run check        # typecheck, lint, build and test: what CI runs
 node plugin/scripts/hum.js doctor
+node plugin/scripts/hum.js validate   # checks hum/, as CI does
 ```
 
 ### Trying your working copy in each tool
@@ -77,6 +80,7 @@ Build first (`npm run build`), then:
 | Command | What it runs | Where |
 |---|---|---|
 | `npm test` | Unit tests, the skill lint, the manifest checks, the package-contents check and the forbidden-folders check | CI and locally |
+| `node plugin/scripts/hum.js validate hum/` | Checks Hum's own specs and plans | CI and locally |
 | `npm run test:tools` | Runs the `doctor` skill from your working copy in every agent tool you have installed, and checks that it called the CLI | Locally only |
 
 `npm run test:tools` calls real models with your own logins, so it never runs in CI: this repository is public, and CI holds no model credentials or write tokens. It leaves your tool configuration alone (see the comment at the top of `test/tools/run.mjs`). A tool you don't have is reported as skipped. Run it before opening a pull request that changes a skill or the packaging.
@@ -90,7 +94,7 @@ Releases are cut by hand with the **Release** workflow (Actions → Release → 
 3. commits the result to the `release` branch, tags it `vX.Y.Z` and creates a GitHub release;
 4. publishes `plugin/` to npm as `@julien731/hum`, after a maintainer approves the run in the protected `npm` environment. A prerelease such as `1.0.0-beta.1` is published under the `next` tag, so `latest` always stays a stable release. If only this step fails, re-run just the npm job: the earlier steps can't run twice for the same version.
 
-`main` always carries the version `0.0.0-dev`. Claude Code and Codex CLI install from the `release` branch and only update when the version changes, so every release needs a new version.
+`main` always carries the version `0.0.0-dev`. Claude Code and Codex CLI install from the `release` branch and only update when the version changes, so every release needs a new version. They also install prereleases, since a prerelease goes to the `release` branch like any other: the `next` tag only keeps it from npm's `latest`. Only cut a prerelease that is fit for every marketplace user.
 
 One-time setup before the first release, done by the repository owner:
 

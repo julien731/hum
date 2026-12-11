@@ -2,5 +2,6 @@
 
 import { doctorCommand } from "./doctor.js";
 import type { Command } from "./io.js";
+import { validateCommand } from "./validate.js";
 
-export const commands: readonly Command[] = [doctorCommand];
+export const commands: readonly Command[] = [doctorCommand, validateCommand];

@@ -1,0 +1,249 @@
+# Hum's file formats
+
+Hum keeps a feature's spec and plan as Markdown files in your repository, next to the code. People write and approve them through pull requests; Hum reads them. A few records live in the control room (GitHub issues, for now) instead.
+
+| What | Where | Written by |
+|---|---|---|
+| [Spec](#spec) | `hum/specs/<feature>/spec.md` | People, with an agent's help |
+| [Plan](#plan) | `hum/specs/<feature>/plan.md` | People, with an agent's help |
+| [Project configuration](#project-configuration) | `hum/config.yaml` | People |
+| [Run record](#run-record) | The control room | Hum |
+| [Discovered work](#discovered-work) | The control room | Hum's agents |
+| [Evidence](#evidence) | Each pull request's description | Hum, then people |
+
+Run `hum validate` to check the files in `hum/`, or `hum validate <path>` for one file or folder. It lists every problem with its file and line, and exits with code 1 if there is any.
+
+Every example below is copied from Hum's test fixtures, and a test checks that they still match.
+
+## Spec
+
+A spec says what a feature must do and why, without saying how.
+
+A feature's name is the name of its folder, in lowercase words joined by hyphens: `hum/specs/shopping-list/`. Run records and the control room refer to the feature by it. The spec and the plan don't repeat it, so renaming the folder renames the feature.
+
+The spec's frontmatter holds:
+
+- `key`: 1 to 10 uppercase letters or digits. Every work item's ID starts with it (`SL-1`, `SL-2`), so items from different features never share an ID in the control room, while staying short enough for dependencies, issue titles and branch names.
+- `title`.
+- `status`: `draft` or `approved`. See [Approval](#approval).
+
+Business rules (`BR-n`), acceptance criteria (`AC-n`) and open questions (`OQ-n`) are list items whose ID is in bold at the start, optionally followed by a short title. A spec needs at least one acceptance criterion. An open question counts as answered once its text starts with "Answered".
+
+<!-- example: test/fixtures/valid/hum/specs/shopping-list/spec.md -->
+```markdown
+---
+key: SL
+title: Shopping list from recipes
+status: approved
+---
+```
+
+<!-- example: test/fixtures/valid/hum/specs/shopping-list/spec.md -->
+```markdown
+- **BR-1. Quantities add up.** The same ingredient from two recipes appears once, with the quantities added when their units match.
+- **BR-2. The list belongs to one person.** Nobody else sees or edits it.
+
+## Acceptance criteria
+
+- **AC-1.** Choosing recipes builds a list with every ingredient they need.
+- **AC-2.** Ticking an item keeps it on the list, crossed out, until the list is cleared.
+
+## Open questions
+
+- **OQ-1. Can a list be shared with a household?** Answered: not in this feature.
+- **OQ-2. Do we convert between units, such as grams and ounces?**
+```
+
+## Plan
+
+A plan says how the spec next to it will be built: the decisions made once for every item, and the work items themselves. Its frontmatter holds:
+
+- `status`: `draft` or `approved`. A plan can only be approved once its spec is.
+- `shared_files` (optional): files that several items are likely to touch, each with a rule and a reason.
+  - `serial`: items that touch the file run one after another, because the order of changes matters.
+  - `add-only`: items only add to the file, so they can run at the same time and conflicts keep both sides.
+
+<!-- example: test/fixtures/valid/hum/specs/shopping-list/plan.md -->
+```markdown
+---
+status: approved
+shared_files:
+  - path: src/i18n/en.json
+    rule: add-only
+    reason: Every screen adds its own strings.
+  - path: db/migrations/
+    rule: serial
+    reason: Migrations run in order.
+---
+```
+
+Technical decisions (`TD-n`) are list items like the spec's entries, outside any work item.
+
+### Work items
+
+Each work item is a `##` heading with its ID and title, followed by:
+
+1. a `yaml` code block with:
+   - `id`: the same ID as the heading, starting with the spec's key;
+   - `type`: `build` for a change a user would recognise, delivered as one pull request, or `spike` for a throwaway prototype that answers an open question. A spike's output is a finding written into the plan or the spec, not code to merge;
+   - `depends_on` (optional): the items that must be accepted first, each with a reason;
+   - `footprint`: the `areas` and `paths` the item is expected to touch. At least one of them must be listed.
+2. an **Acceptance criteria** list, with IDs. They start again at `AC-1` in every item.
+3. a **Tests** list.
+
+<!-- example: test/fixtures/valid/hum/specs/shopping-list/plan.md -->
+````markdown
+## SL-2: Tick items off
+
+```yaml
+id: SL-2
+type: build
+depends_on:
+  - item: SL-1
+    reason: Needs the list that SL-1 creates.
+footprint:
+  areas: [lists]
+```
+
+**Acceptance criteria**
+
+- **AC-1.** Ticking an item crosses it out and keeps it on the list.
+- **AC-2.** Clearing the list removes ticked items.
+
+**Tests**
+
+- End to end: tick, untick and clear.
+````
+
+`hum validate` reports, among other problems:
+
+- an ID used twice: an item, a criterion within an item, a rule, a decision or a question;
+- a dependency on an item the plan doesn't have, a dependency with no reason, and a dependency cycle;
+- an item with no acceptance criteria, no tests, an empty footprint or an unknown type;
+- a shared file with no reason;
+- an item whose ID doesn't start with the spec's key.
+- a heading that looks like a work item but isn't written as `## <ID>: <title>`, which would otherwise drop the item.
+
+### Lifecycle of a work item
+
+| State | Comes from |
+|---|---|
+| `draft` | The plan's status is `draft` |
+| `approved` | The plan was approved (stored in git) |
+| `ready` | Every dependency is accepted |
+| `running` | A run record shows the item in progress |
+| `in-review` | The item's pull request is open |
+| `blocked` | The control room records a reason (stored there) |
+| `accepted` | The item's pull request is merged |
+
+Only `approved` and `blocked` are stored; Hum works out the others from facts that git, GitHub and the run records already hold. An item moves `draft → approved → ready → running → in-review → accepted`. It can become `blocked` from `ready`, `running` or `in-review`, and goes back to one of them once unblocked. An approved item returns to `draft` if its plan does.
+
+### Approval
+
+A spec or plan counts as approved only when `status: approved` reached the default branch through a pull request merged by a trusted person. Merging is the approval, so a spec is usually drafted and approved in the same pull request. A document that says `approved` only on a branch, or that was last merged by someone untrusted or pushed without a pull request, isn't approved. Every later change to it is a new approval decision, made by whoever merges that change.
+
+## Project configuration
+
+`hum/config.yaml` is optional, and so is each of its sections.
+
+- `control_room`: where Hum keeps its records. `adapter` picks the control room, and the other fields are that adapter's own settings, since each one locates its records differently. For now the only adapter is `github`, whose one setting is `repository`, as `owner/name`.
+- `trust.allow`: people trusted on top of the repository owner and the collaborators with write access.
+- `roles`: the model each agent tool uses for a role. Skills name the kind of model they need, never a model, so a project can change models in one place. The roles are `strong-reasoning`, `fast-cheap` and `different-family`; the tools are `claude-code`, `codex` and `opencode`. A step fails with a clear message when its role has no model for the tool it runs in.
+- `evidence.ai_disclosure`: whether pull requests include the [AI disclosure](#evidence). It's on unless set to `false`. Run records name the models either way.
+
+<!-- example: test/fixtures/valid/hum/config.yaml -->
+```yaml
+control_room:
+  adapter: github
+  repository: example-org/recipe-box
+trust:
+  allow: [sam-cook]
+roles:
+  strong-reasoning:
+    claude-code: opus
+    codex: gpt-5.5
+    opencode: anthropic/claude-opus-5-5
+  fast-cheap:
+    claude-code: haiku
+    codex: gpt-5.5-mini
+```
+
+A skill declares its role in its frontmatter:
+
+```yaml
+metadata:
+  hum-role: strong-reasoning
+```
+
+## Run record
+
+A run builds a plan's items in dependency order. Hum stores one record per run in the control room, as JSON. A run without `endedAt` is still going. Each item has an `outcome` once it's done: `built`, `blocked` (with a `blockedReason`), `failed` or `skipped`. `reviewCycles` counts how many times review sent the item back for fixes. `models` says which role, tool and model did each step, so results can be compared across models.
+
+<!-- example: test/fixtures/records/run.json -->
+```json
+    {
+      "item": "SL-2",
+      "outcome": "blocked",
+      "startedAt": "2026-12-01T09:41:00Z",
+      "endedAt": "2026-12-01T10:12:00Z",
+      "reviewCycles": 0,
+      "costUsd": 1.13,
+      "blockedReason": "The list screen has no design for ticked items.",
+      "models": [
+        {
+          "step": "build",
+          "role": "strong-reasoning",
+          "tool": "claude-code",
+          "model": "opus"
+        }
+      ]
+    }
+```
+
+## Discovered work
+
+When an agent finds work outside its own item, such as a bug that was already there, it files it in the control room as a `candidate`. It only becomes planned work through a pull request on a plan; the record then says which item it became (`status: planned`, `plannedAs`). A person can also mark it `dismissed`.
+
+<!-- example: test/fixtures/records/discovered-work.json -->
+```json
+{
+  "title": "Clearing an empty list shows an error",
+  "description": "Found while building SL-2: clearing a list with no ticked items returns a 500.",
+  "foundIn": "SL-2",
+  "filedBy": "2026-12-01-shopping-list",
+  "status": "candidate"
+}
+```
+
+## Evidence
+
+Evidence is what every item's pull request must show a reviewer. Hum writes it into the pull request's description, people may edit it, and Hum reads it back. It starts with a marker naming the item, followed by these sections:
+
+- **Intent**: what the change does and why.
+- **Proof**: tests run and their results, screenshots, logs.
+- **Risk**: starts with `**Level:** low`, `medium` or `high`, then any notes.
+- **AI disclosure**: which agents and models wrote and reviewed the change. It tells a reviewer what to watch for, for example when models of the same family both wrote and reviewed it, and meets the disclosure rules many projects have. A project can leave it out with `evidence.ai_disclosure: false`.
+- **Where to look**: where a reviewer's attention matters most.
+
+Headings match whatever their case, text a person adds inside a section is read with it, and sections Hum doesn't know are ignored, so a person can add screenshots or notes freely.
+
+<!-- example: test/fixtures/evidence.md -->
+```markdown
+<!-- hum:evidence item=SL-2 -->
+
+## Intent
+
+Lets a cook tick items off the list while shopping. Ticked items stay on the list, crossed out,
+until the list is cleared (spec AC-2).
+
+## Proof
+
+- `npm test`: 48 passed, 0 failed.
+- End to end: tick, untick and clear on a list built from two recipes.
+
+## Risk
+
+**Level:** low
+
+Touches only the list screen and one new column.
+```
