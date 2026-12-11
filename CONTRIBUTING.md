@@ -55,6 +55,20 @@ A skill must work unchanged in Claude Code, Codex CLI and OpenCode, and `test/pa
 - A skill that runs a command declares `allowed-tools: Bash(node:*)`. Claude Code needs it to run the command without asking; the other tools ignore it.
 - A skill that needs a particular kind of model names its role, never a model: `metadata:` then `hum-role: strong-reasoning`, `fast-cheap` or `different-family`. Each project maps roles to models in `hum/config.yaml` ([formats](docs/formats.md#project-configuration)).
 
+## Control rooms
+
+A control room is the tool where people follow Hum's work and answer its questions: GitHub issues, for now. Hum reaches one through an adapter.
+
+- `src/control-room/contract.ts` is the contract: what every adapter must do, and the shape of what it reads.
+- `src/control-room/sync.ts` pushes a plan to any adapter. It's written once: an adapter stores and returns records, and never compares them with the plan itself.
+- `src/control-room/memory/` is a complete adapter held in memory, which the tests use.
+- `src/trust/` decides whose records, labels and comments Hum listens to: the owner, the people with write access, and the people listed in `hum/config.yaml`.
+
+Two rules:
+
+- **Read a control room only through `readTrusted`** in `src/trust/`, never through an adapter's `readState`. On a public repository anyone can open an issue or comment, so everything from untrusted people is dropped before sync, state or an agent sees it. A test fails if anything else in `src/` calls `readState`.
+- **Every adapter runs the contract suite:** `controlRoomContract(name, factory)` from `test/control-room/contract-suite.ts`, the way `test/control-room/memory.test.ts` does. A case that should hold for every control room goes in the suite, not in one adapter's tests.
+
 ## Development
 
 You need Node.js 22 or later.
@@ -79,7 +93,7 @@ Build first (`npm run build`), then:
 
 | Command | What it runs | Where |
 |---|---|---|
-| `npm test` | Unit tests, the skill lint, the manifest checks, the package-contents check and the forbidden-folders check | CI and locally |
+| `npm test` | Unit tests, the control-room contract suite, the skill lint, the manifest checks, the package-contents check and the forbidden-folders check | CI and locally |
 | `node plugin/scripts/hum.js validate hum/` | Checks Hum's own specs and plans | CI and locally |
 | `npm run test:tools` | Runs the `doctor` skill from your working copy in every agent tool you have installed, and checks that it called the CLI | Locally only |
 
