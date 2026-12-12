@@ -113,6 +113,29 @@ describe("the in-memory control room", () => {
     expect((await olive.readState()).records[1]?.labels).toEqual([{ name: "hum:in-review", by: "colin" }]);
   });
 
+  it("hands a label over only to someone who may change the record", async () => {
+    const tracker = new MemoryRoom({ owner: "olive", collaborators: ["colin"] });
+    const olive = tracker.as("olive");
+    const ref = await olive.createRecord(item(await olive.createRecord(feature)));
+    const labels = async () => (await olive.readState()).records[1]?.labels;
+
+    tracker.label("mallory", ref, "hum:needs-you");
+    tracker.label("mallory", ref, "priority:high");
+    await olive.postEscalation(ref, { id: "e1", question: "Which unit?" });
+    expect(await labels()).toEqual([
+      { name: "hum:needs-you", by: "olive" },
+      { name: "priority:high", by: "mallory" },
+    ]);
+
+    tracker.label("mallory", ref, "hum:needs-you");
+    await tracker.as("mallory").postEscalation(ref, { id: "e2", question: "Mine?" });
+    tracker.label("colin", ref, "priority:high");
+    expect(await labels()).toEqual([
+      { name: "hum:needs-you", by: "olive" },
+      { name: "priority:high", by: "colin" },
+    ]);
+  });
+
   it("gives write access when granted, whatever the case of the name", async () => {
     const tracker = new MemoryRoom({ owner: "Olive" });
     expect(tracker.canWrite("olive")).toBe(true);

@@ -198,6 +198,8 @@ export interface ControlRoom {
   /**
    * Asks the project's people a question about an item: a comment, the `hum:needs-you` label and
    * whatever makes the control room notify them. Their replies on the record are the answers.
+   * The label ends up applied by the adapter's account even when someone had put it there before,
+   * so a question still shows as needing an answer when an outsider labelled the record first.
    */
   postEscalation(item: Ref, escalation: Escalation): Promise<void>;
   /**

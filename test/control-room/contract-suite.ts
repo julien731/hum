@@ -535,6 +535,30 @@ export function controlRoomContract(name: string, factory: () => ContractHarness
       );
 
       it(
+        "shows a question as needing an answer, whoever labelled the record first",
+        withRoom(async (harness, context) => {
+          const { outsider } = harness;
+          if (!outsider?.label) return context.skip();
+          const { state } = await synced(harness);
+          const { ref, createdBy } = itemRecord(state, "SL-2");
+          const read = async () => itemRecord(await readTrusted(harness.room), "SL-2");
+
+          await outsider.label(ref, LABELS.needsYou);
+          expect((await read()).labels).toEqual([]);
+
+          await harness.room.postEscalation(ref, { id: "e1", question: "Do ticked items stay on the list?" });
+          expect((await read()).labels).toEqual([{ name: LABELS.needsYou, by: createdBy }]);
+
+          // Neither a label nor a question from the outsider takes the trusted label away.
+          await outsider.label(ref, LABELS.needsYou);
+          await outsider.room.postEscalation(ref, { id: "e2", question: "Who owns this?" }).catch(() => undefined);
+          const after = await read();
+          expect(after.labels).toEqual([{ name: LABELS.needsYou, by: createdBy }]);
+          expect(escalationsOf(after).map((escalation) => escalation.id)).toEqual(["e1"]);
+        }),
+      );
+
+      it(
         "ignores a comment from an outsider, and keeps a trusted answer in the same thread",
         withRoom(async (harness, context) => {
           const { outsider } = harness;

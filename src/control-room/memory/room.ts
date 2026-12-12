@@ -11,6 +11,7 @@ import {
   type Comment,
   type ControlRoom,
   LABELS,
+  type Label,
   type RecordContent,
   type Ref,
   type RoomRecord,
@@ -55,8 +56,7 @@ export class MemoryRoom {
 
   /** Applies a label as a person would, by hand. */
   label(person: string, ref: Ref, name: string): void {
-    const record = this.find(ref);
-    if (!record.labels.some((label) => label.name === name)) record.labels.push({ name, by: person });
+    this.applyLabel(this.find(ref), { name, by: person });
     this.writes++;
   }
 
@@ -111,9 +111,7 @@ export class MemoryRoom {
       postEscalation: async (ref, escalation) => {
         const record = this.find(ref, "item");
         record.comments.push({ kind: "escalation", by: person, id: escalation.id, body: escalation.question });
-        if (!record.labels.some((label) => label.name === LABELS.needsYou)) {
-          record.labels.push({ name: LABELS.needsYou, by: person });
-        }
+        this.applyLabel(record, { name: LABELS.needsYou, by: person });
         this.writes++;
       },
       postRunReport: async (ref, run) => {
@@ -137,13 +135,29 @@ export class MemoryRoom {
     return record;
   }
 
-  /** A record the person may change: their own, or anyone's if they have write access. */
+  /** People may change their own records, and anyone's if they have write access. */
+  private mayChange(person: string, record: RoomRecord): boolean {
+    return sameName(record.createdBy, person) || this.canWrite(person);
+  }
+
+  /** A record the person may change. */
   private own(person: string, ref: Ref, kind?: RecordContent["kind"]): RoomRecord {
     const record = this.find(ref, kind);
-    if (!sameName(record.createdBy, person) && !this.canWrite(person)) {
+    if (!this.mayChange(person, record)) {
       throw new Error(`${person} can't change record ${ref}: it belongs to ${record.createdBy}.`);
     }
     return record;
+  }
+
+  /**
+   * Puts a label on a record. When the label is already there, it becomes the newcomer's only if
+   * they may change the record. So a label from someone trusted is never hidden behind the same
+   * label applied earlier by an outsider, and an outsider can't take a trusted label over.
+   */
+  private applyLabel(record: RoomRecord, label: Label): void {
+    const at = record.labels.findIndex((existing) => existing.name === label.name);
+    if (at === -1) record.labels.push(label);
+    else if (this.mayChange(label.by, record)) record.labels[at] = label;
   }
 
   private checkLinks(parent: Ref | null, dependsOn: readonly Ref[]): void {
