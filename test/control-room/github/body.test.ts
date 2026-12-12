@@ -199,6 +199,16 @@ describe("comments", () => {
     );
   });
 
+  it("keeps a backslash in a blocked reason from breaking the table", () => {
+    const blocked = {
+      ...run,
+      items: [{ item: "SL-2", outcome: "blocked", blockedReason: "Path C:\\lists\\| is unclear" }],
+    };
+    const comment = runReportComment(RunRecordSchema.parse(blocked));
+    expect(comment.split("\n").at(-1)).toBe("| SL-2 | blocked: Path C:\\\\lists\\\\\\| is unclear | 0 |  |  |");
+    expect(readComment("olive", comment)).toMatchObject({ kind: "run-report" });
+  });
+
   it("takes every other comment for a reply, with the line endings of GitHub's editor made plain", () => {
     expect(readComment("colin", "Yes, crossed out.\r\nUntil the list is cleared.")).toEqual({
       kind: "reply",

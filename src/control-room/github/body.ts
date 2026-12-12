@@ -210,7 +210,12 @@ export function escalationComment(escalation: Escalation): string {
 }
 
 const money = (amount: number | undefined) => (amount === undefined ? "" : `$${amount.toFixed(2)}`);
-const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s*\r?\n\s*/g, " ");
+/** Text for one cell of a table: a `|` in it would end the cell, and a `\` before one would undo its escape. */
+const cell = (text: string) =>
+  text
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/\s*\r?\n\s*/g, " ");
 
 /** A run, in words and a table, for the people reading the feature's issue. */
 function runSummary(run: RunRecord): string {
