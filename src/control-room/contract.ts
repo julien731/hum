@@ -164,7 +164,8 @@ export interface ControlRoom {
 
   /**
    * True for the owner of the control room's project and for the people who can write to it. With
-   * the project's own list, this is the whole of who Hum trusts by default (BR-5).
+   * the project's own list, this is the whole of who Hum trusts by default (BR-5). The name comes
+   * in lower case, without a leading `@`.
    */
   canWrite(person: string): Promise<boolean>;
 
@@ -190,7 +191,8 @@ export interface ControlRoom {
   /**
    * Sets the status shown on an item's record, replacing the one before, or clears it. The status
    * is one of `hum:in-progress`, `hum:in-review` and `hum:blocked`, the last with its reason as the
-   * label's note.
+   * label's note. Like any change to a record, it fails for someone who can't write to the control
+   * room: an outsider must not be able to remove a status a trusted person set.
    */
   setStatus(item: Ref, status: StoredStatus | undefined): Promise<void>;
   /**

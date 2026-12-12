@@ -42,6 +42,20 @@ describe("trustPolicy", () => {
     expect(await policy.isTrusted("sam")).toBe(false);
   });
 
+  it("gives every spelling of a name the same answer, whichever is asked about first", async () => {
+    for (const spellings of [
+      ["@olive", "olive", " Olive "],
+      ["olive", "@OLIVE"],
+      [" @Colin", "colin"],
+    ]) {
+      const policy = trustPolicy(tracker().as("olive"));
+      for (const name of spellings) expect(await policy.isTrusted(name), name).toBe(true);
+    }
+    const policy = trustPolicy(tracker().as("olive"));
+    expect(await policy.isTrusted("@mallory")).toBe(false);
+    expect(await policy.isTrusted("mallory")).toBe(false);
+  });
+
   it("never trusts someone the control room couldn't name", async () => {
     let asked = 0;
     const policy = trustPolicy({ canWrite: async () => ++asked > 0 }, [""]);
@@ -63,8 +77,9 @@ describe("trustPolicy", () => {
     );
 
     expect(
-      await Promise.all(["colin", "Colin", "mallory", "sam-cook", "mallory"].map((p) => policy.isTrusted(p))),
+      await Promise.all(["@Colin", "colin", " Mallory ", "sam-cook", "mallory"].map((p) => policy.isTrusted(p))),
     ).toEqual([true, true, false, true, false]);
+    // The control room is asked about the plain name, whichever spelling came first.
     expect(asked).toEqual(["colin", "mallory"]);
   });
 

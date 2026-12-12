@@ -79,6 +79,7 @@ describe("the in-memory control room", () => {
       "mallory can't change record 1: it belongs to olive.",
     );
     await expect(mallory.closeRecord(parent, "not-planned")).rejects.toThrow("can't change record");
+    await expect(mallory.reopenRecord(parent)).rejects.toThrow("can't change record");
     await tracker.as("colin").updateRecord(parent, { ...feature, title: "Renamed" });
     // Anyone can open a record of their own and change it.
     const theirs = await mallory.createRecord(feature);
@@ -89,6 +90,27 @@ describe("the in-memory control room", () => {
       ["olive", "Renamed"],
       ["mallory", "Theirs"],
     ]);
+  });
+
+  it("lets only people with write access set or clear the status of someone else's item", async () => {
+    const tracker = new MemoryRoom({ owner: "olive", collaborators: ["colin"] });
+    const olive = tracker.as("olive");
+    const ref = await olive.createRecord(item(await olive.createRecord(feature)));
+    await olive.setStatus(ref, { status: "blocked", reason: "No design yet." });
+    const mallory = tracker.as("mallory");
+    const writes = tracker.writes;
+
+    await expect(mallory.setStatus(ref, undefined)).rejects.toThrow(
+      "mallory can't change record 2: it belongs to olive.",
+    );
+    await expect(mallory.setStatus(ref, { status: "in-progress" })).rejects.toThrow("can't change record");
+    expect(tracker.writes).toBe(writes);
+    expect((await olive.readState()).records[1]?.labels).toEqual([
+      { name: "hum:blocked", by: "olive", note: "No design yet." },
+    ]);
+
+    await tracker.as("colin").setStatus(ref, { status: "in-review" });
+    expect((await olive.readState()).records[1]?.labels).toEqual([{ name: "hum:in-review", by: "colin" }]);
   });
 
   it("gives write access when granted, whatever the case of the name", async () => {

@@ -3,7 +3,7 @@
 //
 // `MemoryRoom` is the tool itself, the way GitHub is. `as(person)` gives the adapter acting as one
 // account, the way a token does. Like a public repository, it lets anyone open a record, comment
-// and label, and only lets people with write access change someone else's record.
+// and label, and only lets people with write access change someone else's record or its status.
 
 import { DiscoveredWorkSchema, RunRecordSchema } from "../../model/records.js";
 import {
@@ -96,7 +96,8 @@ export class MemoryRoom {
         this.addComment(ref, { kind: "notice", by: person, body });
       },
       setStatus: async (ref, status) => {
-        const record = this.find(ref, "item");
+        // Setting a status removes the one before, so it takes the same access as changing the record.
+        const record = this.own(person, ref, "item");
         record.labels = record.labels.filter((label) => !statusLabels.includes(label.name));
         if (status) {
           record.labels.push({
@@ -137,8 +138,8 @@ export class MemoryRoom {
   }
 
   /** A record the person may change: their own, or anyone's if they have write access. */
-  private own(person: string, ref: Ref): RoomRecord {
-    const record = this.find(ref);
+  private own(person: string, ref: Ref, kind?: RecordContent["kind"]): RoomRecord {
+    const record = this.find(ref, kind);
     if (!sameName(record.createdBy, person) && !this.canWrite(person)) {
       throw new Error(`${person} can't change record ${ref}: it belongs to ${record.createdBy}.`);
     }

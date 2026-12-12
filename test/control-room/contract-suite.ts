@@ -516,6 +516,25 @@ export function controlRoomContract(name: string, factory: () => ContractHarness
       );
 
       it(
+        "keeps the status a trusted person set when an outsider tries to change it",
+        withRoom(async (harness, context) => {
+          const { outsider } = harness;
+          if (!outsider) return context.skip();
+          const { state } = await synced(harness);
+          const { ref, createdBy } = itemRecord(state, "SL-1");
+          const blocked = { status: "blocked", reason: "The list screen has no design." } as const;
+          await harness.room.setStatus(ref, blocked);
+
+          await expect(outsider.room.setStatus(ref, undefined)).rejects.toThrow();
+          await expect(outsider.room.setStatus(ref, { status: "in-review" })).rejects.toThrow();
+
+          const after = itemRecord(await readTrusted(harness.room), "SL-1");
+          expect(statusOf(after)).toEqual({ ...blocked, by: createdBy });
+          expect(labelNames(after)).toEqual([LABELS.blocked]);
+        }),
+      );
+
+      it(
         "ignores a comment from an outsider, and keeps a trusted answer in the same thread",
         withRoom(async (harness, context) => {
           const { outsider } = harness;

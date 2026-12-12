@@ -22,7 +22,7 @@ export interface TrustPolicy {
   isTrusted(person: string): Promise<boolean>;
 }
 
-/** Names compare whatever their case, with or without a leading `@`. */
+/** Names compare whatever their case, with or without a leading `@` or spaces around them. */
 function normalise(person: string): string {
   return person.trim().replace(/^@/, "").toLowerCase();
 }
@@ -45,7 +45,8 @@ export function trustPolicy(room: Pick<ControlRoom, "canWrite">, allow: readonly
       if (allowed.has(name)) return Promise.resolve(true);
       let answer = asked.get(name);
       if (!answer) {
-        answer = room.canWrite(person);
+        // Ask about the name the answer is kept under, so every spelling of it gets the same answer.
+        answer = room.canWrite(name);
         asked.set(name, answer);
       }
       return answer;
