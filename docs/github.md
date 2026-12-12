@@ -1,0 +1,84 @@
+# GitHub as the control room
+
+The control room is where you follow Hum's work and answer its questions. With the GitHub adapter, that is your repository's issues. The plan in git stays the source of truth: `hum sync` makes the issues match it, and never the other way round.
+
+## Setting it up
+
+Name the repository in `hum/config.yaml` ([formats](formats.md#project-configuration)):
+
+```yaml
+control_room:
+  adapter: github
+  repository: owner/name
+```
+
+Hum needs a GitHub token of an account that can write to that repository. It takes `GITHUB_TOKEN` if it's set, and otherwise the token of the GitHub CLI (`gh auth login`). The token is only ever sent to GitHub: Hum doesn't print it or store it.
+
+## Syncing a plan
+
+```sh
+hum sync                                   # every approved plan under hum/specs/
+hum sync hum/specs/shopping-list/plan.md   # one plan
+hum sync --dry-run                         # list the changes without making them
+```
+
+Run it from the project's root. It says what it created, updated, restored and closed, and running it again changes nothing.
+
+- **Only approved plans are synced.** A plan with `status: draft` is skipped, or refused if you name it. Merging a plan with `status: approved` is what approves it, so sync from the default branch.
+- **Plans are validated first.** If `hum validate` would report a problem in a plan, its spec or `hum/config.yaml`, nothing is synced.
+- **Rate limits are respected.** When GitHub asks Hum to slow down, it waits and goes on. A request that fails because of a server error is tried a few more times.
+
+## What Hum writes
+
+| Hum | GitHub |
+|---|---|
+| A feature (its spec) | An issue titled `<key>: <title>`, such as `SL: Shopping list from recipes` |
+| A work item | A sub-issue of the feature's issue, titled `<ID>: <title>`, such as `SL-2: Tick items off` |
+| A dependency between items | A "blocked by" link between their issues |
+| An item's acceptance criteria | A task list in the issue's body |
+| A stored status | One of the labels `hum:in-progress`, `hum:in-review` and `hum:blocked`. The reason of a block is quoted at the top of the issue |
+| A question for you (an escalation) | A comment on the item's issue, the `hum:needs-you` label, and the repository's owner as assignee. Your replies on the issue are the answers |
+| A run report | A comment on the feature's issue |
+| Work an agent found outside its item | An issue of its own, labelled `hum:discovered` |
+| An item removed from the plan | Its issue is closed as not planned |
+
+Hum creates its labels in the repository the first time it needs them. When the repository belongs to an organization there is no single owner to assign, so a question is shown by the label alone.
+
+### Hum's part of an issue
+
+In an issue's body, Hum only writes between two hidden markers:
+
+```markdown
+<!-- hum:begin {"record":"item","feature":"shopping-list","item":"SL-2","type":"build","synced":"1f0c9a4b7d2e"} -->
+### Acceptance criteria
+
+- [ ] **AC-1.** Ticking an item crosses it out and keeps it on the list.
+- [ ] **AC-2.** Clearing the list removes ticked items.
+
+<sub>Hum keeps this section in step with `hum/specs/shopping-list/plan.md`. …</sub>
+<!-- hum:end -->
+```
+
+The opening marker is how Hum recognises its issues from any clone: it carries the item's ID from the plan, so there is no local file linking plans to issue numbers.
+
+- **Write anything you like outside the markers.** Hum never changes it.
+- **Tick the criteria as they're met.** Hum keeps the ticks when it rewrites the section.
+- **Don't edit the rest of the section, or delete the markers.** An issue without them is no longer one of Hum's, and the next sync opens a new one.
+
+## What the plan decides
+
+An issue's title, its acceptance criteria, its parent and what blocks it come from the spec and the plan. If someone changes one of them in GitHub, the next sync puts it back and leaves a comment saying that the change belongs in a pull request on the plan. The same goes for closing as not planned an item the plan still has: Hum reopens it.
+
+Labels of your own, assignees, milestones, comments and everything outside Hum's section are yours, and sync leaves them alone.
+
+## Who Hum listens to
+
+On a public repository anyone can open an issue or comment. Hum only takes into account what comes from people it trusts:
+
+- the repository's owner;
+- the people GitHub gives the write permission or more (the write, maintain and admin roles);
+- the people listed under `trust.allow` in `hum/config.yaml`.
+
+Everything else is ignored: an issue that imitates one of Hum's, a comment, or a label applied by someone who can triage but not write. It never becomes work, never changes a status, and is never shown to an agent. `hum sync` reports how much it left out, as counts only.
+
+Hum must itself run as a trusted account, or it wouldn't recognise the issues it wrote. It refuses to sync otherwise.

@@ -1,0 +1,370 @@
+// The real GitHub client, with the network replaced: what it asks GitHub for, and how it turns the
+// answers into the plain shapes the adapter reads. No request leaves the machine.
+
+import { describe, expect, it } from "vitest";
+import { GitHubError } from "../../../src/control-room/github/client.js";
+import { API_VERSION, octokitClient } from "../../../src/control-room/github/octokit.js";
+
+interface Sent {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  body: unknown;
+  authorization: string | null;
+  userAgent: string | null;
+  apiVersion: string | null;
+}
+
+interface Answer {
+  status?: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+}
+
+/** A client whose requests are answered by `answer` instead of GitHub. */
+function setup(answer: (sent: Sent) => Answer) {
+  const sent: Sent[] = [];
+  const warnings: string[] = [];
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    const request: Sent = {
+      method: init?.method ?? "GET",
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams),
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      authorization: headers.get("authorization"),
+      userAgent: headers.get("user-agent"),
+      apiVersion: headers.get("x-github-api-version"),
+    };
+    sent.push(request);
+    const { status = 200, body, headers: extra = {} } = answer(request);
+    return new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json", ...extra },
+    });
+  }) as typeof fetch;
+  const client = octokitClient({
+    token: "test-token",
+    repository: "olive/recipe-box",
+    fetch: fakeFetch,
+    warn: (message) => warnings.push(message),
+  });
+  return { client, sent, warnings };
+}
+
+const rawIssue = (number: number, extra: object = {}) => ({
+  id: 5000 + number,
+  number,
+  title: `Issue ${number}`,
+  body: "Text",
+  user: { login: "olive" },
+  state: "open",
+  state_reason: null,
+  labels: [],
+  assignees: [],
+  comments: 0,
+  repository_url: "https://api.github.com/repos/olive/recipe-box",
+  ...extra,
+});
+
+/** An issue as the GraphQL list returns it. */
+const listedIssue = (number: number, extra: object = {}) => ({
+  fullDatabaseId: String(5000 + number),
+  number,
+  title: `Issue ${number}`,
+  body: "Text",
+  state: "OPEN",
+  stateReason: null,
+  author: { login: "olive" },
+  labels: { nodes: [] },
+  assignees: { nodes: [] },
+  comments: { totalCount: 0 },
+  ...extra,
+});
+
+describe("the Octokit client", () => {
+  it("lists every issue, oldest first, page after page, through the GraphQL API", async () => {
+    const page = (nodes: object[], next: string | null) => ({
+      body: { data: { repository: { issues: { pageInfo: { hasNextPage: next !== null, endCursor: next }, nodes } } } },
+    });
+    const { client, sent } = setup(({ body }) =>
+      (body as { variables: { after: string | null } }).variables.after === "cursor-1"
+        ? page([listedIssue(3, { state: "CLOSED", stateReason: "NOT_PLANNED", comments: { totalCount: 2 } })], null)
+        : page(
+            [
+              listedIssue(1, {
+                body: "",
+                author: null,
+                labels: { nodes: [{ name: "hum:blocked" }, { name: "bug" }] },
+                assignees: { nodes: [{ login: "colin" }] },
+              }),
+            ],
+            "cursor-1",
+          ),
+    );
+
+    const issues = await client.listIssues();
+
+    expect(issues).toEqual([
+      {
+        id: 5001,
+        number: 1,
+        title: "Issue 1",
+        body: "",
+        author: "",
+        state: "open",
+        stateReason: null,
+        labels: ["hum:blocked", "bug"],
+        assignees: ["colin"],
+        comments: 0,
+      },
+      {
+        id: 5003,
+        number: 3,
+        title: "Issue 3",
+        body: "Text",
+        author: "olive",
+        state: "closed",
+        stateReason: "not_planned",
+        labels: [],
+        assignees: [],
+        comments: 2,
+      },
+    ]);
+    expect(sent.map(({ method, path }) => [method, path])).toEqual([
+      ["POST", "/graphql"],
+      ["POST", "/graphql"],
+    ]);
+    const asked = sent.map(({ body }) => body as { query: string; variables: object });
+    // Oldest first, and never the REST list, which is late to show a new issue.
+    expect(asked[0]?.query).toContain("orderBy: { field: CREATED_AT, direction: ASC }");
+    expect(asked.map(({ variables }) => variables)).toEqual([
+      { owner: "olive", name: "recipe-box", after: null, since: null },
+      { owner: "olive", name: "recipe-box", after: "cursor-1", since: null },
+    ]);
+  });
+
+  it("keeps an issue's ID whole when it no longer fits in 32 bits", async () => {
+    const { client } = setup(() => ({
+      body: {
+        data: {
+          repository: {
+            issues: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [listedIssue(1, { fullDatabaseId: "6966663784" })],
+            },
+          },
+        },
+      },
+    }));
+    expect((await client.listIssues())[0]?.id).toBe(6966663784);
+  });
+
+  it("sends the token as the request's authorization and names itself, nothing more", async () => {
+    const { client, sent } = setup(() => ({ body: { login: "olive" } }));
+    expect(await client.viewer()).toBe("olive");
+    expect(sent[0]).toMatchObject({ path: "/user", authorization: "token test-token" });
+    expect(sent[0]?.userAgent).toMatch(/^hum\/\S+ /);
+  });
+
+  it("asks for the version of GitHub's API it was written for, on every request", async () => {
+    const { client, sent } = setup(({ method }) => ({ body: method === "GET" ? { login: "olive" } : rawIssue(1) }));
+    await client.viewer();
+    await client.createIssue({ title: "Issue 1", body: "Text" });
+    expect(sent.map((request) => request.apiVersion)).toEqual([API_VERSION, API_VERSION]);
+  });
+
+  it("passes on GitHub's deprecation notices and prints nothing itself", async () => {
+    const { client, warnings } = setup(({ path }) =>
+      path === "/user"
+        ? { body: { login: "olive" }, headers: { deprecation: "true", sunset: "Fri, 10 Mar 2028 00:00:00 GMT" } }
+        : { status: 404, body: { message: "Not Found" } },
+    );
+    const printed: unknown[] = [];
+    const original = { warn: console.warn, error: console.error };
+    console.warn = (...args) => printed.push(args);
+    console.error = (...args) => printed.push(args);
+    try {
+      await client.viewer();
+      expect(await client.hasLabel("hum:blocked")).toBe(false);
+    } finally {
+      Object.assign(console, original);
+    }
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("10 Mar 2028");
+    expect(printed).toEqual([]);
+  });
+
+  it("reads who owns the repository, and what a person may do in it", async () => {
+    const { client } = setup(({ path }) => {
+      if (path === "/repos/olive/recipe-box") return { body: { owner: { login: "olive", type: "Organization" } } };
+      if (path.endsWith("/collaborators/colin/permission")) return { body: { permission: "write" } };
+      if (path.endsWith("/collaborators/ghost/permission"))
+        return { status: 404, body: { message: "ghost is not a user" } };
+      return { status: 403, body: { message: "Must have push access to view collaborator permission." } };
+    });
+
+    expect(await client.ownerKind()).toBe("organization");
+    expect(await client.permission("colin")).toBe("write");
+    expect(await client.permission("ghost")).toBe("none");
+    await expect(client.permission("tess")).rejects.toMatchObject({
+      name: "GitHubError",
+      status: 403,
+      message: "GitHub answered 403: Must have push access to view collaborator permission.",
+    });
+  });
+
+  it("keeps only the label events, with who made each one", async () => {
+    const { client } = setup(() => ({
+      body: [
+        { event: "labeled", actor: { login: "tess" }, label: { name: "hum:blocked" } },
+        { event: "assigned", actor: { login: "olive" } },
+        { event: "unlabeled", actor: { login: "olive" }, label: { name: "hum:blocked" } },
+        { event: "labeled", actor: null, label: { name: "bug" } },
+      ],
+    }));
+
+    expect(await client.listLabelEvents(4)).toEqual([
+      { label: "hum:blocked", actor: "tess", added: true },
+      { label: "hum:blocked", actor: "olive", added: false },
+      { label: "bug", actor: "", added: true },
+    ]);
+  });
+
+  it("names the issues an issue is linked to by their repository", async () => {
+    const elsewhere = { id: 9001, number: 7, repository_url: "https://api.github.com/repos/olive/pantry" };
+    const { client, sent } = setup(({ path }) =>
+      path.endsWith("/parent")
+        ? { status: 404, body: { message: "No parent issue found" } }
+        : { body: [rawIssue(2), elsewhere] },
+    );
+
+    expect(await client.listBlockedBy(3)).toEqual([
+      { id: 5002, number: 2, repository: "olive/recipe-box" },
+      { id: 9001, number: 7, repository: "olive/pantry" },
+    ]);
+    expect(await client.listSubIssues(1)).toHaveLength(2);
+    expect(await client.parentOf(3)).toBeUndefined();
+    expect(sent.map((request) => request.path)).toEqual([
+      "/repos/olive/recipe-box/issues/3/dependencies/blocked_by",
+      "/repos/olive/recipe-box/issues/1/sub_issues",
+      "/repos/olive/recipe-box/issues/3/parent",
+    ]);
+  });
+
+  it("says whether the repository has a label", async () => {
+    const { client } = setup(({ path }) =>
+      path.endsWith("/labels/hum%3Ablocked")
+        ? { body: { name: "hum:blocked" } }
+        : { status: 404, body: { message: "Not Found" } },
+    );
+    expect(await client.hasLabel("hum:blocked")).toBe(true);
+    expect(await client.hasLabel("hum:needs-you")).toBe(false);
+  });
+
+  it("makes each change with the request GitHub expects", async () => {
+    const { client, sent } = setup(({ method }) =>
+      method === "POST" ? { status: 201, body: rawIssue(9) } : { body: rawIssue(9) },
+    );
+
+    expect(await client.createIssue({ title: "SL-1: Build a list", body: "Body" })).toMatchObject({
+      id: 5009,
+      number: 9,
+    });
+    await client.updateIssue(9, { state: "closed", stateReason: "not_planned" });
+    await client.updateIssue(9, { title: "New" });
+    await client.createComment(9, "Hello");
+    await client.createLabel({ name: "hum:blocked", color: "d1242f", description: "Hum: blocked" });
+    await client.addLabels(9, ["hum:blocked"]);
+    await client.removeLabel(9, "hum:blocked");
+    await client.addAssignees(9, ["olive"]);
+    await client.addSubIssue(1, 5009);
+    await client.removeSubIssue(1, 5009);
+    await client.addBlockedBy(9, 5002);
+    await client.removeBlockedBy(9, 5002);
+
+    const base = "/repos/olive/recipe-box";
+    expect(sent.map(({ method, path, body }) => [method, path.replace(base, ""), body])).toEqual([
+      ["POST", "/issues", { title: "SL-1: Build a list", body: "Body" }],
+      ["PATCH", "/issues/9", { state: "closed", state_reason: "not_planned" }],
+      ["PATCH", "/issues/9", { title: "New" }],
+      ["POST", "/issues/9/comments", { body: "Hello" }],
+      ["POST", "/labels", { name: "hum:blocked", color: "d1242f", description: "Hum: blocked" }],
+      ["POST", "/issues/9/labels", { labels: ["hum:blocked"] }],
+      ["DELETE", "/issues/9/labels/hum%3Ablocked", undefined],
+      ["POST", "/issues/9/assignees", { assignees: ["olive"] }],
+      // Taking the issue from another parent if it has one.
+      ["POST", "/issues/1/sub_issues", { sub_issue_id: 5009, replace_parent: true }],
+      ["DELETE", "/issues/1/sub_issue", { sub_issue_id: 5009 }],
+      ["POST", "/issues/9/dependencies/blocked_by", { issue_id: 5002 }],
+      ["DELETE", "/issues/9/dependencies/blocked_by/5002", undefined],
+    ]);
+  });
+
+  it("only lists the issues changed since a given time when told to", async () => {
+    const sent: unknown[] = [];
+    const client = octokitClient({
+      token: "test-token",
+      repository: "olive/recipe-box",
+      since: "2026-12-01T09:00:00Z",
+      fetch: (async (_input: string | URL | Request, init?: RequestInit) => {
+        sent.push((JSON.parse(String(init?.body)) as { variables: { since: unknown } }).variables.since);
+        const issues = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+        return new Response(JSON.stringify({ data: { repository: { issues } } }), {
+          headers: { "content-type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+    expect(await client.listIssues()).toEqual([]);
+    expect(sent).toEqual(["2026-12-01T09:00:00Z"]);
+  });
+
+  it("reports what the GraphQL API refuses as the REST API would", async () => {
+    const refusing = (type: string, headers: Record<string, string> = {}) =>
+      setup(() => ({ body: { data: null, errors: [{ type, message: `It was ${type}.` }] }, headers }))
+        .client.listIssues()
+        .catch((caught: unknown) => caught);
+
+    const missing = await refusing("NOT_FOUND");
+    expect(missing).toBeInstanceOf(GitHubError);
+    expect(missing).toMatchObject({ status: 404, message: "GitHub answered: It was NOT_FOUND." });
+
+    // A used-up rate limit is told apart from a refusal, so it is waited out.
+    expect(await refusing("RATE_LIMITED", { "x-ratelimit-reset": "1796115600" })).toMatchObject({
+      status: 403,
+      limits: { remaining: 0, reset: 1796115600 },
+    });
+    expect(await refusing("FORBIDDEN")).toMatchObject({ status: 403, limits: {} });
+    expect(await refusing("SOMETHING_ELSE")).toMatchObject({ status: 422 });
+  });
+
+  it("reports what GitHub says about its rate limits, and never the token", async () => {
+    const { client } = setup(() => ({
+      status: 403,
+      body: { message: "You have exceeded a secondary rate limit." },
+      headers: { "retry-after": "30", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1796115600" },
+    }));
+
+    const error = await client.getIssue(1).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(GitHubError);
+    expect(error).toMatchObject({
+      status: 403,
+      limits: { retryAfter: 30, remaining: 0, reset: 1796115600 },
+    });
+    expect(String((error as Error).message)).toContain("secondary rate limit");
+    expect(JSON.stringify(error) + String((error as Error).message)).not.toContain("test-token");
+  });
+
+  it("reports a request GitHub never answered as a status 500, which is tried again", async () => {
+    const client = octokitClient({
+      token: "test-token",
+      repository: "olive/recipe-box",
+      fetch: (async () => {
+        throw new TypeError("fetch failed");
+      }) as typeof fetch,
+    });
+    await expect(client.viewer()).rejects.toMatchObject({ name: "GitHubError", status: 500 });
+  });
+});

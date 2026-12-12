@@ -62,12 +62,24 @@ A control room is the tool where people follow Hum's work and answer its questio
 - `src/control-room/contract.ts` is the contract: what every adapter must do, and the shape of what it reads.
 - `src/control-room/sync.ts` pushes a plan to any adapter. It's written once: an adapter stores and returns records, and never compares them with the plan itself.
 - `src/control-room/memory/` is a complete adapter held in memory, which the tests use.
+- `src/control-room/github/` is the GitHub adapter. [docs/github.md](docs/github.md) describes what it writes to a repository.
 - `src/trust/` decides whose records, labels and comments Hum listens to: the owner, the people with write access, and the people listed in `hum/config.yaml`.
 
 Two rules:
 
 - **Read a control room only through `readTrusted`** in `src/trust/`, never through an adapter's `readState`. On a public repository anyone can open an issue or comment, so everything from untrusted people is dropped before sync, state or an agent sees it. A test fails if anything else in `src/` calls `readState`.
 - **Every adapter runs the contract suite:** `controlRoomContract(name, factory)` from `test/control-room/contract-suite.ts`, the way `test/control-room/memory.test.ts` does. A case that should hold for every control room goes in the suite, not in one adapter's tests.
+
+### The GitHub adapter
+
+The adapter (`room.ts`) never calls GitHub itself. It goes through the small `GitHubClient` interface in `client.ts`, which has two implementations:
+
+- `octokit.ts` talks to the real GitHub. It only translates requests and answers; keep logic out of it. Every request names the version of GitHub's REST API the client was written for (`API_VERSION`). When GitHub deprecates something, the live tests print the notice. The list of issues is read through the GraphQL API, because the REST list takes several seconds to show a new issue.
+- `test/control-room/github/fake-github.ts` is a GitHub repository held in memory, with GitHub's own permission rules. The adapter's tests and the contract suite run against it in CI, with no network and no token.
+
+When the adapter needs something new from GitHub, add it to the interface and to both implementations. `retry.ts` wraps a client to wait on rate limits and retry server errors, and `token.ts` finds the token (`GITHUB_TOKEN`, then `gh auth token`). Never print, log or store the token.
+
+`body.ts` defines what Hum writes into issues and comments. An issue is one of Hum's records only if its body holds Hum's section, between the `<!-- hum:begin {…} -->` and `<!-- hum:end -->` markers. Hum never changes the text outside that section.
 
 ## Development
 
@@ -96,8 +108,21 @@ Build first (`npm run build`), then:
 | `npm test` | Unit tests, the control-room contract suite, the skill lint, the manifest checks, the package-contents check and the forbidden-folders check | CI and locally |
 | `node plugin/scripts/hum.js validate hum/` | Checks Hum's own specs and plans | CI and locally |
 | `npm run test:tools` | Runs the `doctor` skill from your working copy in every agent tool you have installed, and checks that it called the CLI | Locally only |
+| `npm run test:github` | Runs the control-room contract suite against a real GitHub repository, named in a local `.env` | Locally only |
 
 `npm run test:tools` calls real models with your own logins, so it never runs in CI: this repository is public, and CI holds no model credentials or write tokens. It leaves your tool configuration alone (see the comment at the top of `test/tools/run.mjs`). A tool you don't have is reported as skipped. Run it before opening a pull request that changes a skill or the packaging.
+
+### Testing against the real GitHub
+
+The contract suite also runs against a real repository, to check that GitHub behaves the way the in-memory one assumes. It opens, labels and closes dozens of issues, so it needs a **public sandbox repository** kept for that, never a repository with real work in it. Copy `.env.example` to `.env`, which git ignores, and fill in:
+
+- `HUM_TEST_GITHUB_REPO`: the sandbox, as `owner/name`;
+- `HUM_TEST_GITHUB_TOKEN`: a fine-grained token of an account with write access, limited to the sandbox, with read and write access to issues;
+- `HUM_TEST_GITHUB_OUTSIDER_TOKEN` (optional): a token of a second account with no role in the sandbox, to run the cases about untrusted people. Without it, they are reported as skipped.
+
+Then run `npm run test:github`. Without a `.env`, the suite is reported as skipped. `npm test` never runs it, so CI doesn't either.
+
+Each test case writes its own run ID into the issues it opens, so cases and runs never see each other's issues, and closes them when it ends. A run takes several minutes: GitHub slows down accounts that write a lot at once, and the suite waits when it does.
 
 ## Releasing
 
