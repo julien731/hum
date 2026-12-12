@@ -1,0 +1,290 @@
+// A GitHub repository held in memory (plan TD-9): what the adapter's tests run against in CI, with
+// no network and no token. `as(login)` gives the client one account would have, the way a token does.
+//
+// It keeps GitHub's own rules, since the adapter relies on them, for a public repository:
+//
+// - anyone can open an issue, comment, and edit or close an issue they opened;
+// - labels, assignees, sub-issues, blockers and closing someone else's issue take the triage role;
+// - editing someone else's issue, and creating a label in the repository, take write access;
+// - only people with write access may ask what someone's permission is;
+// - putting a label on an issue that already has it does nothing, and leaves no event.
+
+import {
+  type GitHubClient,
+  GitHubError,
+  type Issue,
+  type IssueComment,
+  type IssueLink,
+  type LabelDefinition,
+  type LabelEvent,
+} from "../../../src/control-room/github/client.js";
+
+/** GitHub's repository roles, weakest first. `none` is everyone else on a public repository. */
+export const ROLES = ["none", "read", "triage", "write", "maintain", "admin"] as const;
+export type Role = (typeof ROLES)[number];
+
+export interface FakeGitHubOptions {
+  /** `owner/name`. Default `olive/recipe-box`. */
+  repository?: string;
+  /** Whether the owner is a person, who is then an admin, or an organization. Default `user`. */
+  ownerKind?: "user" | "organization";
+  /** The people with a role, besides the owner. */
+  people?: Record<string, Role>;
+}
+
+interface StoredIssue extends Issue {
+  pullRequest: boolean;
+  parent: number | undefined;
+  blockedBy: number[];
+  thread: IssueComment[];
+  events: LabelEvent[];
+}
+
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+export class FakeGitHub {
+  /** How many requests that change something were made, by anyone. */
+  writes = 0;
+  /** Every request made, in order, as `login method`. */
+  readonly calls: string[] = [];
+  readonly repository: string;
+  readonly labels: LabelDefinition[] = [];
+  private readonly ownerKind: "user" | "organization";
+  private readonly people = new Map<string, Role>();
+  private readonly issues: StoredIssue[] = [];
+
+  constructor(options: FakeGitHubOptions = {}) {
+    this.repository = options.repository ?? "olive/recipe-box";
+    this.ownerKind = options.ownerKind ?? "user";
+    if (this.ownerKind === "user") this.grant(this.repository.split("/")[0] ?? "", "admin");
+    for (const [login, role] of Object.entries(options.people ?? {})) this.grant(login, role);
+  }
+
+  grant(login: string, role: Role): void {
+    this.people.set(login.toLowerCase(), role);
+  }
+
+  /** An issue as GitHub holds it, for tests to look at. */
+  issue(number: number): StoredIssue {
+    const issue = this.issues.find((candidate) => candidate.number === number);
+    if (!issue) throw new GitHubError(404, "GitHub answered 404: Not Found");
+    return issue;
+  }
+
+  /** Adds a pull request, which GitHub numbers with the issues. */
+  openPullRequest(): number {
+    return this.add("someone", "A pull request", "", true).number;
+  }
+
+  private add(author: string, title: string, body: string, pullRequest = false): StoredIssue {
+    const number = this.issues.length + 1;
+    const issue: StoredIssue = {
+      // Not the number, so that code that confuses the two fails.
+      id: 5000 + number,
+      number,
+      title,
+      body,
+      author,
+      state: "open",
+      stateReason: null,
+      labels: [],
+      assignees: [],
+      comments: 0,
+      parent: undefined,
+      blockedBy: [],
+      thread: [],
+      events: [],
+      pullRequest,
+    };
+    this.issues.push(issue);
+    return issue;
+  }
+
+  private byId(id: number): StoredIssue {
+    const issue = this.issues.find((candidate) => candidate.id === id);
+    if (!issue) throw new GitHubError(404, "GitHub answered 404: Not Found");
+    return issue;
+  }
+
+  private link(issue: StoredIssue): IssueLink {
+    return { id: issue.id, number: issue.number, repository: this.repository };
+  }
+
+  private public(issue: StoredIssue): Issue {
+    const { id, number, title, body, author, state, stateReason, labels, assignees, comments } = issue;
+    return {
+      id,
+      number,
+      title,
+      body,
+      author,
+      state,
+      stateReason,
+      labels: [...labels],
+      assignees: [...assignees],
+      comments,
+    };
+  }
+
+  /** GitHub as one account sees and changes it. */
+  as(login: string): GitHubClient {
+    const role = () => this.people.get(login.toLowerCase()) ?? "none";
+    const atLeast = (needed: Role) => ROLES.indexOf(role()) >= ROLES.indexOf(needed);
+    const need = (needed: Role, what: string) => {
+      if (!atLeast(needed)) throw new GitHubError(403, `GitHub answered 403: ${login} may not ${what}`);
+    };
+    const read = <A extends unknown[], R>(name: string, run: (...args: A) => R) => {
+      return async (...args: A): Promise<R> => {
+        this.calls.push(`${login} ${name}`);
+        return run(...args);
+      };
+    };
+    const write = <A extends unknown[], R>(name: string, run: (...args: A) => R) => {
+      return async (...args: A): Promise<R> => {
+        this.calls.push(`${login} ${name}`);
+        const result = run(...args);
+        this.writes++;
+        return result;
+      };
+    };
+
+    return {
+      repository: this.repository,
+
+      viewer: read("viewer", () => login),
+      ownerKind: read("ownerKind", () => this.ownerKind),
+
+      permission: read("permission", (other) => {
+        if (!atLeast("write")) {
+          throw new GitHubError(403, "GitHub answered 403: Must have push access to view collaborator permission.");
+        }
+        const theirs = this.people.get(other.toLowerCase()) ?? "none";
+        if (theirs === "admin") return "admin";
+        if (theirs === "maintain" || theirs === "write") return "write";
+        // The repository is public: everyone can read it.
+        return "read";
+      }),
+
+      listIssues: read("listIssues", () =>
+        this.issues.filter((issue) => !issue.pullRequest).map((issue) => this.public(issue)),
+      ),
+      getIssue: read("getIssue", (number) => this.public(this.issue(number))),
+
+      createIssue: write("createIssue", ({ title, body }) => this.public(this.add(login, title, body))),
+
+      updateIssue: write("updateIssue", (number, changes) => {
+        const issue = this.issue(number);
+        const own = sameName(issue.author, login);
+        if (changes.title !== undefined || changes.body !== undefined) {
+          if (!own) need("write", "edit someone else's issue");
+          issue.title = changes.title ?? issue.title;
+          issue.body = changes.body ?? issue.body;
+        }
+        if (changes.state !== undefined) {
+          if (!own) need("triage", "close or reopen someone else's issue");
+          issue.state = changes.state;
+          issue.stateReason = changes.state === "open" ? "reopened" : (changes.stateReason ?? "completed");
+        }
+      }),
+
+      listComments: read("listComments", (number) => this.issue(number).thread.map((comment) => ({ ...comment }))),
+
+      createComment: write("createComment", (number, body) => {
+        const issue = this.issue(number);
+        issue.thread.push({ author: login, body });
+        issue.comments++;
+      }),
+
+      hasLabel: read("hasLabel", (name) => this.labels.some((label) => sameName(label.name, name))),
+
+      createLabel: write("createLabel", (label) => {
+        need("write", "create a label");
+        if (this.labels.some((existing) => sameName(existing.name, label.name))) {
+          throw new GitHubError(422, "GitHub answered 422: Validation Failed: already_exists");
+        }
+        this.labels.push({ ...label });
+      }),
+
+      listLabelEvents: read("listLabelEvents", (number) => this.issue(number).events.map((event) => ({ ...event }))),
+
+      addLabels: write("addLabels", (number, names) => {
+        need("triage", "label an issue");
+        const issue = this.issue(number);
+        for (const name of names) {
+          if (issue.labels.some((label) => sameName(label, name))) continue;
+          if (!this.labels.some((label) => sameName(label.name, name))) {
+            this.labels.push({ name, color: "ededed", description: "" });
+          }
+          issue.labels.push(name);
+          issue.events.push({ label: name, actor: login, added: true });
+        }
+      }),
+
+      removeLabel: write("removeLabel", (number, name) => {
+        need("triage", "label an issue");
+        const issue = this.issue(number);
+        const at = issue.labels.findIndex((label) => sameName(label, name));
+        if (at === -1) throw new GitHubError(404, "GitHub answered 404: Label does not exist");
+        issue.labels.splice(at, 1);
+        issue.events.push({ label: name, actor: login, added: false });
+      }),
+
+      addAssignees: write("addAssignees", (number, logins) => {
+        need("triage", "assign an issue");
+        const issue = this.issue(number);
+        for (const assignee of logins) {
+          if (!issue.assignees.some((existing) => sameName(existing, assignee))) issue.assignees.push(assignee);
+        }
+      }),
+
+      listSubIssues: read("listSubIssues", (parent) => {
+        this.issue(parent);
+        return this.issues.filter((issue) => issue.parent === parent).map((issue) => this.link(issue));
+      }),
+
+      parentOf: read("parentOf", (number) => {
+        const { parent } = this.issue(number);
+        return parent === undefined ? undefined : this.link(this.issue(parent));
+      }),
+
+      addSubIssue: write("addSubIssue", (parent, childId) => {
+        need("triage", "change sub-issues");
+        const child = this.byId(childId);
+        this.issue(parent);
+        if (child.parent === parent || child.number === parent) {
+          throw new GitHubError(422, "GitHub answered 422: Validation Failed");
+        }
+        child.parent = parent;
+      }),
+
+      removeSubIssue: write("removeSubIssue", (parent, childId) => {
+        need("triage", "change sub-issues");
+        const child = this.byId(childId);
+        if (child.parent !== parent) throw new GitHubError(404, "GitHub answered 404: Not Found");
+        child.parent = undefined;
+      }),
+
+      listBlockedBy: read("listBlockedBy", (number) =>
+        this.issue(number).blockedBy.map((blocker) => this.link(this.issue(blocker))),
+      ),
+
+      addBlockedBy: write("addBlockedBy", (number, blockerId) => {
+        need("triage", "change what blocks an issue");
+        const issue = this.issue(number);
+        const blocker = this.byId(blockerId);
+        if (blocker.number === number || issue.blockedBy.includes(blocker.number)) {
+          throw new GitHubError(422, "GitHub answered 422: Validation Failed");
+        }
+        issue.blockedBy.push(blocker.number);
+      }),
+
+      removeBlockedBy: write("removeBlockedBy", (number, blockerId) => {
+        need("triage", "change what blocks an issue");
+        const issue = this.issue(number);
+        const blocker = this.byId(blockerId);
+        if (!issue.blockedBy.includes(blocker.number)) throw new GitHubError(404, "GitHub answered 404: Not Found");
+        issue.blockedBy = issue.blockedBy.filter((other) => other !== blocker.number);
+      }),
+    };
+  }
+}

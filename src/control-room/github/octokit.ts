@@ -1,0 +1,347 @@
+// The real GitHub, through @octokit/rest (plan TD-9). It only translates: every call here is one
+// request, or one list fetched page by page, turned into the plain shapes of client.ts. Retries
+// are added around it by retry.ts. Everything uses the REST API except the list of issues, which
+// is only up to date in the GraphQL API (see LIST_ISSUES).
+
+import { Octokit } from "@octokit/rest";
+import { HUM_VERSION } from "../../version.js";
+import { type GitHubClient, GitHubError, type Issue, type IssueLink, type Permission } from "./client.js";
+
+export interface OctokitClientOptions {
+  /** Handed to Octokit and kept nowhere else. */
+  token: string;
+  /** `owner/name`. */
+  repository: string;
+  /**
+   * Only list the issues changed at or after this time (ISO 8601). The live tests use it to skip
+   * what earlier runs left in the sandbox; a project never sets it, since sync needs every record.
+   */
+  since?: string | undefined;
+  /** Replaces the built-in `fetch`, for tests. */
+  fetch?: typeof fetch | undefined;
+  /**
+   * Told when GitHub marks a request as deprecated. Nobody running `hum sync` can act on that, so
+   * by default it goes nowhere; the live tests print it, which is how maintainers find out.
+   */
+  warn?: ((message: string) => void) | undefined;
+}
+
+const TIMEOUT_MS = 30_000;
+
+/**
+ * The version of GitHub's REST API this client is written for. Without it GitHub picks its oldest
+ * supported version, which it has scheduled for removal.
+ */
+export const API_VERSION = "2026-03-10";
+
+const quiet = () => {};
+
+interface RawIssue {
+  id: number;
+  number: number;
+  title: string;
+  body?: string | null | undefined;
+  user?: { login: string } | null | undefined;
+  state: string;
+  state_reason?: string | null | undefined;
+  labels: Array<string | { name?: string | undefined }>;
+  assignees?: Array<{ login: string }> | null | undefined;
+  comments: number;
+  repository_url: string;
+}
+
+function toIssue(raw: RawIssue): Issue {
+  return {
+    id: raw.id,
+    number: raw.number,
+    title: raw.title,
+    body: raw.body ?? "",
+    author: raw.user?.login ?? "",
+    state: raw.state === "closed" ? "closed" : "open",
+    stateReason: raw.state_reason ?? null,
+    labels: raw.labels.flatMap((label) => (typeof label === "string" ? [label] : label.name ? [label.name] : [])),
+    assignees: (raw.assignees ?? []).map((assignee) => assignee.login),
+    comments: raw.comments,
+  };
+}
+
+function toLink(raw: Pick<RawIssue, "id" | "number" | "repository_url">): IssueLink {
+  // https://api.github.com/repos/<owner>/<name>
+  return { id: raw.id, number: raw.number, repository: raw.repository_url.split("/").slice(-2).join("/") };
+}
+
+/**
+ * Every issue of a repository, a hundred at a time. This one read goes through GitHub's GraphQL
+ * API: its REST list of issues takes several seconds to show an issue that was just opened (3 to 7
+ * measured in December 2026), so a sync started right after another one would open everything a
+ * second time. The GraphQL list showed a new issue at once, and it leaves pull requests out.
+ */
+const LIST_ISSUES = `query ($owner: String!, $name: String!, $after: String, $since: DateTime) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $after, orderBy: { field: CREATED_AT, direction: ASC }, filterBy: { since: $since }) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        fullDatabaseId
+        number
+        title
+        body
+        state
+        stateReason
+        author { login }
+        labels(first: 100) { nodes { name } }
+        assignees(first: 100) { nodes { login } }
+        comments { totalCount }
+      }
+    }
+  }
+}`;
+
+interface ListedIssue {
+  /** The ID the REST API calls `id`, as a string because it no longer fits in 32 bits. */
+  fullDatabaseId: string;
+  number: number;
+  title: string;
+  body: string;
+  state: "OPEN" | "CLOSED";
+  stateReason: string | null;
+  /** Null when the account was deleted. */
+  author: { login: string } | null;
+  labels: { nodes: Array<{ name: string }> } | null;
+  assignees: { nodes: Array<{ login: string }> };
+  comments: { totalCount: number };
+}
+
+interface ListedPage {
+  repository: {
+    issues: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: ListedIssue[] };
+  };
+}
+
+function fromListed(raw: ListedIssue): Issue {
+  return {
+    id: Number(raw.fullDatabaseId),
+    number: raw.number,
+    title: raw.title,
+    body: raw.body,
+    author: raw.author?.login ?? "",
+    state: raw.state === "CLOSED" ? "closed" : "open",
+    stateReason: raw.stateReason?.toLowerCase() ?? null,
+    labels: (raw.labels?.nodes ?? []).map((label) => label.name),
+    assignees: raw.assignees.nodes.map((assignee) => assignee.login),
+    comments: raw.comments.totalCount,
+  };
+}
+
+const header = (headers: Record<string, unknown> | undefined, name: string): number | undefined => {
+  const value = headers?.[name];
+  const number = value === undefined || value === "" ? Number.NaN : Number(value);
+  return Number.isFinite(number) ? number : undefined;
+};
+
+/** Turns Octokit's error into ours. The message is GitHub's own; it never holds the token. */
+function toGitHubError(error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  if ("errors" in error && Array.isArray(error.errors)) return fromGraphQL(error, error.errors);
+  if (!("status" in error) || typeof error.status !== "number") return error;
+  const response =
+    "response" in error ? (error.response as { headers?: Record<string, unknown> } | undefined) : undefined;
+  const headers = response?.headers;
+  return new GitHubError(error.status, `GitHub answered ${error.status}: ${error.message}`, {
+    retryAfter: header(headers, "retry-after"),
+    remaining: header(headers, "x-ratelimit-remaining"),
+    reset: header(headers, "x-ratelimit-reset"),
+  });
+}
+
+/** The GraphQL API answers 200 and lists what went wrong. Each kind is given the status REST would use. */
+function fromGraphQL(error: Error, errors: Array<{ type?: unknown; message?: unknown }>): GitHubError {
+  const types = errors.map((each) => each.type);
+  const limited = types.includes("RATE_LIMITED");
+  const status = limited || types.includes("FORBIDDEN") ? 403 : types.includes("NOT_FOUND") ? 404 : 422;
+  const headers = "headers" in error ? (error.headers as Record<string, unknown> | undefined) : undefined;
+  const message = errors.map((each) => String(each.message)).join(" ");
+  return new GitHubError(status, `GitHub answered: ${message}`, {
+    retryAfter: header(headers, "retry-after"),
+    remaining: limited ? 0 : header(headers, "x-ratelimit-remaining"),
+    reset: header(headers, "x-ratelimit-reset"),
+  });
+}
+
+async function call<T>(request: () => Promise<T>): Promise<T> {
+  try {
+    return await request();
+  } catch (error) {
+    throw toGitHubError(error);
+  }
+}
+
+/** The value when GitHub has none (404), instead of an error. */
+async function orWhenMissing<T, F>(request: () => Promise<T>, fallback: F): Promise<T | F> {
+  try {
+    return await call(request);
+  } catch (error) {
+    if (error instanceof GitHubError && error.status === 404) return fallback;
+    throw error;
+  }
+}
+
+export function octokitClient(options: OctokitClientOptions): GitHubClient {
+  const [owner = "", repo = ""] = options.repository.split("/");
+  const fetchImpl = options.fetch ?? fetch;
+  // Octokit prints every request that fails, including the 404s this client asks for on purpose.
+  // A failure reaches the caller as a GitHubError instead.
+  const log = { debug: quiet, info: quiet, warn: options.warn ?? quiet, error: quiet };
+  const octokit = new Octokit({
+    auth: options.token,
+    userAgent: `hum/${HUM_VERSION}`,
+    log,
+    request: {
+      log,
+      // A request GitHub never answers would hang the command. Octokit reports a timeout as a
+      // status 500, which is tried again.
+      fetch: (url: string | URL | Request, init?: RequestInit) =>
+        fetchImpl(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) }),
+    },
+  });
+  octokit.hook.before("request", (request) => {
+    request.headers["x-github-api-version"] = API_VERSION;
+  });
+  const { issues } = octokit.rest;
+  const at = (issue_number: number) => ({ owner, repo, issue_number });
+
+  return {
+    repository: options.repository,
+
+    viewer: () => call(async () => (await octokit.rest.users.getAuthenticated()).data.login),
+
+    ownerKind: () =>
+      call(async () => {
+        const { data } = await octokit.rest.repos.get({ owner, repo });
+        return data.owner.type === "Organization" ? "organization" : "user";
+      }),
+
+    // GitHub answers 404 for a name that isn't a user's, such as a deleted account.
+    permission: (login) =>
+      orWhenMissing(async (): Promise<Permission> => {
+        const { data } = await octokit.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username: login });
+        return data.permission === "admin" || data.permission === "write" || data.permission === "read"
+          ? data.permission
+          : "none";
+      }, "none"),
+
+    listIssues: () =>
+      call(async () => {
+        const all: Issue[] = [];
+        for (let after: string | null = null; ; ) {
+          const page: ListedPage = await octokit.graphql(LIST_ISSUES, {
+            owner,
+            name: repo,
+            after,
+            since: options.since ?? null,
+          });
+          const { nodes, pageInfo } = page.repository.issues;
+          all.push(...nodes.map(fromListed));
+          if (!pageInfo.hasNextPage || pageInfo.endCursor === null) return all;
+          after = pageInfo.endCursor;
+        }
+      }),
+
+    getIssue: (number) => call(async () => toIssue((await issues.get(at(number))).data)),
+
+    createIssue: ({ title, body }) =>
+      call(async () => toIssue((await issues.create({ owner, repo, title, body })).data)),
+
+    updateIssue: (number, changes) =>
+      call(async () => {
+        await issues.update({
+          ...at(number),
+          ...(changes.title === undefined ? {} : { title: changes.title }),
+          ...(changes.body === undefined ? {} : { body: changes.body }),
+          ...(changes.state === undefined ? {} : { state: changes.state }),
+          ...(changes.stateReason === undefined ? {} : { state_reason: changes.stateReason }),
+        });
+      }),
+
+    listComments: (number) =>
+      call(async () => {
+        const all = await octokit.paginate(issues.listComments, { ...at(number), per_page: 100 });
+        return all.map((comment) => ({ author: comment.user?.login ?? "", body: comment.body ?? "" }));
+      }),
+
+    createComment: (number, body) =>
+      call(async () => {
+        await issues.createComment({ ...at(number), body });
+      }),
+
+    hasLabel: (name) =>
+      orWhenMissing(async () => {
+        await issues.getLabel({ owner, repo, name });
+        return true;
+      }, false),
+
+    createLabel: (label) =>
+      call(async () => {
+        await issues.createLabel({ owner, repo, ...label });
+      }),
+
+    listLabelEvents: (number) =>
+      call(async () => {
+        const all = await octokit.paginate(issues.listEvents, { ...at(number), per_page: 100 });
+        return all.flatMap((event) => {
+          if (event.event !== "labeled" && event.event !== "unlabeled") return [];
+          const label = "label" in event ? event.label?.name : undefined;
+          if (!label) return [];
+          return [{ label, actor: event.actor?.login ?? "", added: event.event === "labeled" }];
+        });
+      }),
+
+    addLabels: (number, names) =>
+      call(async () => {
+        await issues.addLabels({ ...at(number), labels: names });
+      }),
+
+    removeLabel: (number, name) =>
+      call(async () => {
+        await issues.removeLabel({ ...at(number), name });
+      }),
+
+    addAssignees: (number, logins) =>
+      call(async () => {
+        await issues.addAssignees({ ...at(number), assignees: logins });
+      }),
+
+    listSubIssues: (parent) =>
+      call(async () => {
+        const all = await octokit.paginate(issues.listSubIssues, { ...at(parent), per_page: 100 });
+        return all.map(toLink);
+      }),
+
+    parentOf: (number) => orWhenMissing(async () => toLink((await issues.getParent(at(number))).data), undefined),
+
+    addSubIssue: (parent, childId) =>
+      call(async () => {
+        await issues.addSubIssue({ ...at(parent), sub_issue_id: childId, replace_parent: true });
+      }),
+
+    removeSubIssue: (parent, childId) =>
+      call(async () => {
+        await issues.removeSubIssue({ ...at(parent), sub_issue_id: childId });
+      }),
+
+    listBlockedBy: (number) =>
+      call(async () => {
+        const all = await octokit.paginate(issues.listDependenciesBlockedBy, { ...at(number), per_page: 100 });
+        return all.map(toLink);
+      }),
+
+    addBlockedBy: (number, blockerId) =>
+      call(async () => {
+        await issues.addBlockedByDependency({ ...at(number), issue_id: blockerId });
+      }),
+
+    removeBlockedBy: (number, blockerId) =>
+      call(async () => {
+        await issues.removeDependencyBlockedBy({ ...at(number), issue_id: blockerId });
+      }),
+  };
+}

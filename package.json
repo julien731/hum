@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:tools": "node test/tools/run.mjs",
+    "test:github": "vitest run --config test/live.config.ts",
     "check": "npm run typecheck && npm run lint && npm run build && npm test"
   },
   "devDependencies": {
@@ -25,6 +26,7 @@
     "vitest": "5.1.2"
   },
   "dependencies": {
+    "@octokit/rest": "22.0.1",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   }
