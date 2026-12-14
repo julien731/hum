@@ -83,6 +83,29 @@ When the adapter needs something new from GitHub, add it to the interface and to
 
 `body.ts` defines what Hum writes into issues and comments. An issue is one of Hum's records only if its body holds Hum's section, between the `<!-- hum:begin {…} -->` and `<!-- hum:end -->` markers. Hum never changes the text outside that section.
 
+## Code comments
+
+Most code needs no comment. Agents take comments as facts and trust them over the code, so a comment that has gone stale, or that points at the wrong rule, misleads more than silence does. Agents also copy the density of comments they find, so every unneeded comment invites more.
+
+- **Comment only what the code can't say:** an invariant, a hidden constraint, a workaround and its reason, or behaviour that would surprise a reader. Write it in the present tense.
+- **Say each reason once,** where it applies, not in every file it touches. Reasoning that spans several files belongs in the spec or the plan.
+- **Don't cite work items, acceptance criteria or pull requests** (`M1-4`, `AC-5`, `#7`). The commit and its pull request already link the code to its item, and `git blame` finds them.
+- **Point at a business rule or a technical decision only with its spec's key,** as in `M2/BR-1` or `M2/TD-1`, and only when it explains code that would otherwise look wrong. Every spec and plan numbers from 1, so a bare `BR-1` can mean several rules.
+- **Don't tell the story of the change** ("now", "no longer", "replaces the old …"), and don't describe future work. Work left to do is an issue, not a comment.
+- **Leave out doc comments that repeat the name** they sit on.
+- **Leave comments on code you didn't change,** unless they're wrong.
+
+```ts
+// Before: three IDs, the history of the change, and nothing the code doesn't already say.
+// Plan M2-1, AC-6 (spec BR-1): read the copy from origin. Previously this used the repository
+// that hum/config.yaml names; changed after review.
+const repository = githubRepository(remote);
+
+// After: only the reason, which the code can't show.
+// Not the repository hum/config.yaml names: an edited file could point at a copy of itself.
+const repository = githubRepository(remote);
+```
+
 ## Development
 
 You need Node.js 22 or later.
