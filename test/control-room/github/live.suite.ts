@@ -11,12 +11,16 @@
 // Without the first two, the suite is reported as skipped. Without the third, its outsider cases
 // are. An outsider can't label on GitHub, so the two label cases only run on the in-memory GitHub.
 //
+// Only that file counts. The same variables set in the shell are not read: a suite that opens and
+// closes dozens of issues must be asked for in this checkout, not inherited from somewhere else.
+//
 // Every case gets its own namespace, made of the run's ID and the case's number: its records carry
 // it in their hidden marker and no other case reads them. Each case closes its issues when it ends.
 
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseEnv } from "node:util";
 import { describe, it } from "vitest";
 import type { Ref } from "../../../src/control-room/contract.js";
 import { readSection } from "../../../src/control-room/github/body.js";
@@ -29,15 +33,15 @@ import { repoRoot } from "../../helpers.js";
 import { controlRoomContract } from "../contract-suite.js";
 
 const envFile = join(repoRoot, ".env");
-if (existsSync(envFile)) process.loadEnvFile(envFile);
+const asked = existsSync(envFile) ? parseEnv(readFileSync(envFile, "utf8")) : {};
 
-const repository = process.env.HUM_TEST_GITHUB_REPO;
-const token = process.env.HUM_TEST_GITHUB_TOKEN;
-const outsiderToken = process.env.HUM_TEST_GITHUB_OUTSIDER_TOKEN;
+const repository = asked.HUM_TEST_GITHUB_REPO;
+const token = asked.HUM_TEST_GITHUB_TOKEN;
+const outsiderToken = asked.HUM_TEST_GITHUB_OUTSIDER_TOKEN;
 
 if (!repository || !token) {
   describe.skip("the GitHub adapter on a real repository", () => {
-    it("runs the contract suite when HUM_TEST_GITHUB_REPO and HUM_TEST_GITHUB_TOKEN are set", () => {});
+    it("runs the contract suite when .env sets HUM_TEST_GITHUB_REPO and HUM_TEST_GITHUB_TOKEN", () => {});
   });
 } else {
   // The suite opens, labels and closes dozens of issues. It must never do so in the repository

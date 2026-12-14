@@ -17,6 +17,7 @@ import {
   type IssueLink,
   type LabelDefinition,
   type LabelEvent,
+  type PublishedDocument,
 } from "../../../src/control-room/github/client.js";
 
 /** GitHub's repository roles, weakest first. `none` is everyone else on a public repository. */
@@ -52,6 +53,7 @@ export class FakeGitHub {
   private readonly ownerKind: "user" | "organization";
   private readonly people = new Map<string, Role>();
   private readonly issues: StoredIssue[] = [];
+  private readonly files = new Map<string, PublishedDocument>();
 
   constructor(options: FakeGitHubOptions = {}) {
     this.repository = options.repository ?? "olive/recipe-box";
@@ -69,6 +71,14 @@ export class FakeGitHub {
     const issue = this.issues.find((candidate) => candidate.number === number);
     if (!issue) throw new GitHubError(404, "GitHub answered 404: Not Found");
     return issue;
+  }
+
+  /**
+   * Puts a file on the default branch, `main`. With `mergedBy` it arrives through a pull request
+   * that person merged; without, `author` pushed it straight to the branch.
+   */
+  publish(path: string, text: string, how: { author: string; mergedBy?: string }): void {
+    this.files.set(path, { branch: "main", text, author: how.author, mergedBy: how.mergedBy });
   }
 
   /** Adds a pull request, which GitHub numbers with the issues. */
@@ -163,6 +173,11 @@ export class FakeGitHub {
         if (theirs === "maintain" || theirs === "write") return "write";
         // The repository is public: everyone can read it.
         return "read";
+      }),
+
+      publishedFile: read("publishedFile", (path) => {
+        const file = this.files.get(path);
+        return file && { ...file };
       }),
 
       listIssues: read("listIssues", () =>

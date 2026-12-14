@@ -6,6 +6,10 @@
 // Everything here is in GitHub's own terms: issues, labels, comments. What they mean to Hum is the
 // adapter's business.
 
+import type { PublishedDocument } from "../../model/approval.js";
+
+export type { PublishedDocument };
+
 export interface Issue {
   /** GitHub's own ID. The sub-issue and dependency calls take it instead of the number. */
   id: number;
@@ -76,6 +80,13 @@ export interface GitHubClient {
   ownerKind(): Promise<"user" | "organization">;
   /** Fails with status 403 when the token's account can't write to the repository itself. */
   permission(login: string): Promise<Permission>;
+
+  /**
+   * A file as the default branch holds it, with who made its last change and who merged the pull
+   * request that brought it there. Undefined when the branch has no such file. `path` is relative
+   * to the repository's root.
+   */
+  publishedFile(path: string): Promise<PublishedDocument | undefined>;
 
   /** Every issue, open or closed, oldest first. Pull requests are left out. */
   listIssues(): Promise<Issue[]>;

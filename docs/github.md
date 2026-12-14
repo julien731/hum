@@ -14,6 +14,8 @@ control_room:
 
 Hum needs a GitHub token of an account that can write to that repository. It takes `GITHUB_TOKEN` if it's set, and otherwise the token of the GitHub CLI (`gh auth login`). The token is only ever sent to GitHub: Hum doesn't print it or store it.
 
+A fine-grained token needs read and write access to the repository's issues. On a private repository it also needs read access to its contents and pull requests, which is how Hum checks that a plan was merged.
+
 ## Syncing a plan
 
 ```sh
@@ -24,7 +26,8 @@ hum sync --dry-run                         # list the changes without making the
 
 Run it from the project's root. It says what it created, updated, restored and closed, and running it again changes nothing.
 
-- **Only approved plans are synced.** A plan with `status: draft` is skipped, or refused if you name it. Merging a plan with `status: approved` is what approves it, so sync from the default branch.
+- **Only approved plans are synced.** A plan with `status: draft` is skipped, or refused if you name it.
+- **Approved means merged.** [Merging is the approval](formats.md#approval), so Hum asks GitHub before it syncs a plan. The plan and its spec on your disk must be exactly what the default branch holds, and that version must have arrived through a pull request merged by someone the project trusts. A plan you are still editing on a branch is skipped, or refused if you name it, and so is one pushed to the default branch without a pull request. This holds for a dry run too.
 - **Plans are validated first.** If `hum validate` would report a problem in a plan, its spec or `hum/config.yaml`, nothing is synced.
 - **Rate limits are respected.** When GitHub asks Hum to slow down, it waits and goes on. A request that fails because of a server error is tried a few more times.
 

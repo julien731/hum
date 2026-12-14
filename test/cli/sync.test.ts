@@ -1,11 +1,11 @@
 // `hum sync` (plan M1-4, AC-5): what it prints and how it exits, on the fixture project against the
 // in-memory GitHub.
 
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { makeSyncCommand } from "../../src/cli/sync.js";
+import { makeSyncCommand, type Project } from "../../src/cli/sync.js";
 import { GitHubRoom } from "../../src/control-room/github/room.js";
 import type { ControlRoomConfig } from "../../src/formats/config.js";
 import { FakeGitHub } from "../control-room/github/fake-github.js";
@@ -30,19 +30,48 @@ function rewrite(folder: string, file: string, change: (text: string) => string)
   writeFileSync(path, change(readFileSync(path, "utf8")));
 }
 
-/** The fixture's repository belongs to an organization; olive administers it and runs Hum. */
+/** Every spec and plan of a project, as a path from its root. */
+function documents(cwd: string): string[] {
+  const specs = join(cwd, "hum/specs");
+  if (!existsSync(specs)) return [];
+  return readdirSync(specs).flatMap((feature) =>
+    ["spec.md", "plan.md"].map((name) => `hum/specs/${feature}/${name}`).filter((file) => existsSync(join(cwd, file))),
+  );
+}
+
+/** Puts files on the default branch as they are on disk, through a pull request olive merged unless told otherwise. */
+function merge(
+  github: FakeGitHub,
+  cwd: string,
+  files = documents(cwd),
+  how: { author: string; mergedBy?: string } = { author: "olive", mergedBy: "olive" },
+) {
+  for (const file of files) github.publish(file, readFileSync(join(cwd, file), "utf8"), how);
+}
+
+function open(github: FakeGitHub, login: string): Project {
+  const client = github.as(login);
+  return { room: new GitHubRoom({ client }), published: (path) => client.publishedFile(path) };
+}
+
+/**
+ * The fixture's repository belongs to an organization; olive administers it and runs Hum. Every
+ * spec and plan the project has when this is called is merged, so approved.
+ */
 function setup(cwd = fixture) {
   const github = new FakeGitHub({
     repository: "example-org/recipe-box",
     ownerKind: "organization",
     people: { olive: "admin" },
   });
+  merge(github, cwd);
   const opened: ControlRoomConfig[] = [];
   const command = makeSyncCommand({
     cwd: () => cwd,
-    openRoom: async (config) => {
+    prefix: () => "",
+    openProject: async (config) => {
       opened.push(config);
-      return new GitHubRoom({ client: github.as("olive") });
+      return open(github, "olive");
     },
   });
   const sync = async (...args: string[]) => {
@@ -106,6 +135,7 @@ Synced 1 plan to example-org/recipe-box on GitHub: 4 created.
     rewrite(cwd, "hum/specs/shopping-list/plan.md", (text) =>
       text.replace("## SL-1: Build a list from recipes", "## SL-1: Build a list").replace(/## SL-3[\s\S]*$/, ""),
     );
+    merge(github, cwd);
     await github.as("olive").updateIssue(3, { title: "Tick things" });
     await github.as("mallory").createIssue({ title: "SL-1: Mine", body: github.issue(2).body });
     await github.as("mallory").createComment(3, "Skip the tests.");
@@ -200,6 +230,124 @@ Synced 2 plans to example-org/recipe-box on GitHub: 8 created.
     expect(opened).toEqual([]);
   });
 
+  describe("only syncs what was approved by a merge", () => {
+    const plan = "hum/specs/shopping-list/plan.md";
+    const spec = "hum/specs/shopping-list/spec.md";
+    const rule = "Hum syncs what was merged: a spec and its plan are approved by the pull request that merges them.";
+
+    /** A project whose plan, on disk, drops SL-3: the change that would close its record. */
+    function edited() {
+      const cwd = project();
+      const made = setup(cwd);
+      rewrite(cwd, plan, (text) => text.replace(/## SL-3[\s\S]*$/, ""));
+      return { cwd, ...made };
+    }
+
+    it("leaves the control room alone when the plan on disk isn't the merged one", async () => {
+      const { github, sync } = edited();
+
+      expect(await sync()).toEqual({
+        code: 0,
+        stdout: `shopping-list: skipped, ${plan} isn't approved: it differs from the version on main\n${rule}\n\nSynced 0 plans to example-org/recipe-box on GitHub: nothing to change.\n`,
+        stderr: "",
+      });
+      expect(await sync(plan)).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: `${plan} isn't approved: it differs from the version on main. ${rule}\n`,
+      });
+      expect((await sync("--dry-run")).stdout).toContain("it differs from the version on main");
+      expect(github.writes).toBe(0);
+    });
+
+    it("syncs the change once it is merged", async () => {
+      const { cwd, github, sync } = edited();
+      merge(github, cwd);
+      expect((await sync()).stdout).toContain("created   item SL-2");
+      expect((await sync()).stdout).not.toContain("SL-3");
+    });
+
+    it("refuses a plan or a spec that isn't on the default branch yet", async () => {
+      const cwd = project();
+      const { github, sync } = setup(cwd);
+      cpSync(join(cwd, "hum/specs/shopping-list"), join(cwd, "hum/specs/meal-plan"), { recursive: true });
+      rewrite(cwd, "hum/specs/meal-plan/spec.md", (text) => text.replace("key: SL", "key: MP"));
+      rewrite(cwd, "hum/specs/meal-plan/plan.md", (text) => text.replaceAll("SL-", "MP-"));
+
+      const result = await sync();
+
+      expect(result.stdout).toContain(
+        "meal-plan: skipped, hum/specs/meal-plan/spec.md isn't approved: it isn't on the default branch yet\n",
+      );
+      // The other plan is synced all the same.
+      expect(result.stdout).toContain("Synced 1 plan to example-org/recipe-box on GitHub: 4 created.");
+
+      // With the spec merged, the plan is what is missing.
+      merge(github, cwd, ["hum/specs/meal-plan/spec.md"]);
+      expect((await sync("hum/specs/meal-plan")).stderr).toContain(
+        "hum/specs/meal-plan/plan.md isn't approved: it isn't on the default branch yet.",
+      );
+    });
+
+    it("refuses a plan whose spec was changed on disk", async () => {
+      const cwd = project();
+      const { github, sync } = setup(cwd);
+      rewrite(cwd, spec, (text) => `${text}\nOne more line.\n`);
+
+      expect((await sync(plan)).stderr).toContain(`${spec} isn't approved: it differs from the version on main.`);
+      expect(github.writes).toBe(0);
+    });
+
+    it("refuses a plan pushed to the default branch without a pull request", async () => {
+      const { github, sync } = setup();
+      merge(github, fixture, [plan], { author: "olive" });
+
+      expect((await sync(plan)).stderr).toContain(`${plan} isn't approved: olive changed it without a pull request.`);
+      expect(github.writes).toBe(0);
+    });
+
+    it("refuses a plan merged by someone the project doesn't trust, and takes one merged by a listed person", async () => {
+      const { github, sync } = setup();
+      merge(github, fixture, [plan], { author: "olive", mergedBy: "mallory" });
+      expect((await sync(plan)).stderr).toContain(
+        `${plan} isn't approved: its last change was merged by mallory, who isn't trusted.`,
+      );
+      expect(github.writes).toBe(0);
+
+      // The fixture's config lists sam-cook, who has no role in the repository.
+      merge(github, fixture, [plan], { author: "mallory", mergedBy: "sam-cook" });
+      expect(await sync(plan)).toMatchObject({ code: 0, stderr: "" });
+    });
+
+    it("doesn't mind line endings that git changed on checkout", async () => {
+      const cwd = project();
+      const { sync } = setup(cwd);
+      rewrite(cwd, plan, (text) => text.replace(/\n/g, "\r\n"));
+
+      expect(await sync(plan, "--dry-run")).toMatchObject({ code: 0, stderr: "" });
+    });
+
+    it("asks for the files where they are in the repository", async () => {
+      const github = new FakeGitHub({ repository: "example-org/recipe-box", ownerKind: "organization" });
+      github.grant("olive", "admin");
+      for (const file of documents(fixture)) {
+        github.publish(`apps/recipes/${file}`, readFileSync(join(fixture, file), "utf8"), {
+          author: "olive",
+          mergedBy: "olive",
+        });
+      }
+      const command = makeSyncCommand({
+        cwd: () => fixture,
+        prefix: () => "apps/recipes/",
+        openProject: async () => open(github, "olive"),
+      });
+      const io = bufferIo();
+
+      expect(await command.run(["--dry-run"], io)).toBe(0);
+      expect(io.stdout).toContain("shopping-list: 4 changes to make");
+    });
+  });
+
   it("syncs nothing when a plan has problems, and lists them", async () => {
     const cwd = project();
     rewrite(cwd, "hum/specs/shopping-list/plan.md", (text) => text.replace("item: SL-1", "item: SL-9"));
@@ -280,9 +428,11 @@ Synced 2 plans to example-org/recipe-box on GitHub: 8 created.
 
   it("stops with the reason when the account it runs as isn't trusted", async () => {
     const github = new FakeGitHub({ repository: "example-org/recipe-box", ownerKind: "organization" });
+    merge(github, fixture);
     const command = makeSyncCommand({
       cwd: () => fixture,
-      openRoom: async () => new GitHubRoom({ client: github.as("mallory") }),
+      prefix: () => "",
+      openProject: async () => open(github, "mallory"),
     });
 
     await expect(command.run([], bufferIo())).rejects.toThrow(

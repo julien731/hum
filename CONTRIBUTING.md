@@ -79,6 +79,8 @@ The adapter (`room.ts`) never calls GitHub itself. It goes through the small `Gi
 
 When the adapter needs something new from GitHub, add it to the interface and to both implementations. `retry.ts` wraps a client to wait on rate limits and retry server errors, and `token.ts` finds the token (`GITHUB_TOKEN`, then `gh auth token`). Never print, log or store the token.
 
+`hum sync` only pushes a plan that is [approved](docs/formats.md#approval). `src/model/approval.ts` decides that from what the default branch holds, which the client reads with `publishedFile`.
+
 `body.ts` defines what Hum writes into issues and comments. An issue is one of Hum's records only if its body holds Hum's section, between the `<!-- hum:begin {…} -->` and `<!-- hum:end -->` markers. Hum never changes the text outside that section.
 
 ## Development
@@ -120,7 +122,7 @@ The contract suite also runs against a real repository, to check that GitHub beh
 - `HUM_TEST_GITHUB_TOKEN`: a fine-grained token of an account with write access, limited to the sandbox, with read and write access to issues;
 - `HUM_TEST_GITHUB_OUTSIDER_TOKEN` (optional): a token of a second account with no role in the sandbox, to run the cases about untrusted people. Without it, they are reported as skipped.
 
-Then run `npm run test:github`. Without a `.env`, the suite is reported as skipped. `npm test` never runs it, so CI doesn't either.
+Then run `npm run test:github`. Without a `.env`, the suite is reported as skipped, even if the same variables are set in your shell: only the file in this checkout turns it on. `npm test` never runs it, so CI doesn't either.
 
 Each test case writes its own run ID into the issues it opens, so cases and runs never see each other's issues, and closes them when it ends. A run takes several minutes: GitHub slows down accounts that write a lot at once, and the suite waits when it does.
 

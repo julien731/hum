@@ -5,7 +5,14 @@
 
 import { Octokit } from "@octokit/rest";
 import { HUM_VERSION } from "../../version.js";
-import { type GitHubClient, GitHubError, type Issue, type IssueLink, type Permission } from "./client.js";
+import {
+  type GitHubClient,
+  GitHubError,
+  type Issue,
+  type IssueLink,
+  type Permission,
+  type PublishedDocument,
+} from "./client.js";
 
 export interface OctokitClientOptions {
   /** Handed to Octokit and kept nowhere else. */
@@ -132,6 +139,83 @@ function fromListed(raw: ListedIssue): Issue {
   };
 }
 
+/**
+ * A file at the head of the default branch, the last commit there that changed it, and the pull
+ * requests that commit came through. One request, so the three are read at the same moment.
+ */
+const PUBLISHED_FILE = `query ($owner: String!, $name: String!, $path: String!, $expression: String!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    defaultBranchRef {
+      name
+      target {
+        ... on Commit {
+          history(first: 1, path: $path) {
+            nodes {
+              author { user { login } }
+              associatedPullRequests(first: 20) {
+                nodes { merged baseRefName mergedBy { login } baseRepository { nameWithOwner } }
+              }
+            }
+          }
+        }
+      }
+    }
+    object(expression: $expression) {
+      ... on Blob { text isTruncated }
+    }
+  }
+}`;
+
+interface PublishedAnswer {
+  repository: {
+    nameWithOwner: string;
+    /** Null in a repository without a commit. */
+    defaultBranchRef: {
+      name: string;
+      target: {
+        history?: {
+          nodes: Array<{
+            author: { user: { login: string } | null } | null;
+            associatedPullRequests: {
+              nodes: Array<{
+                merged: boolean;
+                baseRefName: string;
+                mergedBy: { login: string } | null;
+                baseRepository: { nameWithOwner: string } | null;
+              }>;
+            } | null;
+          }>;
+        };
+      } | null;
+    } | null;
+    /** Null when the branch has no such file; `text` is null for a file that isn't text. */
+    object: { text?: string | null; isTruncated?: boolean } | null;
+  };
+}
+
+function toPublished(answer: PublishedAnswer): PublishedDocument | undefined {
+  const { defaultBranchRef: branch, object: file, nameWithOwner } = answer.repository;
+  const change = branch?.target?.history?.nodes[0];
+  if (!branch || !change || typeof file?.text !== "string") return undefined;
+  if (file.isTruncated) throw new GitHubError(422, "GitHub answered with part of the file only: it is too large.");
+  // A commit can also sit in pull requests that aren't how it reached this branch: one still
+  // open, or one merged into another branch or another repository.
+  const merged = (change.associatedPullRequests?.nodes ?? []).find(
+    (pull) =>
+      pull.merged &&
+      pull.baseRefName === branch.name &&
+      pull.baseRepository?.nameWithOwner.toLowerCase() === nameWithOwner.toLowerCase(),
+  );
+  return {
+    branch: branch.name,
+    text: file.text,
+    author: change.author?.user?.login ?? "",
+    // A merged pull request whose merger's account is gone is still a pull request.
+    mergedBy: merged ? (merged.mergedBy?.login ?? "") : undefined,
+  };
+}
+
 const header = (headers: Record<string, unknown> | undefined, name: string): number | undefined => {
   const value = headers?.[name];
   const number = value === undefined || value === "" ? Number.NaN : Number(value);
@@ -228,6 +312,17 @@ export function octokitClient(options: OctokitClientOptions): GitHubClient {
           ? data.permission
           : "none";
       }, "none"),
+
+    publishedFile: (path) =>
+      call(async () => {
+        const answer: PublishedAnswer = await octokit.graphql(PUBLISHED_FILE, {
+          owner,
+          name: repo,
+          path,
+          expression: `HEAD:${path}`,
+        });
+        return toPublished(answer);
+      }),
 
     listIssues: () =>
       call(async () => {

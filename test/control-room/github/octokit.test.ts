@@ -302,6 +302,90 @@ describe("the Octokit client", () => {
     ]);
   });
 
+  describe("a file on the default branch", () => {
+    const pull = (extra: object = {}) => ({
+      merged: true,
+      baseRefName: "main",
+      mergedBy: { login: "olive" },
+      baseRepository: { nameWithOwner: "olive/recipe-box" },
+      ...extra,
+    });
+    const answer = (pulls: object[] | null, extra: { text?: string | null; author?: object | null } = {}) => ({
+      body: {
+        data: {
+          repository: {
+            nameWithOwner: "olive/recipe-box",
+            defaultBranchRef: {
+              name: "main",
+              target: {
+                history: {
+                  nodes:
+                    pulls === null
+                      ? []
+                      : [
+                          {
+                            author: extra.author === undefined ? { user: { login: "colin" } } : extra.author,
+                            associatedPullRequests: { nodes: pulls },
+                          },
+                        ],
+                },
+              },
+            },
+            object:
+              pulls === null ? null : { text: extra.text === undefined ? "The plan" : extra.text, isTruncated: false },
+          },
+        },
+      },
+    });
+    const file = (given: ReturnType<typeof answer>) => setup(() => given).client.publishedFile("hum/specs/a/plan.md");
+
+    it("comes with who changed it last and who merged that change", async () => {
+      const { client, sent } = setup(() => answer([pull()]));
+
+      expect(await client.publishedFile("hum/specs/a/plan.md")).toEqual({
+        branch: "main",
+        text: "The plan",
+        author: "colin",
+        mergedBy: "olive",
+      });
+      expect(sent.map(({ method, path }) => [method, path])).toEqual([["POST", "/graphql"]]);
+      expect(sent[0]?.body).toMatchObject({
+        variables: {
+          owner: "olive",
+          name: "recipe-box",
+          path: "hum/specs/a/plan.md",
+          expression: "HEAD:hum/specs/a/plan.md",
+        },
+      });
+    });
+
+    it("was pushed directly when no pull request merged it into that branch of that repository", async () => {
+      const elsewhere = [
+        pull({ merged: false }),
+        pull({ baseRefName: "release" }),
+        pull({ baseRepository: { nameWithOwner: "mallory/recipe-box" } }),
+      ];
+      expect((await file(answer(elsewhere)))?.mergedBy).toBeUndefined();
+      expect((await file(answer([])))?.mergedBy).toBeUndefined();
+      expect((await file(answer([...elsewhere, pull({ mergedBy: { login: "sam-cook" } })])))?.mergedBy).toBe(
+        "sam-cook",
+      );
+    });
+
+    it("names nobody when the account that wrote or merged it is gone", async () => {
+      expect(await file(answer([pull({ mergedBy: null })], { author: { user: null } }))).toMatchObject({
+        author: "",
+        mergedBy: "",
+      });
+      expect((await file(answer([], { author: null })))?.author).toBe("");
+    });
+
+    it("is undefined when the branch has no such file, or it isn't text", async () => {
+      expect(await file(answer(null))).toBeUndefined();
+      expect(await file(answer([pull()], { text: null }))).toBeUndefined();
+    });
+  });
+
   it("only lists the issues changed since a given time when told to", async () => {
     const sent: unknown[] = [];
     const client = octokitClient({
