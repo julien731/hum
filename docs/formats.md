@@ -146,6 +146,8 @@ A spec or plan counts as approved only when `status: approved` reached the defau
 
 `hum/config.yaml` is optional, and so is each of its sections.
 
+**Hum only uses the settings on the default branch.** They decide whose issues, comments and labels Hum reads, so a change made on a branch, or by an agent during a run, must not take effect before someone with write access has put it on the default branch. Before a command reads the control room, Hum compares the whole file with the copy on the default branch of the repository the checkout's `origin` remote names, line endings aside, and refuses when they differ, when the file isn't there yet, or when the checkout has no `origin` on GitHub. It never compares with the repository the file itself names. Being on the default branch is enough, with or without a pull request, so setting a project up is: write the file, commit it to the default branch, then run `hum sync`.
+
 - `control_room`: where Hum keeps its records. `adapter` picks the control room, and the other fields are that adapter's own settings, since each one locates its records differently. For now the only adapter is `github`, whose one setting is `repository`, as `owner/name`.
 - `trust.allow`: people trusted on top of the repository owner and the collaborators with write access.
 - `roles`: the model each agent tool uses for a role. Skills name the kind of model they need, never a model, so a project can change models in one place. The roles are `strong-reasoning`, `fast-cheap` and `different-family`; the tools are `claude-code`, `codex` and `opencode`. A step fails with a clear message when its role has no model for the tool it runs in.
