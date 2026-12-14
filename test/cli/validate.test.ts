@@ -28,10 +28,13 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(broken, { recursive: true, force: true }));
 
+const NO_PROBLEMS = /^Checked \d+ files: no problems found\.\n$/;
+
 describe("hum validate", () => {
   it("passes Hum's own hum/ folder", async () => {
     const result = await validate(repoRoot);
-    expect(result).toEqual({ code: 0, stdout: "Checked 3 files: no problems found.\n", stderr: "" });
+    // The count grows with every feature Hum specifies for itself.
+    expect(result).toEqual({ code: 0, stdout: expect.stringMatching(NO_PROBLEMS), stderr: "" });
   });
 
   it("passes the valid fixture, by folder or by file", async () => {
@@ -83,7 +86,7 @@ describe("the built CLI", () => {
     const ok = spawnSync("node", [cli, "validate", "hum/"], { cwd: repoRoot, encoding: "utf8" });
     expect({ status: ok.status, stdout: ok.stdout, stderr: ok.stderr }).toEqual({
       status: 0,
-      stdout: "Checked 3 files: no problems found.\n",
+      stdout: expect.stringMatching(NO_PROBLEMS),
       stderr: "",
     });
     const bad = spawnSync("node", [cli, "validate"], { cwd: broken, encoding: "utf8" });
