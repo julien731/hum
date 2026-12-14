@@ -22,6 +22,10 @@ Hum is a framework for building software with AI agents. It is pre-alpha. Read [
 - The GitHub adapter in `src/control-room/github/` reaches GitHub only through the `GitHubClient` interface, and its tests run against the in-memory GitHub in `test/control-room/github/`. Tests never call the real GitHub unless a local `.env` asks for it. See [CONTRIBUTING.md](CONTRIBUTING.md#the-github-adapter).
 - Never put skills, agents or plugin config in `.claude/`, `.agents/`, `.codex/`, `.opencode/` or an `opencode.json`. Agent tools load those automatically, so contributors would run Hum's unreleased workflows by accident.
 
+## Code comments
+
+Comment only what the code can't say (an invariant, a hidden constraint, a workaround and its reason), once, in the present tense. No work item, acceptance criterion or pull request numbers, no story of the change, no future work. Point at a business rule or technical decision only with its spec's key, as in `M2/BR-1`. Older code that breaks this rule is not a model to follow. See [CONTRIBUTING.md](CONTRIBUTING.md#code-comments).
+
 ## Before you finish
 
 - `npm run check` must pass: typecheck, lint, build and tests.
