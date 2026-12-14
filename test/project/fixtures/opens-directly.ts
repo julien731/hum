@@ -1,5 +1,4 @@
-// A command that opens its control room itself instead of through openProject. It skips the
-// settings check, so the guard in test/project/guard.test.ts must catch it. Never registered.
+// What test/project/guard.test.ts must catch: a command that opens its control room itself. Never registered.
 
 import type { Command } from "../../../src/cli/io.js";
 import { octokitClient } from "../../../src/control-room/github/octokit.js";

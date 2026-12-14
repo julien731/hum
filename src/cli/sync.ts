@@ -5,9 +5,7 @@
 // A plan is synced only when it is approved (spec OQ-1): the copy on disk must be, word for word,
 // what the default branch holds, and that version must have arrived through a pull request merged
 // by a trusted person. Its spec too. A plan edited on a branch still says `approved`, and syncing
-// it would open, change or close work that nobody reviewed. Like hum/config.yaml, the copy on the
-// default branch is read from the repository the checkout's `origin` names, which is where the
-// plan is merged, whatever repository holds the control room.
+// it would open, change or close work that nobody reviewed.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -153,7 +151,6 @@ export function makeSyncCommand(env: ProjectEnv): Command {
         return 1;
       }
 
-      // The settings are checked against the default branch before the control room is read.
       const opened = await openProject(env);
       if (!opened.ok) {
         io.err(opened.message);

@@ -1,6 +1,3 @@
-// Opening a project (plan M2-1): hum/config.yaml must be the copy on the default branch of the
-// repository `origin` names before anything is read from the control room. Against the in-memory GitHub.
-
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,7 +83,6 @@ describe("openProject", () => {
     });
     // One client for the repository, which holds both the settings and the control room.
     expect(asked).toEqual(["example-org/recipe-box"]);
-    // The settings first, then who Hum runs as.
     expect(github.calls[0]).toBe("olive publishedFile");
     expect(github.calls).toContain("olive viewer");
     expect(await opened.project.room.whoAmI()).toBe("olive");

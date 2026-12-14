@@ -46,7 +46,7 @@ export interface PublishedDocument {
   mergedBy: string | undefined;
 }
 
-/** Whether two copies of a file are the same, whatever line endings git gave them on checkout. */
+/** Line endings aside: git may change them on checkout. */
 export const sameText = (a: string, b: string) => a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
 
 /**

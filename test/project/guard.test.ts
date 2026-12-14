@@ -1,13 +1,10 @@
-// Plan M2-1, AC-7: every command opens its control room through openProject, which checks the
-// settings against the default branch first. A command that opened one any other way would read
-// it with settings nobody has reviewed.
+// A command that opened a control room without openProject would skip the settings check.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { repoRoot } from "../helpers.js";
 
-/** The modules a file imports, as written. */
 function imports(source: string): string[] {
   const found: string[] = [];
   for (const match of source.matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g)) found.push(match[1] ?? "");
@@ -20,7 +17,6 @@ const OPENS = /(^|\/)control-room\/(github|memory)\//;
 const USES = /(^|\/)(control-room|trust)\//;
 const OPEN_PROJECT = /(^|\/)project\/project\.js$/;
 
-/** Why a command's source breaks the rule, if it does. */
 function problems(source: string): string[] {
   const found = imports(source);
   const opens = found.filter((name) => OPENS.test(name));

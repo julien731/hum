@@ -1,13 +1,6 @@
-// Opening a project (plan M2, TD-1): the one step every command that reads the control room takes
-// first. It finds hum/, reads and validates hum/config.yaml, checks that the file is the one on the
-// default branch, opens the control room and checks that Hum runs as an account the project trusts.
-//
-// The settings check is spec BR-1. hum/config.yaml decides whose issues, comments and labels Hum
-// reads, so a copy edited on a branch, or by an agent during a run, must not take effect before
-// someone with write access has put it on the default branch. The copy it's compared with comes
-// from the repository the checkout's `origin` names, never from the one the file names: otherwise
-// an edited file could choose what it is compared with. The check comes before anything is read
-// from the control room, on a dry run too.
+// hum/config.yaml decides whose issues, comments and labels Hum reads, so a copy edited on a branch,
+// or by an agent during a run, must not take effect before someone with write access has put it on
+// the default branch. Every command that reads the control room opens the project here first.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -24,12 +17,11 @@ import { type PublishedDocument, sameText } from "../model/approval.js";
 import { requireTrustedActor } from "../trust/trust.js";
 import { githubRepository } from "./origin.js";
 
-/** The settings file, from the project's root. */
 export const CONFIG_FILE = "hum/config.yaml";
 
 /** What opening a project needs from the machine it runs on. Tests pass an in-memory GitHub. */
 export interface ProjectEnv {
-  /** The project's root: the folder that holds hum/. */
+  /** The folder that holds hum/. */
   cwd(): string;
   /** Where the project is inside its repository: empty at the root, `apps/web/` in that folder. */
   prefix(): string;
@@ -45,19 +37,20 @@ export interface Project {
   config: Config;
   controlRoom: ControlRoomConfig;
   room: ControlRoom;
-  /** The repository the checkout comes from, as `owner/name`: the one `origin` names. */
+  /** The repository `origin` names, as `owner/name`. */
   repository: string;
   /**
    * A file of the project as the default branch of `repository` holds it, with who brought it
-   * there. `file` is relative to the project's root. Undefined when the branch has no such file.
+   * there. `file` is relative to the project's root. Always `origin`'s repository, even when the
+   * control room is elsewhere: plans and settings are merged where the code is.
    */
   published(file: string): Promise<PublishedDocument | undefined>;
 }
 
-/** A project, or why it can't be opened, as the message to show. Nothing was read from the control room then. */
+/** On a refusal, nothing was read from the control room. */
 export type Opened = { ok: true; project: Project } | { ok: false; message: string };
 
-/** hum/config.yaml as it is on disk, read and validated. No file is no settings, which is valid. */
+/** No file means no settings, which is valid. */
 export function readSettings(root: string): {
   text: string | undefined;
   config: Config | undefined;
@@ -84,7 +77,6 @@ export const NO_CONTROL_ROOM = [
 const ON_DEFAULT_BRANCH =
   "Hum only uses the settings the default branch holds, so that a change to them takes effect once someone with write access has put it there";
 
-/** Why the settings on disk can't be used, or undefined when they match the default branch. */
 function settingsRefusal(onDisk: string | undefined, published: PublishedDocument | undefined): string | undefined {
   if (onDisk === undefined && published === undefined) return undefined;
   if (published === undefined) {
@@ -109,10 +101,10 @@ function originRefusal(remote: string | undefined): string {
 }
 
 /**
- * Opens the project in `env.cwd()` for a command that reads its control room. Refuses, before
- * anything is read from the control room, when hum/config.yaml is invalid or isn't the copy on the
- * default branch, or when no control room is set up. Throws when Hum runs as an account the
- * project doesn't trust, as `requireTrustedActor` does.
+ * Refuses, before anything is read from the control room, when hum/config.yaml is invalid or isn't
+ * the copy on the default branch, or when no control room is set up. The copy comes from the
+ * repository `origin` names, never from the one the file names, which an edit could point at a
+ * repository holding the same edit. Throws when Hum runs as an account the project doesn't trust.
  */
 export async function openProject(env: ProjectEnv): Promise<Opened> {
   const root = env.cwd();
@@ -130,8 +122,7 @@ export async function openProject(env: ProjectEnv): Promise<Opened> {
   const repository = remote === undefined ? undefined : githubRepository(remote);
   if (repository === undefined) return { ok: false, message: `${originRefusal(remote)}\n` };
 
-  // One client for each repository, so a control room kept in the checkout's own repository is
-  // asked who Hum is only once.
+  // A control room in the checkout's own repository reuses its client, so it asks who Hum is once.
   const clients = new Map<string, Promise<GitHubClient>>();
   const client = (name: string) => {
     const key = name.toLowerCase();
@@ -153,7 +144,6 @@ export async function openProject(env: ProjectEnv): Promise<Opened> {
   if (!config || !controlRoom) return { ok: false, message: NO_CONTROL_ROOM };
 
   const room = new GitHubRoom({ client: await client(controlRoom.repository) });
-  // Before anything else is read: an account that can't write isn't told who can.
   await requireTrustedActor(room, config.trustedPeople);
   return { ok: true, project: { root, config, controlRoom, room, repository, published } };
 }
@@ -168,7 +158,6 @@ function git(cwd: string, args: string[]): string | undefined {
   }
 }
 
-/** The machine Hum runs on: the current folder, its git checkout and the real GitHub. */
 export function localProjectEnv(): ProjectEnv {
   let token: Promise<string> | undefined;
   return {

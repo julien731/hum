@@ -1,5 +1,3 @@
-// Which GitHub repository a checkout's `origin` names (plan M2-1, AC-6).
-
 import { describe, expect, it } from "vitest";
 import { githubRepository } from "../../src/project/origin.js";
 
