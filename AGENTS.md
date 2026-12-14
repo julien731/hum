@@ -19,6 +19,7 @@ Hum is a framework for building software with AI agents. It is pre-alpha. Read [
 - Specs, plans and `hum/config.yaml` follow [docs/formats.md](docs/formats.md). After editing one, run `node plugin/scripts/hum.js validate` (after `npm run build`).
 - `plugin/` is the only folder that ships. Skills go in `plugin/skills/<name>/SKILL.md`; the CLI source is in `src/` and is built into `plugin/scripts/hum.js`. See [CONTRIBUTING.md](CONTRIBUTING.md#repository-layout) for the full layout and the rules a skill must follow to work in every tool.
 - `src/control-room/` holds the control-room contract, sync and the adapters, and `src/trust/` decides whose input counts. Read a control room only through `readTrusted`, never an adapter's `readState`: text from untrusted people must not reach sync or an agent. See [CONTRIBUTING.md](CONTRIBUTING.md#control-rooms).
+- The GitHub adapter in `src/control-room/github/` reaches GitHub only through the `GitHubClient` interface, and its tests run against the in-memory GitHub in `test/control-room/github/`. Tests never call the real GitHub unless a local `.env` asks for it. See [CONTRIBUTING.md](CONTRIBUTING.md#the-github-adapter).
 - Never put skills, agents or plugin config in `.claude/`, `.agents/`, `.codex/`, `.opencode/` or an `opencode.json`. Agent tools load those automatically, so contributors would run Hum's unreleased workflows by accident.
 
 ## Before you finish
