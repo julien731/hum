@@ -41,6 +41,8 @@ export interface Project {
   room: ControlRoom;
   /** The repository `origin` names, as `owner/name`. */
   repository: string;
+  /** Where the project is inside `repository`: empty at its root, `apps/web/` in that folder. */
+  prefix: string;
   /** The pull requests of `repository`. */
   codeHost: CodeHost;
   /**
@@ -150,7 +152,7 @@ export async function openProject(env: ProjectEnv): Promise<Opened> {
   const room = new GitHubRoom({ client: await client(controlRoom.repository) });
   await requireTrustedActor(room, config.trustedPeople);
   const codeHost = new GitHubCodeHost(code);
-  return { ok: true, project: { root, config, controlRoom, room, repository, codeHost, published } };
+  return { ok: true, project: { root, config, controlRoom, room, repository, prefix, codeHost, published } };
 }
 
 /** What git says, or undefined when it says nothing or isn't there. */

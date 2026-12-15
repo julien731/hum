@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { GitHubRoom } from "../../src/control-room/github/room.js";
 import type { Next } from "../../src/scheduler/read.js";
 import { FakeGitHub } from "../control-room/github/fake-github.js";
 import { bufferIo } from "../helpers.js";
-import { fixture, machine, merge, project, rewrite, scratch } from "./checkout.js";
+import { documents, fixture, machine, project, rewrite, scratch } from "./checkout.js";
 
 const marker = (item: string) => `<!-- hum:evidence item=${item} -->\n## Intent\n\nDelivers ${item}.`;
 
@@ -22,15 +22,17 @@ const SL2 = 3;
  * The fixture project in a repository olive administers, where tess triages and mallory is nobody.
  * Its settings, spec and plan are merged, and synced unless told otherwise.
  */
-async function setup(options: { cwd?: string; synced?: boolean } = {}) {
-  const { cwd = fixture, synced = true } = options;
+async function setup(options: { cwd?: string; synced?: boolean; prefix?: string } = {}) {
+  const { cwd = fixture, synced = true, prefix = "" } = options;
   const github = new FakeGitHub({
     repository: "example-org/recipe-box",
     ownerKind: "organization",
     people: { olive: "admin", tess: "triage" },
   });
-  merge(github, cwd);
-  const { env } = machine(cwd, github);
+  for (const file of documents(cwd)) {
+    github.publish(`${prefix}${file}`, readFileSync(join(cwd, file), "utf8"), { author: "olive", mergedBy: "olive" });
+  }
+  const { env } = machine(cwd, github, "olive", prefix);
   const run = async (command: ReturnType<typeof makeNextCommand>, args: string[]) => {
     const io = bufferIo();
     const code = await command.run(args, io);
@@ -148,6 +150,30 @@ Blocked
         collides with SL-1, which is running, on the area lists
   SL-3  Spike on unit conversion
         held by olive
+`);
+  });
+
+  it("compares a pull request's files from the project's folder when the project isn't at the repository's root", async () => {
+    const cwd = project();
+    rewrite(cwd, "hum/specs/shopping-list/plan.md", (text) =>
+      text
+        .replace("depends_on:\n  - item: SL-1\n    reason: Needs the list that SL-1 creates.\n", "")
+        .replace("  areas: [lists]\n", "  areas: [lists]\n  paths: [src/lists/]\n")
+        .replace("  areas: [units]\n", "  areas: [units]\n  paths: [docs/]\n"),
+    );
+    const { github, next } = await setup({ cwd, prefix: "apps/recipes/" });
+    // One file inside the project, and one outside it that only looks like SL-3's `docs/`.
+    github.openPullRequest({
+      body: marker("SL-1"),
+      draft: true,
+      files: ["apps/recipes/src/lists/list.ts", "docs/setup.md"],
+    });
+
+    const { stdout } = await next();
+
+    expect(stdout).toContain("  SL-3  Spike on unit conversion (unblocks 0 items; areas: units)");
+    expect(stdout).toContain(`  SL-2  Tick items off
+        collides with SL-1, which is running, on src/lists/list.ts
 `);
   });
 

@@ -25,7 +25,12 @@ export async function readNext(project: Project): Promise<Next> {
     for (const item of plan.items) {
       const pull = currentPullRequest(pulls.byItem.get(item.id) ?? []);
       if (!pull) continue;
-      const files = pull.state === "merged" ? [] : await project.codeHost.changedFiles(pull.number);
+      // The code host names files from the repository's root, and footprints from the project's. A
+      // file outside the project is one no footprint can name.
+      const changed = pull.state === "merged" ? [] : await project.codeHost.changedFiles(pull.number);
+      const files = changed
+        .filter((file) => file.startsWith(project.prefix))
+        .map((file) => file.slice(project.prefix.length));
       pullRequests.set(item.id, { number: pull.number, state: pull.state, files });
     }
   }
