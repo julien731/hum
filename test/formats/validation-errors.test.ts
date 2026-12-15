@@ -1,4 +1,4 @@
-// One fixture per error `hum validate` must catch (M1-2 AC-7), each checked for its message and line.
+// One fixture per error `hum validate` must catch, each checked for its message and line.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

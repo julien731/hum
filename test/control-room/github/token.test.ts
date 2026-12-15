@@ -1,5 +1,3 @@
-// Where the GitHub token comes from (plan M1-4, AC-4).
-
 import { describe, expect, it } from "vitest";
 import { findToken } from "../../../src/control-room/github/token.js";
 

@@ -1,5 +1,3 @@
-// The valid fixture project and Hum's own hum/ folder parse into what they say (M1-2 AC-1, AC-2, AC-9).
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";

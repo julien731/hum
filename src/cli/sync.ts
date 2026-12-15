@@ -1,11 +1,5 @@
-// `hum sync [plan] [--dry-run]` (plan M1-4, AC-5): pushes approved plans to the project's control
-// room. The syncing itself is src/control-room/sync.ts; this file finds the plans, checks them,
-// opens the project through src/project/, and says what changed.
-//
-// A plan is synced only when it is approved (spec OQ-1): the copy on disk must be, word for word,
-// what the default branch holds, and that version must have arrived through a pull request merged
-// by a trusted person. Its spec too. A plan edited on a branch still says `approved`, and syncing
-// it would open, change or close work that nobody reviewed.
+// Syncing a plan opens, changes and closes work, so the copies on disk of the plan and of its spec must
+// both be the approved ones: see `approvalOfCopy`.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -30,7 +24,6 @@ function list(words: readonly string[]): string {
   return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
-/** Each action as it is said once done, and before it's done on a dry run. */
 const VERBS: Record<SyncAction, { done: string; todo: string }> = {
   created: { done: "created", todo: "create" },
   updated: { done: "updated", todo: "update" },
@@ -132,8 +125,8 @@ export function makeSyncCommand(env: ProjectEnv): Command {
         const spec = parseSpec(specText, shown(specFile), feature).value;
         const plan = parsePlan(planText, shown(file), feature).value;
         if (!spec || !plan) throw new Error(`${shown(file)} passed validation but couldn't be read.`);
-        // A draft's items may still change or go, and BR-7 keeps an item's ID for good once it's in
-        // the control room.
+        // A draft's items may still change, go or be renumbered: M1/BR-7 only keeps an item's ID for
+        // good once its plan is approved.
         if (plan.status !== "approved") {
           drafts.push(feature);
           continue;

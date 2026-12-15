@@ -1,6 +1,6 @@
-// The contract suite against the real GitHub (plan M1-4, AC-6). It runs on request, on your own
-// machine, with `npm run test:github`: this repository is public, and CI holds no token that can
-// write (TD-10). `npm test` never runs it.
+// The contract suite against the real GitHub. It runs on request, on your own machine, with
+// `npm run test:github`: this repository is public, and CI holds no token that can write. `npm test`
+// never runs it.
 //
 // Put these in a `.env` file at the root of the repository, which git ignores (see .env.example):
 //

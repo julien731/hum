@@ -1,5 +1,3 @@
-// Retrying on rate limits and server errors, with a fake clock (plan M1-4, AC-5).
-
 import { describe, expect, it } from "vitest";
 import { type GitHubClient, GitHubError } from "../../../src/control-room/github/client.js";
 import { retryDelay, withRetry } from "../../../src/control-room/github/retry.js";

@@ -1,11 +1,3 @@
-// Waiting and asking again (plan M1-4, AC-5): GitHub's rate limits are respected, and a request
-// that failed for a passing reason is tried a few more times.
-//
-// - Rate limited (429, or 403 with what GitHub sends when a limit is hit): wait as long as GitHub
-//   says, then ask again.
-// - A server error or no answer at all (5xx): wait 1, 2, then 4 seconds.
-// - Anything else is an answer, and is not asked again.
-//
 // Asking twice can do something twice: when the answer to a request that worked is lost, the retry
 // creates a second issue or comment. Sync closes a second record of the same item by itself, and a
 // repeated comment is harmless next to a sync that stops halfway.
@@ -44,7 +36,6 @@ export function retryDelay(error: unknown, attempt: number, now: number): number
   return undefined;
 }
 
-/** The same client, with every call made again when waiting can help. */
 export function withRetry(client: GitHubClient, options: RetryOptions = {}): GitHubClient {
   const { attempts = 4, maxWaitMs = 60_000, sleep = realSleep, now = Date.now } = options;
 

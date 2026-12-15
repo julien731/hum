@@ -1,7 +1,5 @@
-// The real GitHub, through @octokit/rest (plan TD-9). It only translates: every call here is one
-// request, or one list fetched page by page, turned into the plain shapes of client.ts. Retries
-// are added around it by retry.ts. Everything uses the REST API except the list of issues, which
-// is only up to date in the GraphQL API (see LIST_ISSUES).
+// Only translates between GitHub's API and the plain shapes of client.ts. Retries are added around it
+// by retry.ts.
 
 import { Octokit } from "@octokit/rest";
 import { HUM_VERSION } from "../../version.js";
@@ -15,7 +13,6 @@ import {
 } from "./client.js";
 
 export interface OctokitClientOptions {
-  /** Handed to Octokit and kept nowhere else. */
   token: string;
   /** `owner/name`. */
   repository: string;
@@ -78,10 +75,10 @@ function toLink(raw: Pick<RawIssue, "id" | "number" | "repository_url">): IssueL
 }
 
 /**
- * Every issue of a repository, a hundred at a time. This one read goes through GitHub's GraphQL
- * API: its REST list of issues takes several seconds to show an issue that was just opened (3 to 7
- * measured in December 2026), so a sync started right after another one would open everything a
- * second time. The GraphQL list showed a new issue at once, and it leaves pull requests out.
+ * Read through GitHub's GraphQL API because its REST list of issues takes several seconds to show an
+ * issue that was just opened (3 to 7 measured in December 2026), so a sync started right after another
+ * one would open everything a second time. The GraphQL list shows a new issue at once, and it leaves
+ * pull requests out.
  */
 const LIST_ISSUES = `query ($owner: String!, $name: String!, $after: String, $since: DateTime) {
   repository(owner: $owner, name: $name) {
@@ -104,7 +101,7 @@ const LIST_ISSUES = `query ($owner: String!, $name: String!, $after: String, $si
 }`;
 
 interface ListedIssue {
-  /** The ID the REST API calls `id`, as a string because it no longer fits in 32 bits. */
+  /** The ID the REST API calls `id`, as a string because it doesn't fit in 32 bits. */
   fullDatabaseId: string;
   number: number;
   title: string;
@@ -259,7 +256,6 @@ async function call<T>(request: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The value when GitHub has none (404), instead of an error. */
 async function orWhenMissing<T, F>(request: () => Promise<T>, fallback: F): Promise<T | F> {
   try {
     return await call(request);

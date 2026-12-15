@@ -1,8 +1,6 @@
-// When a spec or plan counts as approved (spec OQ-1, BR-6): merging is the approval.
-//
-// A document is approved once its `status: approved` reached the default branch through a pull
-// request merged by a trusted person. The same pull request usually drafts and approves it. Every
-// later change to the document is a new approval decision, made by whoever merges that change.
+// Merging is the approval: a document is approved once its `status: approved` reached the default
+// branch through a pull request merged by a trusted person. Every later change to the document is a new
+// approval decision, made by whoever merges that change.
 
 import type { DocumentStatus } from "./documents.js";
 
@@ -12,7 +10,6 @@ export interface DocumentChange {
   via: "pull-request" | "direct-push";
   /** Who merged the pull request, or who pushed. */
   by: string;
-  /** Whether `by` is trusted (see the trust rules). */
   trusted: boolean;
   /** The document's `status` after the change. */
   status: DocumentStatus | undefined;

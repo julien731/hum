@@ -1,6 +1,4 @@
-// Evidence: the pull-request contract (spec AC-5 of M1-2). Every item's pull request description
-// says what it does, how it was proven, how risky it is, how AI was involved, and where a reviewer
-// should look. Hum writes it, people may edit it, and Hum reads it back.
+// Evidence is a pull request's description. Hum writes it, people may edit it, and Hum reads it back.
 
 import { scanFences } from "./markdown.js";
 

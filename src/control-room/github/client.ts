@@ -1,10 +1,6 @@
-// The few things the GitHub adapter asks of GitHub, for one repository (plan TD-9). The adapter in
-// room.ts only knows this interface. octokit.ts implements it against the real API, and the tests
-// have an in-memory GitHub that implements it too, so the adapter's mapping is tested without a
-// network or a token.
-//
-// Everything here is in GitHub's own terms: issues, labels, comments. What they mean to Hum is the
-// adapter's business.
+// The adapter in room.ts reaches GitHub only through this interface, so its mapping can be tested
+// against an in-memory GitHub, without a network or a token. Everything here is in GitHub's own terms:
+// what issues, labels and comments mean to Hum is the adapter's business.
 
 import type { PublishedDocument } from "../../model/approval.js";
 
@@ -76,7 +72,6 @@ export interface GitHubClient {
 
   /** The login of the account the token belongs to. */
   viewer(): Promise<string>;
-  /** Whether the repository belongs to a person or to an organization. */
   ownerKind(): Promise<"user" | "organization">;
   /** Fails with status 403 when the token's account can't write to the repository itself. */
   permission(login: string): Promise<Permission>;
@@ -98,7 +93,6 @@ export interface GitHubClient {
   listComments(number: number): Promise<IssueComment[]>;
   createComment(number: number, body: string): Promise<void>;
 
-  /** Whether the repository has a label of this name. */
   hasLabel(name: string): Promise<boolean>;
   createLabel(label: LabelDefinition): Promise<void>;
   listLabelEvents(number: number): Promise<LabelEvent[]>;
@@ -112,7 +106,6 @@ export interface GitHubClient {
   addSubIssue(parent: number, childId: number): Promise<void>;
   removeSubIssue(parent: number, childId: number): Promise<void>;
 
-  /** The issues that block this one. */
   listBlockedBy(number: number): Promise<IssueLink[]>;
   addBlockedBy(number: number, blockerId: number): Promise<void>;
   removeBlockedBy(number: number, blockerId: number): Promise<void>;

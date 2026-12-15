@@ -1,6 +1,5 @@
-// Where the GitHub token comes from (plan M1-4, AC-4): `GITHUB_TOKEN`, or `gh auth token` when
-// that isn't set. Hum hands the token to the GitHub client and nowhere else: it is never printed,
-// logged or written to a file.
+// Hum hands the token to the GitHub client and nowhere else: it is never printed, logged or written to
+// a file.
 
 import { execFile } from "node:child_process";
 

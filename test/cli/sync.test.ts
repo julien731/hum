@@ -1,6 +1,3 @@
-// `hum sync` (plan M1-4, AC-5): what it prints and how it exits, on the fixture project against the
-// in-memory GitHub.
-
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

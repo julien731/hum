@@ -1,6 +1,6 @@
 // npm run test:tools — runs the `doctor` skill from this working copy in every installed agent tool.
 //
-// Local only: it calls real models with your own logins, so it never runs in CI (TD-10).
+// Local only: it calls real models with your own logins, so it never runs in CI.
 // Nothing in your own tool configuration is changed:
 //   - Claude Code loads the plugin with --plugin-dir.
 //   - Codex CLI gets a temporary CODEX_HOME that links to your login and holds a local marketplace.

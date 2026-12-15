@@ -1,15 +1,6 @@
-// What every control room must do (spec BR-1 to BR-5). An adapter implements `ControlRoom` for one
-// tool, such as GitHub issues, and must pass the contract suite in test/control-room/.
-//
-// Three rules keep adapters small and safe:
-//
-// - An adapter reports what the control room holds and who put it there. It never decides whom to
-//   trust: src/trust/ does, in one place, before anything else in Hum sees what was read.
-// - Every write names its record by a `Ref` that came from a read or an earlier write. An adapter
-//   never searches for "the record of item SL-2" to write to it, because anyone can open a record
-//   that claims to be SL-2.
-// - The plan in git decides structure. An adapter stores and returns it; src/control-room/sync.ts
-//   compares it with the plan, once, for every adapter.
+// Every write names its record by a `Ref` that came from a read or an earlier write. An adapter never
+// searches for "the record of item SL-2" to write to it, because anyone can open a record that claims
+// to be SL-2.
 
 import type { ItemType } from "../model/documents.js";
 import type { DiscoveredWork, RunRecord } from "../model/records.js";
@@ -20,13 +11,13 @@ import type { DiscoveredWork, RunRecord } from "../model/records.js";
  */
 export type Ref = string;
 
-/** What a control room supports beyond the contract. Steps check a capability before relying on it. */
+/** What a control room supports beyond the contract. */
 export interface Capabilities {
   /** It can call Hum when something changes, so Hum doesn't have to poll. */
   webhooks: boolean;
 }
 
-/** Hum's labels (plan TD-11). The prefix keeps them apart from a project's own labels. */
+/** The prefix keeps them apart from a project's own labels. */
 export const LABELS = {
   inProgress: "hum:in-progress",
   inReview: "hum:in-review",
@@ -35,10 +26,7 @@ export const LABELS = {
   discovered: "hum:discovered",
 } as const;
 
-/**
- * A label on a record, Hum's or the project's own, with who applied it. A person's name identifies
- * them whatever its case, as a GitHub login does.
- */
+/** Hum's or the project's own. `by` identifies a person whatever its case, as a GitHub login does. */
 export interface Label {
   name: string;
   by: string;
@@ -46,7 +34,7 @@ export interface Label {
   note?: string | undefined;
 }
 
-/** A comment on a record, with who wrote it. A record's comments are listed oldest first. */
+/** A record's comments are listed oldest first. */
 export type Comment = { by: string } & (
   | { kind: "reply"; body: string } // Written by a person, by hand.
   | { kind: "notice"; body: string } // Hum explaining something it did, such as restoring a dependency.
@@ -71,11 +59,10 @@ export interface FeatureContent {
   synced: string;
 }
 
-/** A work item, as the control room shows it. */
 export interface ItemContent {
   kind: "item";
   feature: string;
-  /** The item's ID in the plan, such as `SL-2`. It links the record to the plan (BR-4). */
+  /** The item's ID in the plan, such as `SL-2`. It links the record to the plan. */
   item: string;
   title: string;
   type: ItemType;
@@ -92,7 +79,7 @@ export interface ItemContent {
   synced: string;
 }
 
-/** Work an agent found outside its item (BR-9). */
+/** Work an agent found outside its item. */
 export interface DiscoveredContent {
   kind: "discovered";
   work: DiscoveredWork;
@@ -105,7 +92,6 @@ export type PlanContent = FeatureContent | ItemContent;
 /** `completed`: the work was accepted. `not-planned`: the plan no longer has it. */
 export type CloseReason = "completed" | "not-planned";
 
-/** One record, as the control room holds it now. */
 export interface RoomRecord<C extends RecordContent = RecordContent> {
   ref: Ref;
   /**
@@ -115,7 +101,6 @@ export interface RoomRecord<C extends RecordContent = RecordContent> {
    */
   createdBy: string;
   content: C;
-  /** Set when the record is closed. */
   closed?: CloseReason | undefined;
   labels: Label[];
   comments: Comment[];
@@ -134,7 +119,7 @@ export interface ReadScope {
 export const ROOM_STATUSES = ["in-progress", "in-review", "blocked"] as const;
 export type RoomStatus = (typeof ROOM_STATUSES)[number];
 
-/** The label that shows each status. A record carries one of them at most when Hum sets it. */
+/** A record carries at most one of these when Hum sets it. */
 export const STATUS_LABELS: Record<RoomStatus, string> = {
   "in-progress": LABELS.inProgress,
   "in-review": LABELS.inReview,
@@ -142,8 +127,8 @@ export const STATUS_LABELS: Record<RoomStatus, string> = {
 };
 
 /**
- * The status Hum shows on an item's record. Only `blocked` is a fact of its own, which is why it
- * needs a reason. The other two display what runs and pull requests already say (BR-2).
+ * Only `blocked` is a fact of its own, which is why it needs a reason. The other two display what runs
+ * and pull requests already say.
  */
 export type StoredStatus = { status: "in-progress" | "in-review" } | { status: "blocked"; reason: string };
 
@@ -163,9 +148,8 @@ export interface ControlRoom {
   whoAmI(): Promise<string>;
 
   /**
-   * True for the owner of the control room's project and for the people who can write to it. With
-   * the project's own list, this is the whole of who Hum trusts by default (BR-5). The name comes
-   * in lower case, without a leading `@`.
+   * True for the owner of the control room's project and for the people who can write to it. The
+   * name comes in lower case, without a leading `@`.
    */
   canWrite(person: string): Promise<boolean>;
 
@@ -174,11 +158,10 @@ export interface ControlRoom {
 
   // Pushing a plan. Sync calls these; nothing else changes structure.
 
-  /** Creates a record for a feature or an item. */
   createRecord(content: PlanContent): Promise<Ref>;
   /**
    * Replaces a record's content. Whatever else the control room keeps with the record stays: its
-   * labels, its comments, and text people wrote around Hum's part (BR-3).
+   * labels, its comments, and text people wrote around Hum's part.
    */
   updateRecord(ref: Ref, content: PlanContent): Promise<void>;
   closeRecord(ref: Ref, reason: CloseReason): Promise<void>;
@@ -186,13 +169,12 @@ export interface ControlRoom {
   /** Posts a notice: Hum explaining to people something it did. */
   comment(ref: Ref, body: string): Promise<void>;
 
-  // What Hum stores here because it can't be worked out from anywhere else (BR-2).
+  // What Hum stores here because it can't be worked out from anywhere else.
 
   /**
-   * Sets the status shown on an item's record, replacing the one before, or clears it. The status
-   * is one of `hum:in-progress`, `hum:in-review` and `hum:blocked`, the last with its reason as the
-   * label's note. Like any change to a record, it fails for someone who can't write to the control
-   * room: an outsider must not be able to remove a status a trusted person set.
+   * Sets the status shown on an item's record, replacing the one before, or clears it. The reason of
+   * a block is its label's note. Like any change to a record, it fails for someone who can't write to
+   * the control room: an outsider must not be able to remove a status a trusted person set.
    */
   setStatus(item: Ref, status: StoredStatus | undefined): Promise<void>;
   /**
