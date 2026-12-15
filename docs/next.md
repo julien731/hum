@@ -53,7 +53,8 @@ Hum works out each item's [state](formats.md#lifecycle-of-a-work-item) from fact
 - When both list paths, the paths are compared: two items collide when a path of one is, or is inside, a path of the other.
 - When either lists no path, their areas are compared instead.
 - A path under an `add-only` [shared-file rule](formats.md#plan) never collides. The answer names the items that share such a file, since their pull requests will conflict there and both sides are to be kept.
-- A path under a `serial` rule always collides.
+- A path under a `serial` rule always collides, and so does a folder that holds one, even inside an `add-only` folder.
+- The project's root, written `.`, holds every path.
 
 **Waiting on you.** What only a person can do, ranked by how many items it unblocks, so your time goes where it releases the most work:
 

@@ -48,6 +48,22 @@ describe("when two footprints collide", () => {
     expect(collision(paths("src/i18n/"), paths("src/i18n/"), rules).on).toEqual([{ kind: "path", name: "src/i18n" }]);
   });
 
+  it("on an add-only folder both list when a serial rule covers a file inside it", () => {
+    const rules = [rule("src/", "add-only"), rule("src/schema.ts", "serial")];
+    expect(collision(paths("src/"), paths("src/"), rules)).toEqual({ on: [{ kind: "path", name: "src" }], shared: [] });
+    expect(collision(paths("src/lists/"), paths("src/"), rules)).toEqual({ on: [], shared: ["src/lists"] });
+  });
+
+  it("on any path when the other lists the project's root, however it is written", () => {
+    const on = [{ kind: "path", name: "src/schema.ts" }];
+    for (const root of [".", "./", "././"]) {
+      expect(collision(paths(root), paths("src/schema.ts"), []).on).toEqual(on);
+      expect(collision(paths("src/schema.ts"), paths(root), []).on).toEqual(on);
+    }
+    expect(collision(paths("."), paths("./"), []).on).toEqual([{ kind: "path", name: "." }]);
+    expect(collision(paths("./"), paths("docs/"), [rule(".", "add-only")])).toEqual({ on: [], shared: ["docs"] });
+  });
+
   it("always on a path under a serial rule, even inside an add-only folder", () => {
     const rules = [rule("db/", "add-only"), rule("db/migrations/", "serial")];
     expect(collision(paths("db/migrations/004.sql", "db/seed.sql"), paths("db/"), rules)).toEqual({
