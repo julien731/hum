@@ -36,6 +36,7 @@ Hum is built with Hum, so this repository holds both the framework and a project
 | `tools/` | Build and release scripts | No |
 | `docs/` | Reference documentation, such as the [file formats](docs/formats.md) | No |
 | `hum/` | Hum's own specs and plans | No |
+| `brand/` | The logo shown in the README | No |
 
 Inside `plugin/`:
 

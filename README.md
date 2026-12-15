@@ -1,4 +1,9 @@
-# Hum
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/hum-logo-dark.svg">
+    <img src="brand/hum-logo-light.svg" alt="Hum" width="240">
+  </picture>
+</h1>
 
 > **Pre-alpha.** Nothing here works yet. The design is still moving, and commands, file formats and names will change without notice. This notice stays until the first feature has been delivered end to end with Hum.
 
