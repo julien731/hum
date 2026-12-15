@@ -1,5 +1,5 @@
-// A GitHub repository held in memory (plan TD-9): what the adapter's tests run against in CI, with
-// no network and no token. `as(login)` gives the client one account would have, the way a token does.
+// A GitHub repository held in memory. `as(login)` gives the client one account would have, the way a
+// token does.
 //
 // It keeps GitHub's own rules, since the adapter relies on them, for a public repository:
 //

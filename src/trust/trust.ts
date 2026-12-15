@@ -1,6 +1,6 @@
-// Who Hum listens to (spec BR-5). On a public repository anyone can open an issue or comment, and
-// the control room is where Hum's work comes from. So everything read from a control room passes
-// through this filter before the rest of Hum sees it: sync, state, and above all agents.
+// On a public repository anyone can open an issue or comment, and the control room is where Hum's work
+// comes from. So everything read from a control room passes through this filter before the rest of Hum
+// sees it: sync, state, and above all agents.
 //
 // This is the only place that decides trust. Adapters report who did what; they never filter.
 

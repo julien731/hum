@@ -1,4 +1,4 @@
-// Only plugin/ ships, and only what users need from it (BR-11, spec AC-8).
+// Only plugin/ ships, and only what users need from it.
 
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";

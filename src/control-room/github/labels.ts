@@ -1,9 +1,7 @@
-// Hum's labels as GitHub shows them, and who put each label on an issue (plan M1-4, AC-1 and AC-3).
-
 import { LABELS, type Label } from "../contract.js";
 import type { LabelDefinition, LabelEvent } from "./client.js";
 
-/** How Hum's labels look in a repository. Hum creates the ones a repository doesn't have yet. */
+/** Hum creates the ones a repository doesn't have. */
 export const LABEL_DEFINITIONS: readonly LabelDefinition[] = [
   { name: LABELS.inProgress, color: "1d76db", description: "Hum: a run is building this item" },
   { name: LABELS.inReview, color: "8250df", description: "Hum: this item's pull request is waiting for review" },

@@ -1,5 +1,5 @@
 // Every example in docs/formats.md is copied from a test fixture, so it can't drift from what Hum
-// accepts (M1-2 AC-10). An example is a code block after `<!-- example: <fixture path> -->`.
+// accepts. An example is a code block after `<!-- example: <fixture path> -->`.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

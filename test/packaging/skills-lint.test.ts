@@ -1,4 +1,4 @@
-// Every skill must work unchanged in Claude Code, Codex CLI and OpenCode (TD-3, TD-4).
+// Every skill must work unchanged in Claude Code, Codex CLI and OpenCode.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -25,7 +25,7 @@ function frontmatter(text: string): Map<string, string> {
   return fields;
 }
 
-/** The role a skill declares in `metadata.hum-role` (M1-2 AC-6), or undefined. */
+/** The role a skill declares in `metadata.hum-role`, or undefined. */
 function declaredRole(text: string): unknown {
   const yaml = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? "";
   return (parse(yaml) as { metadata?: Record<string, unknown> } | null)?.metadata?.["hum-role"];

@@ -1,5 +1,3 @@
-// Label mapping, and who applied a label (plan M1-4, AC-1 and AC-3).
-
 import { describe, expect, it } from "vitest";
 import { LABELS } from "../../../src/control-room/contract.js";
 import type { LabelEvent } from "../../../src/control-room/github/client.js";

@@ -1,5 +1,3 @@
-// Hum's section of an issue body, and the comments it writes (plan M1-4, AC-1 and AC-2).
-
 import { describe, expect, it } from "vitest";
 import type { Criterion } from "../../../src/control-room/contract.js";
 import {

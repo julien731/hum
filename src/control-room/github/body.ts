@@ -1,5 +1,3 @@
-// What Hum writes into issues and comments, and how it reads it back (plan M1-4, AC-1).
-//
 // In an issue body, Hum owns one section, between two hidden markers:
 //
 //   <!-- hum:begin {"record":"item","feature":"shopping-list","item":"SL-2",...} -->
@@ -7,11 +5,8 @@
 //   - [ ] **AC-1.** Ticking an item crosses it out and keeps it on the list.
 //   <!-- hum:end -->
 //
-// The opening marker says what the issue is and carries what has no visible place: the item's ID
-// (which links the issue to the plan, BR-4), its type, and the fingerprint sync left. Everything
-// outside the section belongs to people and is never touched (BR-3).
-//
-// A comment Hum writes starts with a marker saying what it is. Any other comment is a reply.
+// The opening marker carries what has no visible place, such as the item's type and the fingerprint
+// sync left. Everything outside the section belongs to people and is never touched.
 
 import { z } from "zod";
 import { scanFences } from "../../formats/markdown.js";
@@ -40,7 +35,6 @@ const MarkerSchema = z.discriminatedUnion("record", [
   z.object({ record: z.literal("discovered"), work: DiscoveredWorkSchema, ...shared }),
 ]);
 
-/** What the opening marker of Hum's section says about the issue. */
 export type Marker = z.infer<typeof MarkerSchema>;
 export type ItemMarker = Extract<Marker, { record: "item" }>;
 
@@ -89,7 +83,6 @@ function locate(body: string): Located | undefined {
 
 export interface Section {
   marker: Marker;
-  /** The acceptance criteria listed in the section, as they read now. */
   criteria: Criterion[];
   /** The IDs of the criteria that are ticked. */
   ticked: string[];
@@ -97,7 +90,7 @@ export interface Section {
 
 const TASK = /^- \[([ xX])\] \*\*([A-Z][A-Z0-9]*-\d+)\.(?: (.+?):)?\*\*(?: (.*))?$/;
 
-/** Reads Hum's section from an issue body. Undefined when the issue isn't one of Hum's records. */
+/** Undefined when the issue isn't one of Hum's records. */
 export function readSection(body: string): Section | undefined {
   const located = locate(body);
   if (!located) return undefined;
@@ -186,18 +179,16 @@ export function writeSection(body: string, input: SectionInput): string {
   return body.slice(0, located.start) + text + body.slice(located.end);
 }
 
-/** The title of a record's issue: its ID, then its title. `id` is the feature's key or the item's ID. */
+/** `id` is the feature's key or the item's ID. */
 export function issueTitle(id: string, title: string): string {
   return `${id}: ${title}`;
 }
 
-/** The record's title, from its issue's. A title someone rewrote without the ID comes back whole. */
+/** A title someone rewrote without the ID comes back whole. */
 export function recordTitle(id: string, title: string): string {
   const prefix = `${id}: `;
   return title.startsWith(prefix) ? title.slice(prefix.length) : title;
 }
-
-// Comments.
 
 const COMMENT = /^<!-- hum:(notice|escalation|run-report)(?: (\{.*\}))? -->\n?([\s\S]*)$/;
 
@@ -217,7 +208,6 @@ const cell = (text: string) =>
     .replace(/\|/g, "\\|")
     .replace(/\s*\r?\n\s*/g, " ");
 
-/** A run, in words and a table, for the people reading the feature's issue. */
 function runSummary(run: RunRecord): string {
   const state = run.endedAt === undefined ? `started ${run.startedAt}` : `ran from ${run.startedAt} to ${run.endedAt}`;
   const cost = run.costUsd === undefined ? "" : `, ${money(run.costUsd)}`;

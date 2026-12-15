@@ -1,4 +1,4 @@
-// GitHub issues as a control room (plan M1-4). How Hum's records map to GitHub:
+// How Hum's records map to GitHub:
 //
 // - A feature is an issue, and each of its work items is a sub-issue of it.
 // - An item's dependencies are GitHub's "blocked by" links.
@@ -10,8 +10,6 @@
 // A record's ref is its issue number. What people can change in GitHub (the title, the task list,
 // the parent, the blockers) is read from where they would change it, so sync sees the change and
 // puts the plan back. What they wouldn't touch is in the section's hidden marker.
-//
-// Like every adapter, this one reports who did what and leaves trust to src/trust/.
 
 import type { DiscoveredWork } from "../../model/records.js";
 import { DiscoveredWorkSchema, type RunRecord, RunRecordSchema } from "../../model/records.js";
@@ -68,10 +66,10 @@ const KINDS: Record<Marker["record"], string> = {
 
 /**
  * Make one for each sync, or each run of a command: it remembers who can write for as long as it
- * lives (plan M1-4, AC-3), so someone who gains or loses access is seen by the next one.
+ * lives, so someone who gains or loses access is seen by the next one.
  */
 export class GitHubRoom implements ControlRoom {
-  /** GitHub has webhooks, but nothing in Hum receives them yet. */
+  /** GitHub has webhooks, but nothing in Hum receives them. */
   readonly capabilities: Capabilities = { webhooks: false };
 
   private readonly client: GitHubClient;
@@ -95,7 +93,6 @@ export class GitHubRoom implements ControlRoom {
     return this.me;
   }
 
-  /** The repository's owner, and whoever GitHub gives the write permission or more. */
   canWrite(person: string): Promise<boolean> {
     const name = person.toLowerCase();
     if (sameName(name, this.owner)) return Promise.resolve(true);
@@ -377,7 +374,7 @@ export class GitHubRoom implements ControlRoom {
     return section;
   }
 
-  /** The title and body that show a feature or an item. `body` is the issue's body now. */
+  /** `body` is the issue's current body. */
   private compose(
     body: string,
     content: PlanContent,
@@ -435,7 +432,6 @@ export class GitHubRoom implements ControlRoom {
     await this.client.addLabels(issue.number, [name]);
   }
 
-  /** Creates one of Hum's labels in the repository when it isn't there, with its colour and description. */
   private async ensureLabel(name: string): Promise<void> {
     if (this.labelsChecked.has(name)) return;
     const definition = LABEL_DEFINITIONS.find((label) => label.name === name);

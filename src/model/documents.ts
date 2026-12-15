@@ -28,7 +28,7 @@ export interface Spec {
   file: string;
   /** The feature's name, from its folder. */
   id: string;
-  /** Short uppercase prefix for the plan's item IDs, for example `M1` in `M1-2`. */
+  /** Short uppercase prefix for the plan's item IDs, for example `SL` in `SL-2`. */
   key: string;
   title: string;
   status: DocumentStatus;

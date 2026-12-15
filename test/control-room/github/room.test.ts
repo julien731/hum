@@ -1,5 +1,5 @@
-// What the GitHub adapter does beyond the contract every adapter keeps (plan M1-4, AC-1 to AC-3):
-// how a plan looks in GitHub, what it leaves to people, and who it asks about whom.
+// What the GitHub adapter does beyond the contract every adapter keeps: how a plan looks in GitHub,
+// what it leaves to people, and who it asks about whom.
 
 import { describe, expect, it } from "vitest";
 import { LABELS, statusOf } from "../../../src/control-room/contract.js";

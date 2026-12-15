@@ -1,13 +1,5 @@
-// Pushes a plan to a control room. Written once, on top of the contract, so every adapter syncs
-// the same way.
-//
-// - Git owns structure (BR-1): what the control room shows is made to match the plan. When someone
-//   changed it there, sync puts it back and leaves a notice saying where such changes belong.
-// - Syncing is idempotent (BR-4): when the control room already matches the plan, sync writes
-//   nothing.
-// - Sync only sees what the trust filter lets through (BR-5), so a record opened by an outsider is
-//   never taken for one of the plan's. For the same reason it refuses to run as an account the
-//   project doesn't trust: it wouldn't recognise its own records the next time.
+// Sync only sees what the trust filter lets through, so a record opened by an outsider is never taken
+// for one of the plan's.
 
 import { createHash } from "node:crypto";
 import type { Plan, Spec } from "../model/documents.js";
@@ -30,7 +22,6 @@ export interface SyncInput {
   plan: Plan;
   /** People trusted on top of the control room's own writers: `trust.allow` in hum/config.yaml. */
   trustedPeople?: readonly string[];
-  /** Work out the changes without making them. */
   dryRun?: boolean;
 }
 
@@ -58,7 +49,6 @@ export interface SyncResult {
   ignored: TrustedState["ignored"];
 }
 
-/** A short, stable hash of what the plan says about one record. */
 function fingerprint(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 12);
 }
@@ -67,7 +57,6 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
 }
 
-/** What the control room shows differently from the plan, in words. */
 function differences(have: PlanContent, want: PlanContent): string[] {
   const found: string[] = [];
   if (have.kind === "feature" && want.kind === "feature") {
@@ -88,7 +77,6 @@ function list(words: readonly string[]): string {
   return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
-/** The writes sync makes. A dry run swaps in ones that do nothing. */
 type Writes = Pick<ControlRoom, "createRecord" | "updateRecord" | "closeRecord" | "reopenRecord" | "comment">;
 
 const dryRunWrites: Writes = {

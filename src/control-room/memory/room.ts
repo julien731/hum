@@ -1,6 +1,3 @@
-// A control room held in memory: a complete implementation of the contract, with no network and
-// no files. Tests run sync and the trust rules against it, and it shows the least an adapter does.
-//
 // `MemoryRoom` is the tool itself, the way GitHub is. `as(person)` gives the adapter acting as one
 // account, the way a token does. Like a public repository, it lets anyone open a record, comment
 // and label, and only lets people with write access change someone else's record or its status.
@@ -42,25 +39,21 @@ export class MemoryRoom {
     return this.writers.some((writer) => sameName(writer, person));
   }
 
-  /** Gives a person write access. */
   grant(person: string): void {
     if (!this.canWrite(person)) this.writers.push(person);
   }
 
   // What people do by hand in a control room, outside Hum.
 
-  /** Writes a comment as a person would, by hand. */
   reply(person: string, ref: Ref, body: string): void {
     this.addComment(ref, { kind: "reply", by: person, body });
   }
 
-  /** Applies a label as a person would, by hand. */
   label(person: string, ref: Ref, name: string): void {
     this.applyLabel(this.find(ref), { name, by: person });
     this.writes++;
   }
 
-  /** The adapter, acting as one person. */
   as(person: string): ControlRoom {
     return {
       capabilities: { webhooks: false },

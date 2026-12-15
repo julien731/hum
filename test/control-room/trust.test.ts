@@ -203,8 +203,7 @@ describe("requireTrustedActor", () => {
   });
 });
 
-// Plan M1-3, AC-3: trust is applied in one place. Reading a control room without the filter would
-// let an outsider's text reach sync or an agent, so nothing but the filter may do it.
+// Reading a control room without the filter would let an outsider's text reach sync or an agent.
 describe("the trust filter is the only reader", () => {
   const source = (folder: string): string[] =>
     readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {

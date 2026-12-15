@@ -1,5 +1,5 @@
-// The contract suite: what every control-room adapter must do (plan M1-3, AC-6). An adapter's test
-// file calls `controlRoomContract` with a factory, so every adapter runs exactly the same tests:
+// What every control-room adapter must do. An adapter's test file calls `controlRoomContract` with a
+// factory, so every adapter runs exactly the same tests:
 //
 //   controlRoomContract("the in-memory control room", () => harness);
 //
@@ -436,7 +436,6 @@ export function controlRoomContract(name: string, factory: () => ContractHarness
       );
     });
 
-    // Spec AC-3: an issue, a label and a comment from an untrusted account.
     describe("trust", () => {
       it(
         "ignores a record opened by an outsider, even one that claims to be the plan's",

@@ -1,5 +1,5 @@
-// The GitHub adapter runs the contract suite against the in-memory GitHub (plan M1-4, AC-6), twice:
-// GitHub has two kinds of people Hum doesn't trust, and they can do different things.
+// The contract suite runs twice: GitHub has two kinds of people Hum doesn't trust, and they can do
+// different things.
 
 import type { Ref } from "../../../src/control-room/contract.js";
 import { GitHubRoom } from "../../../src/control-room/github/room.js";

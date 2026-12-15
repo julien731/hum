@@ -1,5 +1,5 @@
-// Records Hum keeps in the control room: run records and discovered work. They're stored as JSON by
-// the adapters (M1-3, M1-4); these schemas are the single definition of their shape (TD-7).
+// Records Hum keeps in the control room, which adapters store as JSON. These schemas are the single
+// definition of their shape.
 
 import { z } from "zod";
 import { AGENT_TOOLS, ROLES } from "./roles.js";
@@ -63,7 +63,7 @@ export function isRunActive(run: RunRecord, item: string): boolean {
 }
 
 /**
- * Work an agent found outside its own item (BR-9): a bug that was already there, a missing case, a
+ * Work an agent found outside its own item: a bug that was already there, a missing case, a
  * refactor. It's filed in the control room as a candidate and only becomes planned work through a
  * pull request on a plan, which then records the item it became.
  */

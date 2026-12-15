@@ -1,5 +1,3 @@
-// `hum validate` (M1-2 AC-7, AC-9): exit codes and output on the fixtures and on Hum's own hum/.
-
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
