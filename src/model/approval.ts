@@ -46,7 +46,8 @@ export interface PublishedDocument {
   mergedBy: string | undefined;
 }
 
-const sameText = (a: string, b: string) => a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
+/** Line endings aside: git may change them on checkout. */
+export const sameText = (a: string, b: string) => a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
 
 /**
  * Decides whether the copy of a document someone is about to act on is the approved one: it must

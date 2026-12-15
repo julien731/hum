@@ -1,76 +1,25 @@
 // `hum sync [plan] [--dry-run]` (plan M1-4, AC-5): pushes approved plans to the project's control
 // room. The syncing itself is src/control-room/sync.ts; this file finds the plans, checks them,
-// opens the control room hum/config.yaml names, and says what changed.
+// opens the project through src/project/, and says what changed.
 //
 // A plan is synced only when it is approved (spec OQ-1): the copy on disk must be, word for word,
 // what the default branch holds, and that version must have arrived through a pull request merged
 // by a trusted person. Its spec too. A plan edited on a branch still says `approved`, and syncing
 // it would open, change or close work that nobody reviewed.
 
-import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import type { ControlRoom } from "../control-room/contract.js";
-import { octokitClient } from "../control-room/github/octokit.js";
-import { withRetry } from "../control-room/github/retry.js";
-import { GitHubRoom } from "../control-room/github/room.js";
-import { findToken } from "../control-room/github/token.js";
 import { type SyncAction, type SyncResult, syncPlan } from "../control-room/sync.js";
-import { type ControlRoomConfig, parseConfig } from "../formats/config.js";
 import { type Diagnostic, formatDiagnostic } from "../formats/diagnostics.js";
 import { parsePlan } from "../formats/plan.js";
 import { validatePath } from "../formats/project.js";
 import { parseSpec } from "../formats/spec.js";
-import { approvalOfCopy, type PublishedDocument } from "../model/approval.js";
+import { approvalOfCopy } from "../model/approval.js";
 import type { DocumentStatus } from "../model/documents.js";
-import { requireTrustedActor, trustPolicy } from "../trust/trust.js";
+import { localProjectEnv, openProject, type ProjectEnv, readSettings } from "../project/project.js";
+import { trustPolicy } from "../trust/trust.js";
 import type { Command } from "./io.js";
 import { EXIT_USAGE } from "./main.js";
-
-/** What a sync needs from where the project is hosted. */
-export interface Project {
-  room: ControlRoom;
-  /** A file as the default branch holds it. `path` is relative to the repository's root. */
-  published(path: string): Promise<PublishedDocument | undefined>;
-}
-
-export interface SyncEnv {
-  cwd(): string;
-  /** Where `cwd` is inside its repository: empty at the root, `apps/web/` in that folder. */
-  prefix(): string;
-  /** Opens the project the configuration names, as the account Hum runs as. */
-  openProject(config: ControlRoomConfig): Promise<Project>;
-}
-
-/** One room for the whole command, so who can write is asked once for every plan it syncs. */
-async function openGitHub(config: ControlRoomConfig): Promise<Project> {
-  const token = await findToken();
-  const client = withRetry(octokitClient({ token, repository: config.repository }));
-  return { room: new GitHubRoom({ client }), published: (path) => client.publishedFile(path) };
-}
-
-/** Empty when git can't say, which is right for a project at the root of its repository. */
-function gitPrefix(cwd: string): string {
-  try {
-    const prefix = execFileSync("git", ["rev-parse", "--show-prefix"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    return prefix.trim();
-  } catch {
-    return "";
-  }
-}
-
-const NO_CONTROL_ROOM = [
-  "Hum doesn't know where this project's control room is. Add it to hum/config.yaml:",
-  "",
-  "control_room:",
-  "  adapter: github",
-  "  repository: owner/name",
-  "",
-].join("\n");
 
 const UNAPPROVED = "Hum syncs what was merged: a spec and its plan are approved by the pull request that merges them.";
 
@@ -133,7 +82,7 @@ function report(feature: string, result: SyncResult, dryRun: boolean): string[] 
   return lines;
 }
 
-export function makeSyncCommand(env: SyncEnv): Command {
+export function makeSyncCommand(env: ProjectEnv): Command {
   return {
     name: "sync",
     summary: "Push approved plans to the control room (default: every plan under hum/)",
@@ -163,21 +112,12 @@ export function makeSyncCommand(env: SyncEnv): Command {
         return 0;
       }
 
-      // Everything is checked before anything is synced.
-      const configFile = join(root, "hum/config.yaml");
-      const config = existsSync(configFile)
-        ? parseConfig(readFileSync(configFile, "utf8"), shown(configFile))
-        : { value: undefined, diagnostics: [] };
-      const diagnostics: Diagnostic[] = [...config.diagnostics];
+      // Everything that can be checked on disk is checked before the project is opened.
+      const diagnostics: Diagnostic[] = [...readSettings(root).diagnostics];
       for (const file of files) diagnostics.push(...validatePath(shown(file), root).diagnostics);
       if (diagnostics.length > 0) {
         for (const diagnostic of diagnostics) io.out(`${formatDiagnostic(diagnostic)}\n`);
         io.out(`\nFix ${diagnostics.length === 1 ? "this problem" : "these problems"} first. Nothing was synced.\n`);
-        return 1;
-      }
-      const controlRoom = config.value?.controlRoom;
-      if (!controlRoom) {
-        io.err(NO_CONTROL_ROOM);
         return 1;
       }
 
@@ -211,36 +151,36 @@ export function makeSyncCommand(env: SyncEnv): Command {
         return 1;
       }
 
+      const opened = await openProject(env);
+      if (!opened.ok) {
+        io.err(opened.message);
+        return 1;
+      }
+      const { project } = opened;
+      const { trustedPeople } = project.config;
+      const { isTrusted } = trustPolicy(project.room, trustedPeople);
+      /** Why a document isn't approved, or undefined when it is. */
+      const refusal = async (document: { file: string; text: string; status: DocumentStatus | undefined }) => {
+        const approval = await approvalOfCopy(document, await project.published(shown(document.file)), isTrusted);
+        return approval.approved ? undefined : `${shown(document.file)} isn't approved: ${approval.reason}`;
+      };
+
       const totals = new Map<SyncAction, number>();
       const unapproved: string[] = [];
       let synced = 0;
-      if (candidates.length > 0) {
-        const trustedPeople = config.value?.trustedPeople ?? [];
-        const project = await env.openProject(controlRoom);
-        // Before asking who merged what: an account that can't write isn't told who can.
-        await requireTrustedActor(project.room, trustedPeople);
-        const { isTrusted } = trustPolicy(project.room, trustedPeople);
-        const prefix = env.prefix();
-        /** Why a document isn't approved, or undefined when it is. */
-        const refusal = async (document: { file: string; text: string; status: DocumentStatus | undefined }) => {
-          const path = `${prefix}${shown(document.file).split("\\").join("/")}`;
-          const approval = await approvalOfCopy(document, await project.published(path), isTrusted);
-          return approval.approved ? undefined : `${shown(document.file)} isn't approved: ${approval.reason}`;
-        };
-        for (const { feature, spec, plan, documents } of candidates) {
-          let refused: string | undefined;
-          for (const document of documents) refused ??= await refusal(document);
-          if (refused !== undefined) {
-            unapproved.push(`${feature}: skipped, ${refused}`);
-            if (target === undefined) continue;
-            io.err(`${refused}. ${UNAPPROVED}\n`);
-            return 1;
-          }
-          const result = await syncPlan(project.room, { spec, plan, trustedPeople, dryRun });
-          for (const line of report(feature, result, dryRun)) io.out(`${line}\n`);
-          for (const { action } of result.changes) totals.set(action, (totals.get(action) ?? 0) + 1);
-          synced++;
+      for (const { feature, spec, plan, documents } of candidates) {
+        let refused: string | undefined;
+        for (const document of documents) refused ??= await refusal(document);
+        if (refused !== undefined) {
+          unapproved.push(`${feature}: skipped, ${refused}`);
+          if (target === undefined) continue;
+          io.err(`${refused}. ${UNAPPROVED}\n`);
+          return 1;
         }
+        const result = await syncPlan(project.room, { spec, plan, trustedPeople, dryRun });
+        for (const line of report(feature, result, dryRun)) io.out(`${line}\n`);
+        for (const { action } of result.changes) totals.set(action, (totals.get(action) ?? 0) + 1);
+        synced++;
       }
       for (const feature of drafts) io.out(`${feature}: skipped, the plan is a draft\n`);
       for (const line of unapproved) io.out(`${line}\n`);
@@ -249,7 +189,7 @@ export function makeSyncCommand(env: SyncEnv): Command {
       const tally = ACTIONS.filter((action) => totals.has(action)).map(
         (action) => `${totals.get(action)} ${dryRun ? `to ${VERBS[action].todo}` : VERBS[action].done}`,
       );
-      const where = `${controlRoom.repository} on GitHub`;
+      const where = `${project.controlRoom.repository} on GitHub`;
       const plans = count(synced, "plan");
       if (dryRun) {
         const todo = tally.length > 0 ? list(tally) : "nothing to change";
@@ -262,8 +202,4 @@ export function makeSyncCommand(env: SyncEnv): Command {
   };
 }
 
-export const syncCommand = makeSyncCommand({
-  cwd: () => process.cwd(),
-  prefix: () => gitPrefix(process.cwd()),
-  openProject: openGitHub,
-});
+export const syncCommand = makeSyncCommand(localProjectEnv());

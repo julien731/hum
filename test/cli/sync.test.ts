@@ -5,9 +5,8 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { makeSyncCommand, type Project } from "../../src/cli/sync.js";
-import { GitHubRoom } from "../../src/control-room/github/room.js";
-import type { ControlRoomConfig } from "../../src/formats/config.js";
+import { makeSyncCommand } from "../../src/cli/sync.js";
+import type { ProjectEnv } from "../../src/project/project.js";
 import { FakeGitHub } from "../control-room/github/fake-github.js";
 import { bufferIo, repoRoot } from "../helpers.js";
 
@@ -30,13 +29,19 @@ function rewrite(folder: string, file: string, change: (text: string) => string)
   writeFileSync(path, change(readFileSync(path, "utf8")));
 }
 
-/** Every spec and plan of a project, as a path from its root. */
+/** The settings and every spec and plan of a project, as paths from its root. */
 function documents(cwd: string): string[] {
   const specs = join(cwd, "hum/specs");
-  if (!existsSync(specs)) return [];
-  return readdirSync(specs).flatMap((feature) =>
-    ["spec.md", "plan.md"].map((name) => `hum/specs/${feature}/${name}`).filter((file) => existsSync(join(cwd, file))),
-  );
+  const settings = existsSync(join(cwd, "hum/config.yaml")) ? ["hum/config.yaml"] : [];
+  if (!existsSync(specs)) return settings;
+  return [
+    ...settings,
+    ...readdirSync(specs).flatMap((feature) =>
+      ["spec.md", "plan.md"]
+        .map((name) => `hum/specs/${feature}/${name}`)
+        .filter((file) => existsSync(join(cwd, file))),
+    ),
+  ];
 }
 
 /** Puts files on the default branch as they are on disk, through a pull request olive merged unless told otherwise. */
@@ -49,14 +54,28 @@ function merge(
   for (const file of files) github.publish(file, readFileSync(join(cwd, file), "utf8"), how);
 }
 
-function open(github: FakeGitHub, login: string): Project {
-  const client = github.as(login);
-  return { room: new GitHubRoom({ client }), published: (path) => client.publishedFile(path) };
+/**
+ * A checkout of `github` in `cwd`, where Hum runs as `login`. `opened` lists the repositories Hum
+ * asked GitHub about.
+ */
+function machine(cwd: string, github: FakeGitHub, login = "olive", prefix = "") {
+  const opened: string[] = [];
+  const env: ProjectEnv = {
+    cwd: () => cwd,
+    prefix: () => prefix,
+    origin: () => `https://github.com/${github.repository}.git`,
+    github: async (repository) => {
+      opened.push(repository);
+      if (repository !== github.repository) throw new Error(`There is no repository ${repository}.`);
+      return github.as(login);
+    },
+  };
+  return { env, opened };
 }
 
 /**
- * The fixture's repository belongs to an organization; olive administers it and runs Hum. Every
- * spec and plan the project has when this is called is merged, so approved.
+ * The fixture's repository belongs to an organization; olive administers it and runs Hum. The
+ * settings and every spec and plan the project has when this is called are merged, so approved.
  */
 function setup(cwd = fixture) {
   const github = new FakeGitHub({
@@ -65,15 +84,8 @@ function setup(cwd = fixture) {
     people: { olive: "admin" },
   });
   merge(github, cwd);
-  const opened: ControlRoomConfig[] = [];
-  const command = makeSyncCommand({
-    cwd: () => cwd,
-    prefix: () => "",
-    openProject: async (config) => {
-      opened.push(config);
-      return open(github, "olive");
-    },
-  });
+  const { env, opened } = machine(cwd, github);
+  const command = makeSyncCommand(env);
   const sync = async (...args: string[]) => {
     const io = bufferIo();
     const code = await command.run(args, io);
@@ -99,7 +111,7 @@ Dry run of 1 plan against example-org/recipe-box on GitHub: 4 to create. Nothing
       stderr: "",
     });
     expect(github.writes).toBe(0);
-    expect(opened).toEqual([{ adapter: "github", repository: "example-org/recipe-box" }]);
+    expect(opened).toEqual(["example-org/recipe-box"]);
   });
 
   it("says what it created, then that nothing changed", async () => {
@@ -336,15 +348,59 @@ Synced 2 plans to example-org/recipe-box on GitHub: 8 created.
           mergedBy: "olive",
         });
       }
-      const command = makeSyncCommand({
-        cwd: () => fixture,
-        prefix: () => "apps/recipes/",
-        openProject: async () => open(github, "olive"),
-      });
+      const command = makeSyncCommand(machine(fixture, github, "olive", "apps/recipes/").env);
       const io = bufferIo();
 
       expect(await command.run(["--dry-run"], io)).toBe(0);
       expect(io.stdout).toContain("shopping-list: 4 changes to make");
+    });
+  });
+
+  describe("takes its settings from the default branch", () => {
+    const differs =
+      "hum/config.yaml differs from the version on main. Hum only uses the settings the default branch holds, so that a change to them takes effect once someone with write access has put it there: commit your change to main first, then run this again.\n";
+
+    it("refuses settings changed on disk, on a dry run too, before reading the control room", async () => {
+      const cwd = project();
+      const { github, sync } = setup(cwd);
+      // An outsider added to the people Hum listens to, on a branch.
+      rewrite(cwd, "hum/config.yaml", (text) => text.replace("allow: [sam-cook]", "allow: [sam-cook, mallory]"));
+
+      for (const args of [[], ["--dry-run"], ["hum/specs/shopping-list"], ["hum/specs/shopping-list", "--dry-run"]]) {
+        expect(await sync(...args)).toEqual({ code: 1, stdout: "", stderr: differs });
+      }
+      // No issue, label, comment or permission was read, and nothing was written.
+      expect(new Set(github.calls)).toEqual(new Set(["olive publishedFile"]));
+      expect(github.writes).toBe(0);
+    });
+
+    it("syncs once the settings are on the default branch, pushed or merged", async () => {
+      const cwd = project();
+      const { github, sync } = setup(cwd);
+      rewrite(cwd, "hum/config.yaml", (text) => text.replace("allow: [sam-cook]", "allow: [sam-cook, colin]"));
+      expect((await sync("--dry-run")).code).toBe(1);
+
+      merge(github, cwd, ["hum/config.yaml"], { author: "olive" });
+      expect(await sync("--dry-run")).toMatchObject({ code: 0, stderr: "" });
+    });
+
+    it("refuses settings that aren't on the default branch yet", async () => {
+      const github = new FakeGitHub({
+        repository: "example-org/recipe-box",
+        ownerKind: "organization",
+        people: { olive: "admin" },
+      });
+      merge(
+        github,
+        fixture,
+        documents(fixture).filter((file) => file !== "hum/config.yaml"),
+      );
+      const command = makeSyncCommand(machine(fixture, github).env);
+      const io = bufferIo();
+
+      expect(await command.run(["--dry-run"], io)).toBe(1);
+      expect(io.stderr).toContain("hum/config.yaml isn't on the default branch yet.");
+      expect(github.calls).toEqual(["olive publishedFile"]);
     });
   });
 
@@ -373,14 +429,20 @@ Synced 2 plans to example-org/recipe-box on GitHub: 8 created.
     );
     expect(result.stderr).toContain("  repository: owner/name");
 
+    // Only the settings were read, to check them against the default branch.
+    expect(first.github.calls).toEqual(["olive publishedFile"]);
+
     rmSync(join(cwd, "hum/config.yaml"));
-    expect((await setup(cwd).sync()).code).toBe(1);
+    const none = setup(cwd);
+    expect(await none.sync()).toMatchObject({ code: 1, stderr: expect.stringContaining("Hum doesn't know") });
+    expect(none.github.calls).toEqual(["olive publishedFile"]);
 
     writeFileSync(join(cwd, "hum/config.yaml"), "control_room:\n  adapter: trello\n");
-    const broken = await setup(cwd).sync();
+    const invalid = setup(cwd);
+    const broken = await invalid.sync();
     expect(broken.code).toBe(1);
     expect(broken.stdout).toContain("hum/config.yaml:");
-    expect(first.opened).toEqual([]);
+    expect(invalid.opened).toEqual([]);
   });
 
   it("exits 2 when it's used wrongly", async () => {
@@ -429,11 +491,7 @@ Synced 2 plans to example-org/recipe-box on GitHub: 8 created.
   it("stops with the reason when the account it runs as isn't trusted", async () => {
     const github = new FakeGitHub({ repository: "example-org/recipe-box", ownerKind: "organization" });
     merge(github, fixture);
-    const command = makeSyncCommand({
-      cwd: () => fixture,
-      prefix: () => "",
-      openProject: async () => open(github, "mallory"),
-    });
+    const command = makeSyncCommand(machine(fixture, github, "mallory").env);
 
     await expect(command.run([], bufferIo())).rejects.toThrow(
       "Hum is acting as mallory, which this project doesn't trust",

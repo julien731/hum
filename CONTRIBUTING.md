@@ -65,8 +65,9 @@ A control room is the tool where people follow Hum's work and answer its questio
 - `src/control-room/github/` is the GitHub adapter. [docs/github.md](docs/github.md) describes what it writes to a repository.
 - `src/trust/` decides whose records, labels and comments Hum listens to: the owner, the people with write access, and the people listed in `hum/config.yaml`.
 
-Two rules:
+Three rules:
 
+- **Open a project only through `openProject`** in `src/project/`. It finds `hum/`, reads and validates `hum/config.yaml`, checks that the file is the copy on the default branch of the repository `origin` names, opens the control room and checks that Hum runs as a trusted account, in that order, so nothing is read from the control room with settings nobody has put on the default branch. Every command that reads a control room starts there; a test fails if a command under `src/cli/` imports an adapter, the GitHub client or the token itself. Tests pass `openProject` a `ProjectEnv` backed by the in-memory GitHub.
 - **Read a control room only through `readTrusted`** in `src/trust/`, never through an adapter's `readState`. On a public repository anyone can open an issue or comment, so everything from untrusted people is dropped before sync, state or an agent sees it. A test fails if anything else in `src/` calls `readState`.
 - **Every adapter runs the contract suite:** `controlRoomContract(name, factory)` from `test/control-room/contract-suite.ts`, the way `test/control-room/memory.test.ts` does. A case that should hold for every control room goes in the suite, not in one adapter's tests.
 
@@ -79,7 +80,7 @@ The adapter (`room.ts`) never calls GitHub itself. It goes through the small `Gi
 
 When the adapter needs something new from GitHub, add it to the interface and to both implementations. `retry.ts` wraps a client to wait on rate limits and retry server errors, and `token.ts` finds the token (`GITHUB_TOKEN`, then `gh auth token`). Never print, log or store the token.
 
-`hum sync` only pushes a plan that is [approved](docs/formats.md#approval). `src/model/approval.ts` decides that from what the default branch holds, which the client reads with `publishedFile`.
+`hum sync` only pushes a plan that is [approved](docs/formats.md#approval). `src/model/approval.ts` decides that from what the default branch holds, which the client reads with `publishedFile`. The settings check reads `hum/config.yaml` the same way. Both read the repository the checkout's `origin` names, which can differ from the one holding the control room.
 
 `body.ts` defines what Hum writes into issues and comments. An issue is one of Hum's records only if its body holds Hum's section, between the `<!-- hum:begin {…} -->` and `<!-- hum:end -->` markers. Hum never changes the text outside that section.
 
