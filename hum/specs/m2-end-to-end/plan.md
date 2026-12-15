@@ -172,9 +172,9 @@ A spike, like M1's packaging spike. TD-10 and TD-11 rest on what each tool can d
 
 Run on 2026-12-15 on macOS, with Claude Code 2.1.346, Codex CLI 0.177.4 and OpenCode 2.4.5. One throwaway plugin folder was loaded by all three. It held `hooks/hooks.json`, a hook script that logged what it received and answered with made-up tokens, and an OpenCode entry file that did the same through OpenCode's own hooks. A cheap model in each tool was then asked to repeat the tokens it could see and to run a command the hook refuses. Everything below was run, except what is marked *not verified*. The prototypes are not kept.
 
-In the commands, `<plugin>` is the throwaway plugin folder and `<folder>` a scratch project. Claude Code ran with the person's own login and `--setting-sources project,local`, Codex CLI with a temporary `CODEX_HOME` linking to the login, OpenCode with temporary `XDG_*` folders and its free models. All runs were headless; the same hooks in an interactive session are *not verified*.
+In the commands, `<plugin>` is the throwaway plugin folder and `<folder>` a scratch project. Claude Code ran with the person's own login and `--setting-sources project,local`, Codex CLI with a temporary `CODEX_HOME` linking to the login, OpenCode with temporary `XDG_*` folders, on one of its free models and then on `openrouter/z-ai/glm-5.3-flash`. All runs were headless; the same hooks in an interactive session are *not verified*.
 
-**OpenCode through OpenRouter is not verified.** No OpenRouter key was available, so OpenCode's headless runs used `opencode/deepseek-v4.1-flash-free`. The command is the same with `-m openrouter/<model>` and `OPENROUTER_API_KEY` set, going by OpenCode's documentation. What is still unknown is whether the `cost` of a step is filled in for an OpenRouter model. It must be checked before M2-6 relies on it.
+**OpenCode through OpenRouter behaves like OpenCode on its own models.** With `OPENROUTER_API_KEY` in the environment and nothing else set up, `opencode models` lists the `openrouter/…` models, and `-m openrouter/z-ai/glm-5.3-flash` ran the hooks and every headless case below with the same results as the free model. The one difference is the cost, which is filled in for each step. The hook is told the model as `openrouter` and `z-ai/glm-5.3-flash`.
 
 #### Hooks
 
@@ -289,7 +289,7 @@ None of the three sends a hook the session's tokens or cost.
 | Result | `result` | the last `agent_message` item, also written by `-o <file>` | the `text` events |
 | Time | `duration_ms` | not reported | a `timestamp` on each event |
 | Tokens | `usage` | `usage` in `turn.completed` | `tokens` in each `step_finish` |
-| Cost | `total_cost_usd`, at list price | not reported | `cost` in each `step_finish`, 0 on a free model |
+| Cost | `total_cost_usd`, at list price | not reported | `cost` in each `step_finish`, in dollars: 0 on a free model, filled in through OpenRouter |
 | Session ID | `session_id` | `thread_id` in `thread.started` | `sessionID` on each event |
 | A model that doesn't exist | exit code 1, `is_error: true`, `api_error_status: 404` | exit code 1, a `turn.failed` event | exit code 1, an `error` event |
 | A time limit of its own | none | none | none |
@@ -312,6 +312,9 @@ codex exec --json -m gpt-6-luna -s workspace-write -C <folder> --ephemeral "<pro
 OPENCODE_CONFIG_CONTENT='{"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"read","resource":"*","effect":"allow"},{"action":"grep","resource":"*","effect":"allow"},{"action":"glob","resource":"*","effect":"allow"}]}' \
   opencode run --standalone --auto --archived --format json -m opencode/deepseek-v4.1-flash-free "<prompt>"
 opencode run --standalone --auto --archived --format json -m opencode/deepseek-v4.1-flash-free "<prompt>"
+
+# OpenCode through OpenRouter: the same two commands, with OPENROUTER_API_KEY set and
+#   -m openrouter/z-ai/glm-5.3-flash
 ```
 
 The prompt asked for the word in a file and then for a new file. Every run read the word. The runs without write access left no file, and the runs with write access created it.
@@ -333,6 +336,10 @@ What each printed at the end, shortened:
 # OpenCode
 {"type":"text","timestamp":…,"sessionID":"…","part":{"type":"text","text":"…"}}
 {"type":"step_finish","timestamp":…,"sessionID":"…","part":{"type":"step-finish","reason":"stop","cost":0,"tokens":{"input":255,"output":57,"reasoning":0,"cache":{"read":11520,"write":0}}}}
+
+# OpenCode through OpenRouter: the same events, with a cost. The read-only run had two steps, $0.00038566 in all.
+{"type":"step_finish","timestamp":…,"sessionID":"…","part":{"type":"step-finish","reason":"tool-calls","cost":0.00023495,"tokens":{"input":1163,"output":47,"reasoning":74,"cache":{"read":0,"write":0}}}}
+{"type":"step_finish","timestamp":…,"sessionID":"…","part":{"type":"step-finish","reason":"stop","cost":0.00015071,"tokens":{"input":201,"output":84,"reasoning":88,"cache":{"read":1152,"write":0}}}}
 ```
 
 Failures and limits:
@@ -348,11 +355,13 @@ codex exec --json -m no-such-model-xyz …
                   {"type":"turn.failed","error":{"message":"The 'no-such-model-xyz' model is not supported …"}}
 opencode run … -m opencode/no-such-model-xyz "Say hi."
   -> exit code 1; {"type":"error","timestamp":…,"sessionID":"…","error":{"type":"provider.no-route","message":"Model unavailable: opencode/no-such-model-xyz"}}
+opencode run … -m openrouter/z-ai/no-such-model-xyz "Say hi."
+  -> exit code 1; the same event, with "Model unavailable: openrouter/z-ai/no-such-model-xyz"
 
 # Each tool was asked to wait on a 90-second command and sent SIGTERM after 15 to 20 seconds.
 claude    -> exit code 143; --output-format json printed nothing; stream-json had printed its events up to the tool call, with no result line
 codex     -> exit code 1; the events up to the command's item.started, and no turn.completed
-opencode  -> exit code 143; one step_start event
+opencode  -> exit code 143; one step_start event, on the free model and through OpenRouter
 ```
 
 In all three the command the agent had started was gone afterwards.
