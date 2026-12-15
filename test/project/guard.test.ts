@@ -11,8 +11,8 @@ function imports(source: string): string[] {
   return found;
 }
 
-/** Modules that open a control room: the adapters, the GitHub client and the token. */
-const OPENS = /(^|\/)control-room\/(github|memory)\//;
+/** Modules that open a control room or a code host: the adapters, the GitHub client and the token. */
+const OPENS = /(^|\/)(control-room\/(github|memory)\/|code-host\/(github|memory)\.js$)/;
 /** Modules that work with an open control room. */
 const USES = /(^|\/)(control-room|trust)\//;
 const OPEN_PROJECT = /(^|\/)project\/project\.js$/;
@@ -20,7 +20,9 @@ const OPEN_PROJECT = /(^|\/)project\/project\.js$/;
 function problems(source: string): string[] {
   const found = imports(source);
   const opens = found.filter((name) => OPENS.test(name));
-  const result = opens.map((name) => `opens a control room itself, through ${name}`);
+  const result = opens.map(
+    (name) => `opens ${name.includes("code-host/") ? "a code host" : "a control room"} itself, through ${name}`,
+  );
   if (found.some((name) => USES.test(name)) && !found.some((name) => OPEN_PROJECT.test(name))) {
     result.push("uses a control room without opening the project with openProject");
   }
@@ -43,6 +45,12 @@ describe("commands open a control room only through openProject", () => {
       "opens a control room itself, through ../../../src/control-room/github/room.js",
       "opens a control room itself, through ../../../src/control-room/github/token.js",
       "uses a control room without opening the project with openProject",
+    ]);
+  });
+
+  it("catches a command that opens a code host directly", () => {
+    expect(problems('import { GitHubCodeHost } from "../code-host/github.js";')).toEqual([
+      "opens a code host itself, through ../code-host/github.js",
     ]);
   });
 

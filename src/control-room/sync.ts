@@ -22,6 +22,8 @@ export interface SyncInput {
   plan: Plan;
   /** People trusted on top of the control room's own writers: `trust.allow` in hum/config.yaml. */
   trustedPeople?: readonly string[];
+  /** The items whose pull request is merged. Their records are closed as completed. */
+  accepted?: ReadonlySet<string>;
   dryRun?: boolean;
 }
 
@@ -29,7 +31,7 @@ export interface SyncInput {
  * - `created`: the plan has it and the control room didn't.
  * - `updated`: the plan changed since the last sync.
  * - `restored`: someone changed it in the control room, and sync put back what the plan says.
- * - `closed`: the plan no longer has it, or it was a second record for the same item.
+ * - `closed`: its work was accepted, the plan no longer has it, or it was a second record for the same item.
  */
 export type SyncAction = "created" | "updated" | "restored" | "closed";
 
@@ -88,7 +90,7 @@ const dryRunWrites: Writes = {
 };
 
 export async function syncPlan(room: ControlRoom, input: SyncInput): Promise<SyncResult> {
-  const { spec, plan, trustedPeople = [], dryRun = false } = input;
+  const { spec, plan, trustedPeople = [], accepted = new Set<string>(), dryRun = false } = input;
   const feature = spec.id;
   if (plan.spec !== feature) {
     throw new Error(`The plan belongs to ${plan.spec}, not to the spec of ${feature}.`);
@@ -108,10 +110,15 @@ export async function syncPlan(room: ControlRoom, input: SyncInput): Promise<Syn
   const planFile = `hum/specs/${feature}/plan.md`;
 
   /**
-   * Makes the control room hold exactly one open record with this content, and returns its ref.
-   * `candidates` are the records that already stand for it, oldest first.
+   * Makes the control room hold exactly one record with this content, and returns its ref. The record
+   * is left open, or closed as completed when the work is `done`. `candidates` are the records that
+   * already stand for it, oldest first.
    */
-  const settle = async (candidates: readonly RoomRecord<PlanContent>[], want: PlanContent): Promise<Ref> => {
+  const settle = async (
+    candidates: readonly RoomRecord<PlanContent>[],
+    want: PlanContent,
+    done: boolean,
+  ): Promise<{ ref: Ref; complete: () => Promise<void> }> => {
     const kind = want.kind;
     const id = want.kind === "feature" ? want.feature : want.item;
     const source = want.kind === "feature" ? specFile : planFile;
@@ -130,7 +137,7 @@ export async function syncPlan(room: ControlRoom, input: SyncInput): Promise<Syn
       const differing = differences(record.content, want);
       // Closed as not planned while the plan still has it: reopened. A record closed as completed
       // stays closed, since its work was accepted.
-      const reopen = record.closed === "not-planned";
+      const reopen = record.closed === "not-planned" && !done;
       // The fingerprint is the plan's content at the last sync. If it still matches, the plan hasn't
       // changed since, so whatever differs was changed in the control room.
       const changedHere = record.content.synced === want.synced;
@@ -156,7 +163,13 @@ export async function syncPlan(room: ControlRoom, input: SyncInput): Promise<Syn
       await writes.comment(extra.ref, `Hum closed this record: another one already stands for ${id}.`);
       changes.push({ action: "closed", kind, id, what: ["a second record"] });
     }
-    return ref;
+    const complete = async () => {
+      if (!done || record?.closed === "completed") return;
+      await writes.closeRecord(ref, "completed");
+      const why = kind === "feature" ? "every item's pull request is merged" : "its pull request is merged";
+      changes.push({ action: "closed", kind, id, what: [why] });
+    };
+    return { ref, complete };
   };
 
   const featureRecords = state.records.filter(isFeature).filter((record) => record.content.feature === feature);
@@ -167,7 +180,9 @@ export async function syncPlan(room: ControlRoom, input: SyncInput): Promise<Syn
     title: spec.title,
     synced: fingerprint([feature, spec.key, spec.title]),
   };
-  const featureRef = await settle(featureRecords, featureContent);
+  const allAccepted = plan.items.length > 0 && plan.items.every((item) => accepted.has(item.id));
+  const settledFeature = await settle(featureRecords, featureContent, allAccepted);
+  const featureRef = settledFeature.ref;
 
   const itemRecords = state.records.filter(isItem).filter((record) => record.content.feature === feature);
   const items = new Map(plan.items.map((item) => [item.id, item]));
@@ -190,8 +205,11 @@ export async function syncPlan(room: ControlRoom, input: SyncInput): Promise<Syn
       synced: fingerprint([feature, id, item.title, item.type, criteria, [...dependencies].sort()]),
     };
     const candidates = itemRecords.filter((record) => record.content.item === id);
-    refs.set(id, await settle(candidates, content));
+    const settled = await settle(candidates, content, accepted.has(id));
+    await settled.complete();
+    refs.set(id, settled.ref);
   }
+  await settledFeature.complete();
 
   for (const record of itemRecords) {
     if (items.has(record.content.item) || record.closed) continue;

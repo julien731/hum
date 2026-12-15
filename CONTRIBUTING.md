@@ -54,6 +54,7 @@ A skill must work unchanged in Claude Code, Codex CLI and OpenCode, and `test/pa
 - Frontmatter with `name` (the folder's name) and `description`, each on one line.
 - To run the CLI, give the path relative to the skill's own folder: `node <skill folder>/../../scripts/hum.js <command>`. All three tools tell the model where the skill's folder is. Don't use `${CLAUDE_PLUGIN_ROOT}` or `` !`command` `` shell injection: they only work in Claude Code.
 - A skill that runs a command declares `allowed-tools: Bash(node:*)`. Claude Code needs it to run the command without asking; the other tools ignore it.
+- The main text is lean: the goal, the reasons and what "done" means. No instruction in capitals, and no asking the model to check its own work: checks belong to tools.
 - A skill that needs a particular kind of model names its role, never a model: `metadata:` then `hum-role: strong-reasoning`, `fast-cheap` or `different-family`. Each project maps roles to models in `hum/config.yaml` ([formats](docs/formats.md#project-configuration)).
 
 ## Control rooms
@@ -65,11 +66,14 @@ A control room is the tool where people follow Hum's work and answer its questio
 - `src/control-room/memory/` is a complete adapter held in memory, which the tests use.
 - `src/control-room/github/` is the GitHub adapter. [docs/github.md](docs/github.md) describes what it writes to a repository.
 - `src/trust/` decides whose records, labels and comments Hum listens to: the owner, the people with write access, and the people listed in `hum/config.yaml`.
+- `src/code-host/` is where pull requests are read: a small `CodeHost` interface, apart from the control room so that another control room can keep GitHub for the code. `github.ts` implements it on the `GitHubClient`, and `memory.ts` holds one in memory for the tests. Both run `codeHostContract` from `test/code-host/suite.ts`.
+- `src/scheduler/` works out [what comes next](docs/next.md) from the approved plans, the pull requests and the control room. `hum next` prints its answer.
 
-Three rules:
+Four rules:
 
-- **Open a project only through `openProject`** in `src/project/`. It finds `hum/`, reads and validates `hum/config.yaml`, checks that the file is the copy on the default branch of the repository `origin` names, opens the control room and checks that Hum runs as a trusted account, in that order, so nothing is read from the control room with settings nobody has put on the default branch. Every command that reads a control room starts there; a test fails if a command under `src/cli/` imports an adapter, the GitHub client or the token itself. Tests pass `openProject` a `ProjectEnv` backed by the in-memory GitHub.
+- **Open a project only through `openProject`** in `src/project/`. It finds `hum/`, reads and validates `hum/config.yaml`, checks that the file is the copy on the default branch of the repository `origin` names, opens the control room and checks that Hum runs as a trusted account, in that order, so nothing is read from the control room with settings nobody has put on the default branch. Every command that reads a control room starts there; a test fails if a command under `src/cli/` imports an adapter, a code host, the GitHub client or the token itself. Tests pass `openProject` a `ProjectEnv` backed by the in-memory GitHub.
 - **Read a control room only through `readTrusted`** in `src/trust/`, never through an adapter's `readState`. On a public repository anyone can open an issue or comment, so everything from untrusted people is dropped before sync, state or an agent sees it. A test fails if anything else in `src/` calls `readState`.
+- **Read pull requests only through `readItemPullRequests`** in `src/code-host/items.ts`, never through a code host's `listPullRequests`. A pull request is an item's only when a trusted person opened it and its description carries the item's evidence marker. A test fails if anything else in `src/` calls `listPullRequests`.
 - **Every adapter runs the contract suite:** `controlRoomContract(name, factory)` from `test/control-room/contract-suite.ts`, the way `test/control-room/memory.test.ts` does. A case that should hold for every control room goes in the suite, not in one adapter's tests.
 
 ### The GitHub adapter
@@ -134,7 +138,7 @@ Build first (`npm run build`), then:
 |---|---|---|
 | `npm test` | Unit tests, the control-room contract suite, the skill lint, the manifest checks, the package-contents check and the forbidden-folders check | CI and locally |
 | `node plugin/scripts/hum.js validate hum/` | Checks Hum's own specs and plans | CI and locally |
-| `npm run test:tools` | Runs the `doctor` skill from your working copy in every agent tool you have installed, and checks that it called the CLI | Locally only |
+| `npm run test:tools` | Runs each skill from your working copy in every agent tool you have installed, and checks that it called the CLI | Locally only |
 | `npm run test:github` | Runs the control-room contract suite against a real GitHub repository, named in a local `.env` | Locally only |
 
 `npm run test:tools` calls real models with your own logins, so it never runs in CI: this repository is public, and CI holds no model credentials or write tokens. It leaves your tool configuration alone (see the comment at the top of `test/tools/run.mjs`). A tool you don't have is reported as skipped. Run it before opening a pull request that changes a skill or the packaging.

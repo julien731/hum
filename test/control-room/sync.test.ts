@@ -47,6 +47,74 @@ describe("syncPlan", () => {
     });
   });
 
+  describe("an item whose pull request is merged", () => {
+    it("has its record closed as completed, once", async () => {
+      const { tracker, room, spec, plan } = setup();
+      await syncPlan(room, { spec, plan });
+      const accepted = new Set(["SL-1"]);
+
+      const { changes } = await syncPlan(room, { spec, plan, accepted });
+
+      expect(changes).toEqual([{ action: "closed", kind: "item", id: "SL-1", what: ["its pull request is merged"] }]);
+      const state = await readTrusted(room);
+      expect(itemRecord(state, "SL-1").closed).toBe("completed");
+      expect(itemRecord(state, "SL-2").closed).toBeUndefined();
+      expect(featureRecord(state).closed).toBeUndefined();
+      const writes = tracker.writes;
+      expect((await syncPlan(room, { spec, plan, accepted })).changes).toEqual([]);
+      expect(tracker.writes).toBe(writes);
+    });
+
+    it("has its record created closed when the plan was never synced before", async () => {
+      const { room, spec, plan } = setup();
+
+      const { changes } = await syncPlan(room, { spec, plan, accepted: new Set(["SL-3"]) });
+
+      expect(summary(changes)).toEqual([
+        "created shopping-list",
+        "created SL-1",
+        "created SL-2",
+        "created SL-3",
+        "closed SL-3",
+      ]);
+    });
+
+    it("has a record closed as not planned closed as completed instead, without being reopened", async () => {
+      const { room, spec, plan } = setup();
+      await syncPlan(room, { spec, plan });
+      await room.closeRecord(itemRecord(await readTrusted(room), "SL-1").ref, "not-planned");
+
+      const { changes } = await syncPlan(room, { spec, plan, accepted: new Set(["SL-1"]) });
+
+      expect(summary(changes)).toEqual(["closed SL-1"]);
+      const record = itemRecord(await readTrusted(room), "SL-1");
+      expect(record.closed).toBe("completed");
+      expect(record.comments).toEqual([]);
+    });
+
+    it("closes the feature's record after the last item's", async () => {
+      const { room, spec, plan } = setup();
+      await syncPlan(room, { spec, plan });
+
+      const { changes } = await syncPlan(room, { spec, plan, accepted: new Set(["SL-1", "SL-2", "SL-3"]) });
+
+      expect(summary(changes)).toEqual(["closed SL-1", "closed SL-2", "closed SL-3", "closed shopping-list"]);
+      expect(featureRecord(await readTrusted(room)).closed).toBe("completed");
+      expect((await syncPlan(room, { spec, plan, accepted: new Set(["SL-1", "SL-2", "SL-3"]) })).changes).toEqual([]);
+    });
+
+    it("is listed on a dry run, which closes nothing", async () => {
+      const { tracker, room, spec, plan } = setup();
+      await syncPlan(room, { spec, plan });
+      const writes = tracker.writes;
+
+      const { changes } = await syncPlan(room, { spec, plan, accepted: new Set(["SL-1"]), dryRun: true });
+
+      expect(summary(changes)).toEqual(["closed SL-1"]);
+      expect(tracker.writes).toBe(writes);
+    });
+  });
+
   it("creates records in dependency order, whatever the plan's order", async () => {
     const { room, spec, plan } = setup();
     const reversed: Plan = { ...plan, items: [...plan.items].reverse() };
