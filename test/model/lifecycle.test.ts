@@ -49,13 +49,16 @@ describe("deriveState", () => {
     ],
     ["free to start", {}, "ready"],
     ["a run is building it", { runActive: true }, "running"],
-    ["its pull request is open", { runActive: true, pullRequest: "open" }, "in-review"],
+    ["its pull request is a draft", { pullRequest: "draft" }, "running"],
+    ["its pull request is a draft and a run is building it", { runActive: true, pullRequest: "draft" }, "running"],
+    ["its pull request is ready for review", { runActive: true, pullRequest: "ready" }, "in-review"],
     ["its pull request is merged", { pullRequest: "merged" }, "accepted"],
     ["merged even if the plan went back to draft", { planApproved: false, pullRequest: "merged" }, "accepted"],
     ["its pull request was closed", { pullRequest: "closed" }, "ready"],
     ["ready but blocked", { blockedReason: "needs a key" }, "blocked"],
     ["running but blocked", { runActive: true, blockedReason: "x" }, "blocked"],
-    ["in review but blocked", { pullRequest: "open", blockedReason: "x" }, "blocked"],
+    ["in review but blocked", { pullRequest: "ready", blockedReason: "x" }, "blocked"],
+    ["a draft but blocked", { pullRequest: "draft", blockedReason: "x" }, "blocked"],
   ];
 
   it.each(cases)("%s", (_, facts, expected) => {

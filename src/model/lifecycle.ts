@@ -8,8 +8,8 @@ export const STATE_SOURCES: Record<ItemState, { stored: boolean; source: string 
   draft: { stored: false, source: "the plan's status in git is `draft`" },
   approved: { stored: true, source: "git: the plan was merged with `status: approved` (see approval.ts)" },
   ready: { stored: false, source: "every dependency is accepted and nothing blocks the item" },
-  running: { stored: false, source: "a run record shows the item in progress" },
-  "in-review": { stored: false, source: "the item's pull request is open" },
+  running: { stored: false, source: "a run record shows the item in progress, or its pull request is a draft" },
+  "in-review": { stored: false, source: "the item's pull request is marked ready for review" },
   blocked: { stored: true, source: "the control room: a blocked reason, set by Hum or a person" },
   accepted: { stored: false, source: "the item's pull request is merged" },
 };
@@ -35,7 +35,8 @@ export interface ItemFacts {
   /** Set when the control room records the item as blocked. */
   blockedReason?: string | undefined;
   runActive: boolean;
-  pullRequest?: "open" | "merged" | "closed" | undefined;
+  /** A draft is still the machines' to work on. Marked ready, it waits on a person. */
+  pullRequest?: "draft" | "ready" | "merged" | "closed" | undefined;
 }
 
 /**
@@ -46,8 +47,8 @@ export function deriveState(facts: ItemFacts): ItemState {
   if (facts.pullRequest === "merged") return "accepted";
   if (!facts.planApproved) return "draft";
   let state: ItemState;
-  if (facts.pullRequest === "open") state = "in-review";
-  else if (facts.runActive) state = "running";
+  if (facts.pullRequest === "ready") state = "in-review";
+  else if (facts.runActive || facts.pullRequest === "draft") state = "running";
   else if (facts.dependenciesAccepted) state = "ready";
   else return "approved";
   return facts.blockedReason ? "blocked" : state;

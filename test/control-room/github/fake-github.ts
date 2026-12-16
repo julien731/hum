@@ -18,6 +18,7 @@ import {
   type LabelDefinition,
   type LabelEvent,
   type PublishedDocument,
+  type Pull,
 } from "../../../src/control-room/github/client.js";
 
 /** GitHub's repository roles, weakest first. `none` is everyone else on a public repository. */
@@ -41,6 +42,20 @@ interface StoredIssue extends Issue {
   events: LabelEvent[];
 }
 
+interface StoredPull extends Pull {
+  files: string[];
+}
+
+export interface OpenedPull {
+  /** Default `olive`. */
+  author?: string;
+  body?: string;
+  draft?: boolean;
+  files?: string[];
+  /** Default `main`. */
+  base?: string;
+}
+
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export class FakeGitHub {
@@ -54,6 +69,8 @@ export class FakeGitHub {
   private readonly people = new Map<string, Role>();
   private readonly issues: StoredIssue[] = [];
   private readonly files = new Map<string, PublishedDocument>();
+  private readonly pulls: StoredPull[] = [];
+  private minutes = 0;
 
   constructor(options: FakeGitHubOptions = {}) {
     this.repository = options.repository ?? "olive/recipe-box";
@@ -82,8 +99,52 @@ export class FakeGitHub {
   }
 
   /** Adds a pull request, which GitHub numbers with the issues. */
-  openPullRequest(): number {
-    return this.add("someone", "A pull request", "", true).number;
+  openPullRequest(opened: OpenedPull = {}): number {
+    const { author = "olive", body = "", draft = false, files = [], base = "main" } = opened;
+    const { number } = this.add(author, "A pull request", body, true);
+    this.pulls.push({
+      number,
+      body,
+      author,
+      state: "open",
+      draft,
+      base,
+      createdAt: this.tick(),
+      readyAt: null,
+      mergedAt: null,
+      mergedBy: null,
+      files: [...files],
+    });
+    return number;
+  }
+
+  /** A pull request as GitHub holds it, for tests to look at and to change by hand. */
+  pull(number: number): StoredPull {
+    const pull = this.pulls.find((candidate) => candidate.number === number);
+    if (!pull) throw new GitHubError(404, "GitHub answered 404: Not Found");
+    return pull;
+  }
+
+  markReady(number: number): void {
+    const pull = this.pull(number);
+    pull.draft = false;
+    pull.readyAt = this.tick();
+  }
+
+  mergePullRequest(number: number, by: string): void {
+    const pull = this.pull(number);
+    pull.state = "merged";
+    pull.mergedAt = this.tick();
+    pull.mergedBy = by;
+  }
+
+  closePullRequest(number: number): void {
+    this.pull(number).state = "closed";
+  }
+
+  /** Each thing that happens to a pull request happens a minute after the one before. */
+  private tick(): string {
+    return new Date(Date.UTC(2026, 0, 5, 9, this.minutes++)).toISOString();
   }
 
   private add(author: string, title: string, body: string, pullRequest = false): StoredIssue {
@@ -179,6 +240,10 @@ export class FakeGitHub {
         const file = this.files.get(path);
         return file && { ...file };
       }),
+
+      defaultBranch: read("defaultBranch", () => "main"),
+      listPulls: read("listPulls", () => this.pulls.map(({ files: _, ...pull }) => ({ ...pull }))),
+      listPullFiles: read("listPullFiles", (number) => [...this.pull(number).files]),
 
       listIssues: read("listIssues", () =>
         this.issues.filter((issue) => !issue.pullRequest).map((issue) => this.public(issue)),

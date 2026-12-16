@@ -16,7 +16,7 @@ Then commit `hum/config.yaml` to the default branch, through a pull request or a
 
 Hum needs a GitHub token of an account that can write to that repository. It takes `GITHUB_TOKEN` if it's set, and otherwise the token of the GitHub CLI (`gh auth login`). The token is only ever sent to GitHub: Hum doesn't print it or store it.
 
-A fine-grained token needs read and write access to the repository's issues. On a private repository it also needs read access to its contents and pull requests, which is how Hum checks the settings and that a plan was merged. When the issues are kept in another repository than the code, the token needs that access to both.
+A fine-grained token needs read and write access to the repository's issues. On a private repository it also needs read access to its contents and pull requests, which is how Hum checks the settings, that a plan was merged, and where each item's pull request stands. When the issues are kept in another repository than the code, the token needs that access to both.
 
 ## Syncing a plan
 
@@ -26,7 +26,7 @@ hum sync hum/specs/shopping-list/plan.md   # one plan
 hum sync --dry-run                         # list the changes without making them
 ```
 
-Run it from the project's root. It says what it created, updated, restored and closed, and running it again changes nothing.
+Run it from the project's root. It says what it created, updated, restored and closed, and running it again changes nothing. Once an item's pull request is merged, sync closes its issue as completed ([how Hum knows a pull request is an item's](next.md#where-an-item-stands)).
 
 - **The settings come first.** If `hum/config.yaml` isn't the copy on the default branch, nothing is read from GitHub's issues and nothing is synced, on a dry run too.
 - **Only approved plans are synced.** A plan with `status: draft` is skipped, or refused if you name it.
@@ -47,8 +47,9 @@ Run it from the project's root. It says what it created, updated, restored and c
 | A run report | A comment on the feature's issue |
 | Work an agent found outside its item | An issue of its own, labelled `hum:discovered` |
 | An item removed from the plan | Its issue is closed as not planned |
+| An item whose pull request is merged | Its issue is closed as completed, and the feature's issue once every item's is |
 
-Hum creates its labels in the repository the first time it needs them. When the repository belongs to an organization there is no single owner to assign, so a question is shown by the label alone.
+Hum creates its labels in the repository the first time it needs them. One label is yours to apply: `hum:hold` on an item's issue, or on a feature's, keeps that work from starting ([what comes next](next.md#holding-work-back)). When the repository belongs to an organization there is no single owner to assign, so a question is shown by the label alone.
 
 ### Hum's part of an issue
 

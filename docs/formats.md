@@ -130,9 +130,9 @@ footprint:
 |---|---|
 | `draft` | The plan's status is `draft` |
 | `approved` | The plan was approved (stored in git) |
-| `ready` | Every dependency is accepted |
-| `running` | A run record shows the item in progress |
-| `in-review` | The item's pull request is open |
+| `ready` | Every dependency is accepted: its pull request is merged |
+| `running` | A run record shows the item in progress, or its pull request is a draft |
+| `in-review` | The item's pull request is marked ready for review |
 | `blocked` | The control room records a reason (stored there) |
 | `accepted` | The item's pull request is merged |
 

@@ -5,6 +5,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { CodeHost } from "../code-host/contract.js";
+import { GitHubCodeHost } from "../code-host/github.js";
 import type { ControlRoom } from "../control-room/contract.js";
 import type { GitHubClient } from "../control-room/github/client.js";
 import { octokitClient } from "../control-room/github/octokit.js";
@@ -39,6 +41,10 @@ export interface Project {
   room: ControlRoom;
   /** The repository `origin` names, as `owner/name`. */
   repository: string;
+  /** Where the project is inside `repository`: empty at its root, `apps/web/` in that folder. */
+  prefix: string;
+  /** The pull requests of `repository`. */
+  codeHost: CodeHost;
   /**
    * A file of the project as the default branch of `repository` holds it, with who brought it
    * there. `file` is relative to the project's root. Always `origin`'s repository, even when the
@@ -145,7 +151,8 @@ export async function openProject(env: ProjectEnv): Promise<Opened> {
 
   const room = new GitHubRoom({ client: await client(controlRoom.repository) });
   await requireTrustedActor(room, config.trustedPeople);
-  return { ok: true, project: { root, config, controlRoom, room, repository, published } };
+  const codeHost = new GitHubCodeHost(code);
+  return { ok: true, project: { root, config, controlRoom, room, repository, prefix, codeHost, published } };
 }
 
 /** What git says, or undefined when it says nothing or isn't there. */

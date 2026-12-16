@@ -10,6 +10,7 @@ import {
   type IssueLink,
   type Permission,
   type PublishedDocument,
+  type Pull,
 } from "./client.js";
 
 export interface OctokitClientOptions {
@@ -133,6 +134,64 @@ function fromListed(raw: ListedIssue): Issue {
     labels: (raw.labels?.nodes ?? []).map((label) => label.name),
     assignees: raw.assignees.nodes.map((assignee) => assignee.login),
     comments: raw.comments.totalCount,
+  };
+}
+
+const LIST_PULLS = `query ($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 100, after: $after, orderBy: { field: CREATED_AT, direction: ASC }) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        body
+        state
+        isDraft
+        baseRefName
+        createdAt
+        mergedAt
+        author { login }
+        mergedBy { login }
+        timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) {
+          nodes { ... on ReadyForReviewEvent { createdAt } }
+        }
+      }
+    }
+  }
+}`;
+
+interface ListedPull {
+  number: number;
+  body: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  isDraft: boolean;
+  baseRefName: string;
+  createdAt: string;
+  mergedAt: string | null;
+  /** Null when the account was deleted. */
+  author: { login: string } | null;
+  mergedBy: { login: string } | null;
+  timelineItems: { nodes: Array<{ createdAt?: string } | null> };
+}
+
+interface ListedPulls {
+  repository: {
+    pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: ListedPull[] };
+  };
+}
+
+function fromListedPull(raw: ListedPull): Pull {
+  const merged = raw.state === "MERGED";
+  return {
+    number: raw.number,
+    body: raw.body,
+    author: raw.author?.login ?? "",
+    state: merged ? "merged" : raw.state === "CLOSED" ? "closed" : "open",
+    draft: raw.isDraft,
+    base: raw.baseRefName,
+    createdAt: raw.createdAt,
+    readyAt: raw.timelineItems.nodes[0]?.createdAt ?? null,
+    mergedAt: raw.mergedAt,
+    mergedBy: merged ? (raw.mergedBy?.login ?? "") : null,
   };
 }
 
@@ -318,6 +377,37 @@ export function octokitClient(options: OctokitClientOptions): GitHubClient {
           expression: `HEAD:${path}`,
         });
         return toPublished(answer);
+      }),
+
+    defaultBranch: () =>
+      call(async () => {
+        const { data } = await octokit.rest.repos.get({ owner, repo });
+        return data.default_branch || undefined;
+      }),
+
+    listPulls: () =>
+      call(async () => {
+        const all: Pull[] = [];
+        for (let after: string | null = null; ; ) {
+          const page: ListedPulls = await octokit.graphql(LIST_PULLS, { owner, name: repo, after });
+          const { nodes, pageInfo } = page.repository.pullRequests;
+          all.push(...nodes.map(fromListedPull));
+          if (!pageInfo.hasNextPage || pageInfo.endCursor === null) return all;
+          after = pageInfo.endCursor;
+        }
+      }),
+
+    listPullFiles: (number) =>
+      call(async () => {
+        const all = await octokit.paginate(octokit.rest.pulls.listFiles, {
+          owner,
+          repo,
+          pull_number: number,
+          per_page: 100,
+        });
+        return all.flatMap((file) =>
+          file.previous_filename ? [file.previous_filename, file.filename] : [file.filename],
+        );
       }),
 
     listIssues: () =>

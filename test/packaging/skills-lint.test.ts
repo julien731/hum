@@ -5,7 +5,8 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { ROLES } from "../../src/model/roles.js";
-import { pluginRoot } from "../helpers.js";
+import { pluginRoot, repoRoot } from "../helpers.js";
+import { leanProblems } from "./skill-rules.js";
 
 const skillsDir = join(pluginRoot, "skills");
 const skills = readdirSync(skillsDir, { withFileTypes: true })
@@ -44,6 +45,25 @@ describe("skills", () => {
     expect(declaredRole("---\nname: x\n---\n")).toBeUndefined();
   });
 
+  describe("written lean", () => {
+    const fixture = (name: string) =>
+      readFileSync(join(repoRoot, "test/packaging/fixtures/skills", name, "SKILL.md"), "utf8");
+
+    it("refuses an instruction in capitals, and leaves capitals in code alone", () => {
+      expect(leanProblems(fixture("shouting"))).toEqual(['an instruction in capitals: "MUST"']);
+      expect(leanProblems("Read the README, then print JSON with the CLI. `NEVER` is a name here.")).toEqual([]);
+      expect(leanProblems("READ THIS FIRST")).toEqual(['an instruction in capitals: "READ THIS FIRST"']);
+    });
+
+    it("refuses a prompted self-check", () => {
+      expect(leanProblems(fixture("self-check"))).toEqual(['a prompted self-check: "double-check"']);
+      expect(leanProblems("Then review your own changes.")).toEqual([
+        'a prompted self-check: "review your own changes"',
+      ]);
+      expect(leanProblems("Run the project's checks and fix what fails.")).toEqual([]);
+    });
+  });
+
   describe.each(skills)("$folder", ({ folder, path, text }) => {
     const fields = frontmatter(text);
 
@@ -72,6 +92,10 @@ describe("skills", () => {
       for (const [, relative] of text.matchAll(CLI_PATH)) {
         expect(resolve(skillsDir, folder, relative ?? "")).toBe(join(pluginRoot, "scripts/hum.js"));
       }
+    });
+
+    it("is written lean: no instruction in capitals, no prompted self-check", () => {
+      expect(leanProblems(text)).toEqual([]);
     });
 
     it("declares allowed-tools if it runs a command", () => {

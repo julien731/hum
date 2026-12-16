@@ -1,74 +1,11 @@
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { makeSyncCommand } from "../../src/cli/sync.js";
-import type { ProjectEnv } from "../../src/project/project.js";
 import { FakeGitHub } from "../control-room/github/fake-github.js";
 import { bufferIo, repoRoot } from "../helpers.js";
-
-const fixture = join(repoRoot, "test/fixtures/valid");
-const scratch: string[] = [];
-afterAll(() => {
-  for (const folder of scratch) rmSync(folder, { recursive: true, force: true });
-});
-
-/** A copy of the fixture project that a test can change. */
-function project(): string {
-  const folder = mkdtempSync(join(tmpdir(), "hum-sync-"));
-  scratch.push(folder);
-  cpSync(fixture, folder, { recursive: true });
-  return folder;
-}
-
-function rewrite(folder: string, file: string, change: (text: string) => string): void {
-  const path = join(folder, file);
-  writeFileSync(path, change(readFileSync(path, "utf8")));
-}
-
-/** The settings and every spec and plan of a project, as paths from its root. */
-function documents(cwd: string): string[] {
-  const specs = join(cwd, "hum/specs");
-  const settings = existsSync(join(cwd, "hum/config.yaml")) ? ["hum/config.yaml"] : [];
-  if (!existsSync(specs)) return settings;
-  return [
-    ...settings,
-    ...readdirSync(specs).flatMap((feature) =>
-      ["spec.md", "plan.md"]
-        .map((name) => `hum/specs/${feature}/${name}`)
-        .filter((file) => existsSync(join(cwd, file))),
-    ),
-  ];
-}
-
-/** Puts files on the default branch as they are on disk, through a pull request olive merged unless told otherwise. */
-function merge(
-  github: FakeGitHub,
-  cwd: string,
-  files = documents(cwd),
-  how: { author: string; mergedBy?: string } = { author: "olive", mergedBy: "olive" },
-) {
-  for (const file of files) github.publish(file, readFileSync(join(cwd, file), "utf8"), how);
-}
-
-/**
- * A checkout of `github` in `cwd`, where Hum runs as `login`. `opened` lists the repositories Hum
- * asked GitHub about.
- */
-function machine(cwd: string, github: FakeGitHub, login = "olive", prefix = "") {
-  const opened: string[] = [];
-  const env: ProjectEnv = {
-    cwd: () => cwd,
-    prefix: () => prefix,
-    origin: () => `https://github.com/${github.repository}.git`,
-    github: async (repository) => {
-      opened.push(repository);
-      if (repository !== github.repository) throw new Error(`There is no repository ${repository}.`);
-      return github.as(login);
-    },
-  };
-  return { env, opened };
-}
+import { documents, fixture, machine, merge, project, rewrite, scratch } from "./checkout.js";
 
 /**
  * The fixture's repository belongs to an organization; olive administers it and runs Hum. The
@@ -134,6 +71,51 @@ Synced 1 plan to example-org/recipe-box on GitHub: 4 created.
       stderr: "",
     });
     expect(github.writes).toBe(writes);
+  });
+
+  it("closes the record of an item whose pull request is merged, and the feature's once every item is", async () => {
+    const { github, sync } = setup();
+    await sync();
+    const marker = (item: string) => `<!-- hum:evidence item=${item} -->`;
+    const first = github.openPullRequest({ body: marker("SL-1") });
+    const open = github.openPullRequest({ body: marker("SL-2") });
+    // Neither counts: one was opened by an outsider, the other merged into another branch.
+    github.mergePullRequest(github.openPullRequest({ author: "mallory", body: marker("SL-3") }), "mallory");
+    github.mergePullRequest(github.openPullRequest({ body: marker("SL-3"), base: "feat/units" }), "olive");
+    github.mergePullRequest(first, "olive");
+
+    const dry = await sync("--dry-run");
+    expect(dry.stdout).toBe(`shopping-list: 1 change to make
+  close    item SL-1 (its pull request is merged)
+
+Dry run of 1 plan against example-org/recipe-box on GitHub: 1 to close. Nothing was changed.
+`);
+    expect(github.issue(2).state).toBe("open");
+
+    expect((await sync()).stdout).toContain("  closed    item SL-1 (its pull request is merged)\n");
+    expect(github.issue(2)).toMatchObject({ state: "closed", stateReason: "completed" });
+    expect(github.issue(1).state).toBe("open");
+    const writes = github.writes;
+    expect((await sync()).stdout).toContain("shopping-list: no changes");
+    expect(github.writes).toBe(writes);
+
+    github.mergePullRequest(open, "olive");
+    github.mergePullRequest(github.openPullRequest({ body: marker("SL-3") }), "olive");
+    expect((await sync()).stdout).toBe(`shopping-list: 3 changes
+  closed    item SL-2 (its pull request is merged)
+  closed    item SL-3 (its pull request is merged)
+  closed    feature shopping-list (every item's pull request is merged)
+
+Synced 1 plan to example-org/recipe-box on GitHub: 3 closed.
+`);
+    expect([1, 3, 4].map((number) => github.issue(number).stateReason)).toEqual([
+      "completed",
+      "completed",
+      "completed",
+    ]);
+    const after = github.writes;
+    expect((await sync()).stdout).toContain("shopping-list: no changes");
+    expect(github.writes).toBe(after);
   });
 
   it("says what it updated, restored and closed, and what it left out", async () => {

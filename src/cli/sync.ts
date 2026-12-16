@@ -1,15 +1,15 @@
 // Syncing a plan opens, changes and closes work, so the copies on disk of the plan and of its spec must
 // both be the approved ones: see `approvalOfCopy`.
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { currentPullRequest, readItemPullRequests } from "../code-host/items.js";
 import { type SyncAction, type SyncResult, syncPlan } from "../control-room/sync.js";
 import { type Diagnostic, formatDiagnostic } from "../formats/diagnostics.js";
 import { parsePlan } from "../formats/plan.js";
 import { validatePath } from "../formats/project.js";
 import { parseSpec } from "../formats/spec.js";
-import { approvalOfCopy } from "../model/approval.js";
-import type { DocumentStatus } from "../model/documents.js";
+import { approvalCheck, planFiles } from "../project/plans.js";
 import { localProjectEnv, openProject, type ProjectEnv, readSettings } from "../project/project.js";
 import { trustPolicy } from "../trust/trust.js";
 import type { Command } from "./io.js";
@@ -45,12 +45,7 @@ function findPlans(root: string, target: string | undefined): string[] | undefin
     const ours = basename(file) === "plan.md" && dirname(dirname(file)) === specs;
     return ours && existsSync(file) ? [file] : undefined;
   }
-  if (!existsSync(specs)) return [];
-  return readdirSync(specs, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => join(specs, entry.name, "plan.md"))
-    .filter((file) => existsSync(file))
-    .sort();
+  return planFiles(root);
 }
 
 function report(feature: string, result: SyncResult, dryRun: boolean): string[] {
@@ -151,12 +146,11 @@ export function makeSyncCommand(env: ProjectEnv): Command {
       }
       const { project } = opened;
       const { trustedPeople } = project.config;
-      const { isTrusted } = trustPolicy(project.room, trustedPeople);
-      /** Why a document isn't approved, or undefined when it is. */
-      const refusal = async (document: { file: string; text: string; status: DocumentStatus | undefined }) => {
-        const approval = await approvalOfCopy(document, await project.published(shown(document.file)), isTrusted);
-        return approval.approved ? undefined : `${shown(document.file)} isn't approved: ${approval.reason}`;
-      };
+      const refusal = approvalCheck(project);
+      const pulls = await readItemPullRequests(project.codeHost, trustPolicy(project.room, trustedPeople));
+      const accepted = new Set(
+        [...pulls.byItem].filter(([, own]) => currentPullRequest(own)?.state === "merged").map(([item]) => item),
+      );
 
       const totals = new Map<SyncAction, number>();
       const unapproved: string[] = [];
@@ -170,7 +164,7 @@ export function makeSyncCommand(env: ProjectEnv): Command {
           io.err(`${refused}. ${UNAPPROVED}\n`);
           return 1;
         }
-        const result = await syncPlan(project.room, { spec, plan, trustedPeople, dryRun });
+        const result = await syncPlan(project.room, { spec, plan, trustedPeople, accepted, dryRun });
         for (const line of report(feature, result, dryRun)) io.out(`${line}\n`);
         for (const { action } of result.changes) totals.set(action, (totals.get(action) ?? 0) + 1);
         synced++;

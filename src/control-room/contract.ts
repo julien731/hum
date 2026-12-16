@@ -24,6 +24,8 @@ export const LABELS = {
   blocked: "hum:blocked",
   needsYou: "hum:needs-you",
   discovered: "hum:discovered",
+  /** Applied by a person, on an item or on a feature, to keep work from starting. */
+  hold: "hum:hold",
 } as const;
 
 /** Hum's or the project's own. `by` identifies a person whatever its case, as a GitHub login does. */

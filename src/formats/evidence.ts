@@ -32,6 +32,11 @@ const SECTIONS = {
 const MARKER = /<!--\s*hum:evidence\s+item=([A-Z][A-Z0-9]*-\d+)\s*-->/;
 const LEVEL = /^\*\*Level:\*\*\s*(\w+)\s*$/;
 
+/** The item a pull-request description says it delivers, by its marker. */
+export function evidenceItem(description: string): string | undefined {
+  return MARKER.exec(description)?.[1];
+}
+
 export function renderEvidence(evidence: Evidence): string {
   const risk = [`**Level:** ${evidence.risk.level}`, evidence.risk.notes.trim()].filter(Boolean).join("\n\n");
   return [
@@ -55,7 +60,7 @@ export type ParsedEvidence = { ok: true; evidence: Evidence } | { ok: false; err
  */
 export function parseEvidence(description: string): ParsedEvidence {
   const text = description.replace(/\r\n/g, "\n");
-  const item = MARKER.exec(text)?.[1];
+  const item = evidenceItem(text);
   if (!item)
     return { ok: false, error: "This description has no Hum evidence marker (`<!-- hum:evidence item=… -->`)" };
 

@@ -59,6 +59,24 @@ export interface LabelDefinition {
   description: string;
 }
 
+export interface Pull {
+  number: number;
+  body: string;
+  /** The login of who opened it. Empty when the account no longer exists. */
+  author: string;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  /** The branch it is to be merged into. */
+  base: string;
+  /** ISO 8601, like the other times. */
+  createdAt: string;
+  /** When it was last marked ready for review. Null for one that was never a draft. */
+  readyAt: string | null;
+  mergedAt: string | null;
+  /** Null until it is merged. Empty when the account no longer exists. */
+  mergedBy: string | null;
+}
+
 export interface IssueChanges {
   title?: string;
   body?: string;
@@ -82,6 +100,13 @@ export interface GitHubClient {
    * to the repository's root.
    */
   publishedFile(path: string): Promise<PublishedDocument | undefined>;
+
+  /** Undefined in a repository without a commit. */
+  defaultBranch(): Promise<string | undefined>;
+  /** Every pull request, whatever its state, oldest first. */
+  listPulls(): Promise<Pull[]>;
+  /** The paths a pull request changes, from the repository's root. A renamed file counts under both names. */
+  listPullFiles(number: number): Promise<string[]>;
 
   /** Every issue, open or closed, oldest first. Pull requests are left out. */
   listIssues(): Promise<Issue[]>;

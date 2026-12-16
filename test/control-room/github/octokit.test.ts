@@ -302,6 +302,104 @@ describe("the Octokit client", () => {
     ]);
   });
 
+  describe("pull requests", () => {
+    const listedPull = (number: number, extra: object = {}) => ({
+      number,
+      body: "Text",
+      state: "OPEN",
+      isDraft: false,
+      baseRefName: "main",
+      createdAt: "2026-01-05T09:00:00Z",
+      mergedAt: null,
+      author: { login: "olive" },
+      mergedBy: null,
+      timelineItems: { nodes: [] },
+      ...extra,
+    });
+    const page = (nodes: object[], next: string | null) => ({
+      body: {
+        data: { repository: { pullRequests: { pageInfo: { hasNextPage: next !== null, endCursor: next }, nodes } } },
+      },
+    });
+
+    it("are listed oldest first, page after page, whatever their state", async () => {
+      const { client, sent } = setup(({ body }) =>
+        (body as { variables: { after: string | null } }).variables.after === "cursor-1"
+          ? page(
+              [
+                listedPull(3, {
+                  state: "MERGED",
+                  mergedAt: "2026-01-05T11:00:00Z",
+                  mergedBy: { login: "colin" },
+                  timelineItems: { nodes: [{ createdAt: "2026-01-05T10:00:00Z" }] },
+                }),
+                listedPull(4, { state: "MERGED", mergedAt: "2026-01-05T12:00:00Z", author: null }),
+              ],
+              null,
+            )
+          : page(
+              [listedPull(1, { isDraft: true, baseRefName: "feat/lists" }), listedPull(2, { state: "CLOSED" })],
+              "cursor-1",
+            ),
+      );
+
+      const pulls = await client.listPulls();
+
+      const open = {
+        body: "Text",
+        author: "olive",
+        state: "open",
+        draft: false,
+        base: "main",
+        createdAt: "2026-01-05T09:00:00Z",
+        readyAt: null,
+        mergedAt: null,
+        mergedBy: null,
+      };
+      expect(pulls).toEqual([
+        { ...open, number: 1, draft: true, base: "feat/lists" },
+        { ...open, number: 2, state: "closed" },
+        {
+          ...open,
+          number: 3,
+          state: "merged",
+          readyAt: "2026-01-05T10:00:00Z",
+          mergedAt: "2026-01-05T11:00:00Z",
+          mergedBy: "colin",
+        },
+        // Merged by an account that no longer exists: still merged, by nobody Hum can name.
+        { ...open, number: 4, author: "", state: "merged", mergedAt: "2026-01-05T12:00:00Z", mergedBy: "" },
+      ]);
+      const asked = sent.map(({ body }) => body as { query: string; variables: object });
+      expect(asked[0]?.query).toContain("orderBy: { field: CREATED_AT, direction: ASC }");
+      expect(asked[0]?.query).toContain("READY_FOR_REVIEW_EVENT");
+      expect(asked.map(({ variables }) => variables)).toEqual([
+        { owner: "olive", name: "recipe-box", after: null },
+        { owner: "olive", name: "recipe-box", after: "cursor-1" },
+      ]);
+    });
+
+    it("come with the files they change, a renamed file under both its names", async () => {
+      const { client, sent } = setup(() => ({
+        body: [
+          { filename: "src/lists/list.ts", status: "modified" },
+          { filename: "src/lists/units.ts", previous_filename: "src/units.ts", status: "renamed" },
+        ],
+      }));
+
+      expect(await client.listPullFiles(12)).toEqual(["src/lists/list.ts", "src/units.ts", "src/lists/units.ts"]);
+      expect(sent.map(({ method, path }) => [method, path])).toEqual([
+        ["GET", "/repos/olive/recipe-box/pulls/12/files"],
+      ]);
+    });
+
+    it("are merged into the branch the repository names as its default", async () => {
+      const { client } = setup(() => ({ body: { owner: { login: "olive", type: "User" }, default_branch: "trunk" } }));
+
+      expect(await client.defaultBranch()).toBe("trunk");
+    });
+  });
+
   describe("a file on the default branch", () => {
     const pull = (extra: object = {}) => ({
       merged: true,

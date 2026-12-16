@@ -1,4 +1,4 @@
-// npm run test:tools — runs the `doctor` skill from this working copy in every installed agent tool.
+// npm run test:tools — runs each skill below from this working copy in every installed agent tool.
 //
 // Local only: it calls real models with your own logins, so it never runs in CI.
 // Nothing in your own tool configuration is changed:
@@ -18,8 +18,12 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const plugin = join(root, "plugin");
 const TIMEOUT_MS = 4 * 60 * 1000;
-// Only the CLI prints this line; finding it in a tool's output proves the skill ran the bundled CLI.
-const MARKER = /Hum \S+: a development copy/;
+// Only the CLI prints a skill's marker; finding it in a tool's output proves the skill ran the
+// bundled CLI. Each skill runs in an empty folder, where `hum next` has no project to open.
+const SKILLS = [
+  { name: "doctor", marker: /Hum \S+: a development copy/ },
+  { name: "next", marker: /There is no hum\/ folder here/ },
+];
 
 const args = process.argv.slice(2);
 const only = args.includes("--only") ? args[args.indexOf("--only") + 1] : undefined;
@@ -63,16 +67,26 @@ function run(command, commandArgs, options = {}) {
 }
 
 const TOOLS = {
-  async claude() {
+  async claude(skill) {
     const cwd = temp("claude");
     return run(
       "claude",
-      ["-p", "--plugin-dir", plugin, "--model", "haiku", "--output-format", "stream-json", "--verbose", "/hum:doctor"],
+      [
+        "-p",
+        "--plugin-dir",
+        plugin,
+        "--model",
+        "haiku",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        `/hum:${skill}`,
+      ],
       { cwd },
     );
   },
 
-  async codex() {
+  async codex(skill) {
     const sourceHome = process.env.CODEX_HOME ?? join(homedir(), ".codex");
     if (!existsSync(join(sourceHome, "auth.json"))) {
       return { code: 1, output: `no Codex login found in ${sourceHome} (run \`codex login\`)` };
@@ -95,15 +109,15 @@ const TOOLS = {
       const result = await run("codex", step, { env });
       if (result.code !== 0) return result;
     }
-    return run("codex", ["exec", "--skip-git-repo-check", "--json", "$hum:doctor"], { env, cwd: temp("codex") });
+    return run("codex", ["exec", "--skip-git-repo-check", "--json", `$hum:${skill}`], { env, cwd: temp("codex") });
   },
 
-  async opencode() {
+  async opencode(skill) {
     const cwd = temp("opencode");
     writeFileSync(join(cwd, "opencode.json"), JSON.stringify({ plugins: [plugin] }));
     return run(
       "opencode",
-      ["run", "--standalone", "--auto", "--archived", "--format", "json", "Use the hum-doctor skill."],
+      ["run", "--standalone", "--auto", "--archived", "--format", "json", `Use the hum-${skill} skill.`],
       { cwd },
     );
   },
@@ -120,14 +134,17 @@ for (const [name, test] of Object.entries(TOOLS)) {
     console.log(`- ${name}: skipped (not installed)`);
     continue;
   }
-  process.stdout.write(`… ${name}: running the doctor skill\n`);
-  const { code, output } = await test();
-  if (code === 0 && MARKER.test(output)) {
-    console.log(`✓ ${name}: the skill ran the bundled CLI`);
-  } else {
-    failed++;
-    console.log(`✗ ${name}: exit code ${code}, CLI output ${MARKER.test(output) ? "found" : "not found"}`);
-    console.log(output.split("\n").slice(-25).join("\n"));
+  for (const skill of SKILLS) {
+    process.stdout.write(`… ${name}: running the ${skill.name} skill\n`);
+    const { code, output } = await test(skill.name);
+    const found = skill.marker.test(output);
+    if (code === 0 && found) {
+      console.log(`✓ ${name}: the ${skill.name} skill ran the bundled CLI`);
+    } else {
+      failed++;
+      console.log(`✗ ${name}: the ${skill.name} skill, exit code ${code}, CLI output ${found ? "found" : "not found"}`);
+      console.log(output.split("\n").slice(-25).join("\n"));
+    }
   }
 }
 
