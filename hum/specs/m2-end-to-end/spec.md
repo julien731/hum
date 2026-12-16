@@ -41,7 +41,7 @@ Out of scope, for later milestones:
 
 - Building several items in one go, stacked pull requests, gates approved by written rules, queue control by label, feature priorities, specialist reviewers and notifications (M3).
 - Builds with nobody in the session, a worktree and a sandbox for each item, and comparing predicted footprints with the files really changed (M4).
-- Control rooms other than GitHub.
+- Control rooms and code hosts other than GitHub. The steps of an item still use nothing that only GitHub has (principle 6).
 - Checking a result in a real browser.
 
 ## Business rules

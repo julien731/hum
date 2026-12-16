@@ -20,15 +20,17 @@ This is what lets Hum grow from a workflow you drive into one that runs unattend
 
 ## 4. Store each fact once, where it belongs, and work out the rest
 
-Specs and plans live in git. Pull requests, reviews and CI results live in GitHub. What cannot be derived (holds, priorities, blocked reasons, run records) lives in the control room. Everything else, such as "in review", "done" or "what to work on next", is computed on request. Nobody updates a status by hand: if someone has to drag a card, the design is wrong.
+Specs and plans live in git. Pull requests, reviews and CI results live on the code host, such as GitHub. What cannot be derived (holds, priorities, blocked reasons, run records) lives in the control room. Everything else, such as "in review", "done" or "what to work on next", is computed on request. Nobody updates a status by hand: if someone has to drag a card, the design is wrong.
 
 ## 5. Measure from the first run
 
 Implementation time, review time, review cycles, findings, blocked items and cost are recorded from the start. Questions about sizing and process become experiments with data, not opinions.
 
-## 6. Not tied to one model or one agent tool
+## 6. Not tied to one model, agent tool or code host
 
 No step depends on a specific model or agent tool. Workflows are written once and installed into each supported tool. Each step names the role it needs (for example "strong reasoning" or "a different model family from the one that wrote the code"), and each project maps roles to models. Using different model families is also what makes independent review possible.
+
+No step depends on a feature only one code host has. GitHub is the first one Hum supports. What only GitHub offers can be used on top, never as something a step needs.
 
 ## Safety rules that never relax
 
