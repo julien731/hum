@@ -556,6 +556,34 @@ The block is lifted: the question on its record is answered.
     expect(r.github.issue(ISSUES.feature).thread).toHaveLength(1);
   });
 
+  it("leaves the question open when git won't switch to the item's branch, so the answer still counts", async () => {
+    const r = await rig();
+    await r.main.start("SL-1");
+    await r.main.block("SL-1", why);
+    r.pass(60);
+    await r.reply("colin", "SL-1", "A line saying the list is empty.");
+    const stuck = r.clone({ gitRefuses: "error: Your local changes would be overwritten by checkout" });
+    const writes = r.github.writes;
+
+    const refused = await stuck.start("SL-1");
+
+    expect(refused).toMatchObject({
+      ok: false,
+      out: "",
+      err: "git couldn't switch to hum/SL-1.\nerror: Your local changes would be overwritten by checkout\n",
+    });
+    expect(r.github.writes).toBe(writes);
+    expect(r.labels("SL-1")).toEqual([LABELS.blocked, LABELS.needsYou].sort());
+    expect(escalationsOf(await r.record("SL-1"))).toMatchObject([{ id: "q1", closed: false }]);
+
+    const again = await r.main.start("SL-1");
+
+    expect(again.ok).toBe(true);
+    expect(again.out).toContain("The block is lifted: the question on its record is answered.\n");
+    expect(r.labels("SL-1")).toEqual([LABELS.inProgress]);
+    expect(escalationsOf(await r.record("SL-1"))).toMatchObject([{ id: "q1", closed: true }]);
+  });
+
   it("keeps earlier questions and answers in view, and numbers the next question after them", async () => {
     const r = await rig();
     await r.main.start("SL-1");

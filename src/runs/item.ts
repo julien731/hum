@@ -265,26 +265,36 @@ async function resume(open: OpenItem, report: RunReport, now: Date): Promise<Ste
     };
   }
 
-  let item = recorded;
+  const lifted = status?.status === "blocked" || openBlock(recorded) !== undefined;
+  let item = lifted ? unblock(recorded, now) : recorded;
+  const limit = exhausted(usageOf(item, now), allowanceOf(item, project.config.limits));
+
+  // The switch comes before any write: were the question closed and the switch then refused, the
+  // block would stay on with nothing left to answer.
+  let moved: string[] = [];
+  if (!limit) {
+    try {
+      moved = checkout(open);
+    } catch (error) {
+      return refusal(
+        `git couldn't switch to ${branchOf(id)}.\n${(error as Error).message}`,
+        budgetOf(open, recorded, now),
+      );
+    }
+  }
+
   const notes: string[] = [];
-  if (status?.status === "blocked" || openBlock(item)) {
+  if (lifted) {
     for (const question of asked) await room.closeEscalation(record.ref, question.ref);
-    item = unblock(item, now);
     notes.push(
       status?.status === "blocked"
         ? "The block is lifted: the question on its record is answered."
         : "The block was lifted in the control room.",
     );
   }
-
-  const limit = exhausted(usageOf(item, now), allowanceOf(item, project.config.limits));
   if (limit) return stopOnLimit(open, run, item, limit, now);
+  notes.push(...moved);
 
-  try {
-    notes.push(...checkout(open));
-  } catch (error) {
-    return refusal(`git couldn't switch to ${branchOf(id)}.\n${(error as Error).message}`, budgetOf(open, item, now));
-  }
   item = resumeBuild(item, pairingOf(env), now);
   const wanted: StoredStatus = { status: pull?.state === "ready" ? "in-review" : "in-progress" };
   if (status?.status !== wanted.status) await room.setStatus(record.ref, wanted);
