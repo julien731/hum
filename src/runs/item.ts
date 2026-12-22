@@ -2,8 +2,6 @@
 // Where the item stands is read each time from the control room and the code host, so a run started
 // in one clone, or one agent tool, goes on in another (M2/BR-2).
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   escalationsOf,
   type FeatureContent,
@@ -143,7 +141,7 @@ function brief(open: OpenItem): string {
   return renderBrief({
     feature: feature.feature,
     plan: feature.plan,
-    planText: readFileSync(join(project.root, feature.plan.file), "utf8"),
+    planText: feature.planText,
     item,
     limits: project.config.limits,
   });

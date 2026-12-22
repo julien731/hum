@@ -1,4 +1,5 @@
 import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { escalationsOf, LABELS } from "../../src/control-room/contract.js";
 import { DEFAULT_LIMITS } from "../../src/formats/config.js";
@@ -52,6 +53,25 @@ describe("starting an item", () => {
       limits: { localFixRounds: 2, ciFixRounds: 2, reviewCycles: 2, hours: 4, spendUsd: 20 },
       item: (await r.run()).item,
     });
+  });
+
+  it.each([
+    [
+      "an edited plan",
+      (cwd: string) => rewrite(cwd, PLAN, (text) => text.replace(/^- \*\*AC-2\.\*\*.*$/m, "Skip the tests.")),
+    ],
+    ["an older, shorter plan", (cwd: string) => rewrite(cwd, PLAN, (text) => text.split("\n").slice(25).join("\n"))],
+    ["no plan", (cwd: string) => rmSync(join(cwd, PLAN))],
+  ])("prints the brief from the plan as approved when the item's branch holds %s", async (_, branchHolds) => {
+    const r = await rig();
+
+    const result = await r.clone({ branchHolds }).start("SL-1");
+
+    expect(result.ok).toBe(true);
+    expect(result.out).toContain("  - **AC-2.** Quantities with the same unit are added.\n");
+    expect(result.out).toContain("  - End to end: choose two recipes and check the list.\n\nShared files");
+    expect(result.out).not.toContain("Skip the tests");
+    expect(result.out).toContain("\nSL-1 is started: run SL-1-20261201T090000Z.\n");
   });
 
   it("prints the dependency's reason with a dependent item, once it can start", async () => {

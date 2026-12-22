@@ -30,6 +30,8 @@ export interface CloneOptions {
   variables?: Variables;
   /** Makes git refuse to switch branches, with these words. */
   gitRefuses?: string;
+  /** What a switch of branch does to the project's files: the branch holds its own copy of them. */
+  branchHolds?(cwd: string): void;
   /** Puts the cache where nothing can be written, as in a sandbox that protects the git folder. */
   readOnlyCache?: boolean;
 }
@@ -74,7 +76,7 @@ export async function rig(options: RigOptions = {}) {
   const pushed = new Set<string>();
 
   const clone = (given: CloneOptions = {}): Clone => {
-    const { login = "olive", variables = {}, gitRefuses, readOnlyCache = false } = given;
+    const { login = "olive", variables = {}, gitRefuses, branchHolds, readOnlyCache = false } = given;
     const folder = mkdtempSync(join(tmpdir(), "hum-clone-"));
     scratch.push(folder);
     // A folder can't be made inside a file, whoever runs the tests.
@@ -92,6 +94,7 @@ export async function rig(options: RigOptions = {}) {
         local.add(name);
         pushed.add(name);
         branch = name;
+        branchHolds?.(cwd);
         return known ? "switched" : "created";
       },
     };
