@@ -83,7 +83,7 @@ Hum's plugin adds three hooks to each agent tool. In a session on an item's bran
 - show the budget line when the session starts and at each turn, so the agent sees it without asking;
 - refuse tool calls once a limit is reached, except a command that runs `hum` and nothing else, so the agent can still stop cleanly with `hum item block`.
 
-In any other session they do nothing and print nothing. A hook never reads the network: it answers from a copy of the run under `.git/hum/`, which the `hum item` commands and `hum budget` keep up to date. Deleting that folder loses nothing.
+In any other session they do nothing and print nothing. A hook never reads the network: it answers from a copy of the run under `.git/hum/`, which the `hum item` commands and `hum budget` keep up to date. Deleting that folder loses nothing. Once the item's pull request is merged, the next of those commands removes the copy, and the hooks go quiet on its branch.
 
 | | Where the hooks are declared | What you have to do |
 |---|---|---|

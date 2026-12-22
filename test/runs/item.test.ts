@@ -404,6 +404,35 @@ Switched to the branch hum/SL-1.
   });
 });
 
+describe("an item accepted while its run was under way", () => {
+  it("has no step left, and loses the copy the hooks read", async () => {
+    const r = await rig({ limits: "limits:\n  hours: 1\n" });
+    await r.main.start("SL-1");
+    const pull = r.github.openPullRequest({ body: evidence("SL-1") });
+    r.github.mergePullRequest(pull, "olive");
+    // Long past the limit, which the hooks would refuse every tool call on.
+    r.pass(600);
+    const writes = r.github.writes;
+    const refusal = {
+      ok: false,
+      out: "",
+      err: `SL-1 is accepted: its pull request #${pull} is merged. There is nothing left to build.\n`,
+      budget: undefined,
+    };
+
+    expect(readCachedItem(r.main.cache, "SL-1")).toBeDefined();
+    expect(await r.main.block("SL-1", { reason: "Out of time." })).toEqual(refusal);
+    expect(readCachedItem(r.main.cache, "SL-1")).toBeUndefined();
+
+    expect(await r.main.count("SL-1", "review-cycles")).toEqual(refusal);
+    expect(await r.main.budget("SL-1")).toEqual(refusal);
+    expect(await r.main.start("SL-1")).toEqual(refusal);
+    expect(readCachedItem(r.main.cache, "SL-1")).toBeUndefined();
+    expect(r.github.writes).toBe(writes);
+    expect(escalationsOf(await r.record("SL-1"))).toEqual([]);
+  });
+});
+
 describe("stopping to ask", () => {
   const why = {
     reason: "No design for the empty list.",

@@ -23,7 +23,7 @@ import type { ScheduledItem } from "../scheduler/schedule.js";
 import { reasonText } from "../scheduler/words.js";
 import { renderBrief, renderStanding } from "./brief.js";
 import { allowanceOf, budgetLine, type CountedLimit, exhausted, leftOf, limitWords, usageOf } from "./budget.js";
-import { branchOf, readMark, writeCachedItem } from "./cache.js";
+import { branchOf, dropCachedItem, readMark, writeCachedItem } from "./cache.js";
 import type { RunEnv } from "./env.js";
 import {
   block,
@@ -123,6 +123,21 @@ function remember(open: OpenItem, run: RunRecord, item: RunItem): void {
   try {
     writeCachedItem(dir, { run: run.id, limits: open.project.config.limits, item });
   } catch {}
+}
+
+/**
+ * Refuses any step of an accepted item, and removes the copy the hooks read: nothing ends a run when
+ * its pull request is merged, and the hooks would go on counting its time on the item's branch.
+ */
+function accepted(open: OpenItem): StepResult | undefined {
+  if (open.scheduled.state !== "accepted") return undefined;
+  const { id } = open.item;
+  const dir = open.env.workspace().cacheDir();
+  try {
+    if (dir !== undefined) dropCachedItem(dir, id);
+  } catch {}
+  const pull = open.work.pullRequests.get(id);
+  return refusal(`${id} is accepted: its pull request #${pull?.number} is merged. There is nothing left to build.`);
 }
 
 /** Stores the run as it now stands: in its one report, and in the copy the hooks read. */
@@ -316,10 +331,8 @@ export async function startItem(project: Project, env: RunEnv, id: string): Prom
   const opened = await openItem(project, env, id);
   if (!opened.ok) return refusal(opened.message);
   const open = opened.item;
-  if (open.scheduled.state === "accepted") {
-    const pull = open.work.pullRequests.get(id);
-    return refusal(`${id} is accepted: its pull request #${pull?.number} is merged. There is nothing left to build.`);
-  }
+  const done = accepted(open);
+  if (done) return done;
   return open.report ? resume(open, open.report, env.now()) : begin(open, env.now());
 }
 
@@ -334,6 +347,8 @@ async function underWay(
   const opened = await openItem(project, env, id);
   if (!opened.ok) return { ok: false, result: refusal(opened.message) };
   const open = opened.item;
+  const done = accepted(open);
+  if (done) return { ok: false, result: done };
   if (!open.report) return { ok: false, result: refusal(NO_RUN(id)) };
   const { run } = open.report;
   const item = itemOf(run, id);
@@ -400,6 +415,8 @@ export async function readBudget(project: Project, env: RunEnv, id: string): Pro
   const opened = await openItem(project, env, id);
   if (!opened.ok) return refusal(opened.message);
   const open = opened.item;
+  const done = accepted(open);
+  if (done) return done;
   if (!open.report) return refusal(NO_RUN(id));
   const item = itemOf(open.report.run, id);
   remember(open, open.report.run, item);
