@@ -1,10 +1,12 @@
+import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { makeBudgetCommand } from "../../src/cli/budget.js";
 import type { Command } from "../../src/cli/io.js";
 import { makeItemCommand } from "../../src/cli/item.js";
 import { makeReportCommand } from "../../src/cli/report.js";
 import { isDiscovered, LABELS } from "../../src/control-room/contract.js";
-import { writeMark } from "../../src/runs/cache.js";
+import { DEFAULT_LIMITS } from "../../src/formats/config.js";
+import { writeCachedItem, writeMark } from "../../src/runs/cache.js";
 import { hooksWarning } from "../../src/runs/session.js";
 import { readTrusted } from "../../src/trust/trust.js";
 import { bufferIo } from "../helpers.js";
@@ -307,6 +309,43 @@ describe("hum report", () => {
     ]);
     // The item's own run and status are as they were.
     expect(r.labels("SL-1")).toEqual([LABELS.inProgress]);
+  });
+
+  const FOLLOW_UP = ["follow-up", "--title", "Clearing an empty list shows an error", "--description", "A 500."];
+
+  it("names the run from the control room, in a clone that has no local copy of it", async () => {
+    const r = await rig();
+    await item(r.main, "start", "SL-1");
+    const fresh = r.clone();
+    fresh.checkout("hum/SL-1");
+
+    expect(await report(fresh, ...FOLLOW_UP)).toMatchObject({ code: 0, stderr: "" });
+
+    expect(existsSync(fresh.cache)).toBe(false);
+    expect(await filed(r)).toMatchObject([{ work: { foundIn: "SL-1", filedBy: "SL-1-20261201T090000Z" } }]);
+  });
+
+  it("names the account when the local copy remembers a run the control room doesn't have", async () => {
+    const r = await rig();
+    const startedAt = "2026-11-01T09:00:00Z";
+    writeCachedItem(r.main.cache, {
+      run: "SL-1-20261101T090000Z",
+      limits: DEFAULT_LIMITS,
+      item: {
+        item: "SL-1",
+        startedAt,
+        localFixRounds: 0,
+        ciFixRounds: 0,
+        reviewCycles: 0,
+        steps: [{ step: "build", role: "strong-reasoning", startedAt }],
+        blocks: [],
+      },
+    });
+    r.main.checkout("hum/SL-1");
+
+    expect(await report(r.main, ...FOLLOW_UP)).toMatchObject({ code: 0, stderr: "" });
+
+    expect(await filed(r)).toMatchObject([{ work: { foundIn: "SL-1", filedBy: "olive" } }]);
   });
 
   it("files a problem with Hum from anywhere, in the name of the account when no run filed it", async () => {

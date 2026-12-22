@@ -1,11 +1,14 @@
 // Filing what an agent or a person finds outside an item: a follow-up, a problem with Hum itself, or
 // a defect in an item that was accepted (M2/TD-15).
 
+import { isFeature, runReportsOf } from "../control-room/contract.js";
 import { DiscoveredWorkSchema, type ReportKind } from "../model/records.js";
 import type { Project } from "../project/project.js";
-import { itemOfBranch, readCachedItem } from "./cache.js";
+import { readTrusted } from "../trust/trust.js";
+import { itemOfBranch } from "./cache.js";
 import type { RunEnv } from "./env.js";
 import type { StepResult } from "./item.js";
+import { isUnderWay } from "./record.js";
 
 export interface ReportInput {
   kind: ReportKind;
@@ -23,10 +26,17 @@ const KIND_WORDS: Record<ReportKind, string> = {
   defect: "a defect",
 };
 
+/** The run building an item, as the control room records it. */
+async function runBuilding(project: Project, item: string): Promise<string | undefined> {
+  const { records } = await readTrusted(project.room, project.config.trustedPeople);
+  return runReportsOf(records.filter(isFeature))
+    .filter(({ run }) => isUnderWay(run, item))
+    .at(-1)?.run.id;
+}
+
 export async function fileReport(project: Project, env: RunEnv, input: ReportInput): Promise<StepResult> {
   const foundIn = input.foundIn ?? itemOfBranch(env.workspace().branch());
-  const dir = env.workspace().cacheDir();
-  const run = foundIn === undefined || dir === undefined ? undefined : readCachedItem(dir, foundIn)?.run;
+  const run = foundIn === undefined ? undefined : await runBuilding(project, foundIn);
   const work = DiscoveredWorkSchema.safeParse({
     kind: input.kind,
     title: input.title,
