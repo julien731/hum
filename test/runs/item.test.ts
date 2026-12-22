@@ -845,6 +845,29 @@ describe("limits", () => {
       expect((await r.main.count("SL-1", "review-cycles")).err).toContain("SL-1 reached its limit of 2h of run time.");
     });
 
+    it("goes on after one answer, however far past the limit the run was found", async () => {
+      const r = await rig({ limits: "limits:\n  hours: 1\n" });
+      await r.main.start("SL-1");
+      // Left overnight: nothing noticed the limit when it passed.
+      r.pass(150);
+      await r.main.start("SL-1");
+      r.pass(600);
+      await r.reply("colin", "SL-1", "Take another hour.");
+
+      const resumed = await r.main.start("SL-1");
+
+      expect(resumed.ok).toBe(true);
+      expect(resumed.out).toContain("    Answered by colin:\n      Take another hour.\n");
+      expect(resumed.budget).toContain("time 2h 30m of 3h 30m (1h left)");
+      expect(escalationsOf(await r.record("SL-1"))).toMatchObject([{ id: "q1", closed: true }]);
+      r.pass(59);
+      expect((await r.main.count("SL-1", "review-cycles")).ok).toBe(true);
+      r.pass(1);
+      expect((await r.main.count("SL-1", "review-cycles")).err).toContain(
+        "SL-1 reached its limit of 3h 30m of run time.",
+      );
+    });
+
     it("doesn't count the time spent blocked", async () => {
       const r = await rig({ limits: "limits:\n  hours: 1\n" });
       await r.main.start("SL-1");

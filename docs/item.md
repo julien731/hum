@@ -74,7 +74,7 @@ Budget for SL-2: time 1h 12m of 6h (4h 48m left) | local fix rounds 1 of 2 (1 le
 
 Spending is what the agent tools report, never an estimate. The line says `spending not measured` until a tool has reported a cost.
 
-At a limit, the step that would pass it is refused. The item is blocked with the limit as the reason, and a question is posted for a person, as if the agent had stopped to ask. When a trusted person answers, the run goes on with that limit granted once more: two more local fix rounds, another six hours, and so on with the project's own numbers.
+At a limit, the step that would pass it is refused. The item is blocked with the limit as the reason, and a question is posted for a person, as if the agent had stopped to ask. When a trusted person answers, the run goes on with that limit granted once more: two more local fix rounds, another six hours, and so on with the project's own numbers. Time and spending are granted on top of what the run had used when it stopped, so one answer is enough for a run found long past its limit.
 
 ## Hooks
 

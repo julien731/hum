@@ -20,16 +20,21 @@ export interface Usage {
   spendUsd: number | undefined;
 }
 
-export function usageOf(item: RunItem, now: Date): Usage {
-  const end = item.endedAt === undefined ? now.getTime() : Date.parse(item.endedAt);
-  const start = item.startedAt === undefined ? end : Date.parse(item.startedAt);
+/** Run time up to a moment, not counting the time spent blocked before it. */
+function elapsedAt(item: RunItem, at: number): number {
+  const start = item.startedAt === undefined ? at : Date.parse(item.startedAt);
   let blocked = 0;
   for (const block of item.blocks) {
-    const until = block.to === undefined ? end : Math.min(end, Date.parse(block.to));
+    const until = block.to === undefined ? at : Math.min(at, Date.parse(block.to));
     blocked += Math.max(0, until - Date.parse(block.from));
   }
+  return Math.max(0, at - start - blocked);
+}
+
+export function usageOf(item: RunItem, now: Date): Usage {
+  const end = item.endedAt === undefined ? now.getTime() : Date.parse(item.endedAt);
   return {
-    elapsedMs: Math.max(0, end - start - blocked),
+    elapsedMs: elapsedAt(item, end),
     localFixRounds: item.localFixRounds,
     ciFixRounds: item.ciFixRounds,
     reviewCycles: item.reviewCycles,
@@ -37,20 +42,39 @@ export function usageOf(item: RunItem, now: Date): Usage {
   };
 }
 
+/** What the steps that had ended by a moment reported spending. A block ends every step. */
+function spentBy(item: RunItem, at: number): number {
+  const ended = item.steps.filter((step) => step.endedAt !== undefined && Date.parse(step.endedAt) <= at);
+  return ended.reduce((sum, step) => sum + (step.costUsd ?? 0), 0);
+}
+
 /**
  * What the item may use. A limit is granted once more each time a block on it was lifted: the
  * person who answered wants the work to go on, and it couldn't with the limit still used up.
+ * Time and spending can be found far past their limit, so theirs is granted on top of what the run
+ * had used when it stopped: one answer is always enough.
  */
 export function allowanceOf(item: RunItem, limits: Limits): Limits {
-  const lifted = (kind: LimitKind) =>
-    item.blocks.filter((block) => block.limit === kind && block.to !== undefined).length;
-  const rounds = (limit: number, kind: LimitKind) => limit + Math.max(limit, 1) * lifted(kind);
+  const lifted = (kind: LimitKind) => item.blocks.filter((block) => block.limit === kind && block.to !== undefined);
+  const rounds = (limit: number, kind: LimitKind) => limit + Math.max(limit, 1) * lifted(kind).length;
+  const onTop = (limit: number, usedAtEachStop: number[]) =>
+    usedAtEachStop.reduce((allowance, used) => Math.max(allowance, used) + limit, limit);
+  const stops = (kind: LimitKind) => lifted(kind).map((block) => Date.parse(block.from));
   return {
     localFixRounds: rounds(limits.localFixRounds, "local-fix-rounds"),
     ciFixRounds: rounds(limits.ciFixRounds, "ci-fix-rounds"),
     reviewCycles: rounds(limits.reviewCycles, "review-cycles"),
-    hours: limits.hours * (1 + lifted("time")),
-    spendUsd: limits.spendUsd === undefined ? undefined : limits.spendUsd * (1 + lifted("spending")),
+    hours: onTop(
+      limits.hours,
+      stops("time").map((at) => elapsedAt(item, at) / HOUR),
+    ),
+    spendUsd:
+      limits.spendUsd === undefined
+        ? undefined
+        : onTop(
+            limits.spendUsd,
+            stops("spending").map((at) => spentBy(item, at)),
+          ),
   };
 }
 

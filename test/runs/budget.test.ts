@@ -80,6 +80,22 @@ describe("what a run may use", () => {
     expect(allowanceOf(item({ blocks: [lifted] }), limits)).toEqual({ ...limits, ...granted });
   });
 
+  it("grants time and spending on top of what the run had used when it stopped past the limit", () => {
+    const late = { from: "2026-12-01T18:00:00Z", to: "2026-12-02T08:00:00Z", reason: "A limit." };
+    expect(allowanceOf(item({ blocks: [{ ...late, limit: "time" }] }), limits).hours).toBe(15);
+
+    const spent = { ...step, costUsd: 31, endedAt: "2026-12-01T18:00:00Z" };
+    const since = { ...step, costUsd: 4, startedAt: "2026-12-02T08:00:00Z" };
+    const stopped = item({ steps: [spent, since], blocks: [{ ...late, limit: "spending" }] });
+    expect(allowanceOf(stopped, limits).spendUsd).toBe(51);
+  });
+
+  it("grants again from the second stop, not from the first", () => {
+    const first = { from: "2026-12-01T18:00:00Z", to: "2026-12-02T08:00:00Z", reason: "A limit.", limit: "time" };
+    const second = { from: "2026-12-02T14:00:00Z", to: "2026-12-02T15:00:00Z", reason: "A limit.", limit: "time" };
+    expect(allowanceOf(item({ blocks: [first, second] }), limits).hours).toBe(21);
+  });
+
   it("grants one round when the limit is none at all", () => {
     const lifted = {
       from: "2026-12-01T09:30:00Z",
