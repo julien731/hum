@@ -1,0 +1,166 @@
+// The fixture project on a GitHub held in memory, and clones of it. Each clone has its own branch,
+// its own cache folder and its own session, and they all share one clock the test moves by hand.
+
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeSyncCommand } from "../../src/cli/sync.js";
+import { type RoomRecord, runReportsOf } from "../../src/control-room/contract.js";
+import { GitHubRoom } from "../../src/control-room/github/room.js";
+import type { RunItem, RunRecord } from "../../src/model/records.js";
+import { openProject } from "../../src/project/project.js";
+import type { RunEnv } from "../../src/runs/env.js";
+import { blockItem, countAgainstLimit, readBudget, type StepResult, startItem } from "../../src/runs/item.js";
+import type { Variables } from "../../src/runs/session.js";
+import type { Workspace } from "../../src/runs/workspace.js";
+import { readTrusted } from "../../src/trust/trust.js";
+import { machine, merge, project, rewrite, scratch } from "../cli/checkout.js";
+import { FakeGitHub } from "../control-room/github/fake-github.js";
+import { bufferIo } from "../helpers.js";
+
+/** The issues a sync of the fixture opens, in order. */
+export const ISSUES = { feature: 1, "SL-1": 2, "SL-2": 3, "SL-3": 4 } as const;
+
+export const evidence = (item: string) => `<!-- hum:evidence item=${item} -->\n## Intent\n\nDelivers ${item}.`;
+
+export interface CloneOptions {
+  /** Who Hum runs as. Default `olive`. */
+  login?: string;
+  /** The process's environment: where an agent tool leaves its session ID. */
+  variables?: Variables;
+  /** Makes git refuse to switch branches, with these words. */
+  gitRefuses?: string;
+  /** Puts the cache where nothing can be written, as in a sandbox that protects the git folder. */
+  readOnlyCache?: boolean;
+}
+
+export interface Clone {
+  env: RunEnv;
+  /** The clone's cache folder, as `<git folder>/hum`. */
+  cache: string;
+  branch(): string | undefined;
+  /** Puts the checkout on a branch by hand. */
+  checkout(branch: string): void;
+  start(id: string): Promise<StepResult>;
+  block(id: string, why: { reason: string; question?: string }): Promise<StepResult>;
+  count(id: string, kind: Parameters<typeof countAgainstLimit>[3]): Promise<StepResult>;
+  budget(id: string): Promise<StepResult>;
+}
+
+export interface RigOptions {
+  /** The `limits` section of hum/config.yaml, in place of the fixture's. Empty for the defaults. */
+  limits?: string;
+  /** Default true. */
+  synced?: boolean;
+  /** Changes the project's files before they are merged. */
+  prepare?(cwd: string): void;
+}
+
+export async function rig(options: RigOptions = {}) {
+  const cwd = project();
+  if (options.limits !== undefined) {
+    rewrite(cwd, "hum/config.yaml", (text) => text.replace(/^limits:[\s\S]*$/m, options.limits ?? ""));
+  }
+  options.prepare?.(cwd);
+  const github = new FakeGitHub({
+    repository: "example-org/recipe-box",
+    ownerKind: "organization",
+    people: { olive: "admin", colin: "write", tess: "triage" },
+  });
+  merge(github, cwd);
+
+  let at = Date.parse("2026-12-01T09:00:00Z");
+  /** Branches some clone pushed, which every clone can then switch to. */
+  const pushed = new Set<string>();
+
+  const clone = (given: CloneOptions = {}): Clone => {
+    const { login = "olive", variables = {}, gitRefuses, readOnlyCache = false } = given;
+    const folder = mkdtempSync(join(tmpdir(), "hum-clone-"));
+    scratch.push(folder);
+    // A folder can't be made inside a file, whoever runs the tests.
+    if (readOnlyCache) writeFileSync(join(folder, "git"), "");
+    const cache = readOnlyCache ? join(folder, "git", "hum") : join(folder, "hum");
+    const local = new Set(["main"]);
+    let branch: string | undefined = "main";
+    const workspace: Workspace = {
+      branch: () => branch,
+      cacheDir: () => cache,
+      switchTo(name) {
+        if (branch === name) return "already";
+        if (gitRefuses !== undefined) throw new Error(gitRefuses);
+        const known = local.has(name) || pushed.has(name);
+        local.add(name);
+        pushed.add(name);
+        branch = name;
+        return known ? "switched" : "created";
+      },
+    };
+    const env: RunEnv = {
+      ...machine(cwd, github, login).env,
+      now: () => new Date(at),
+      variables: () => variables,
+      workspace: () => workspace,
+    };
+    const opened = async () => {
+      const result = await openProject(env);
+      if (!result.ok) throw new Error(result.message);
+      return result.project;
+    };
+    return {
+      env,
+      cache,
+      branch: () => branch,
+      checkout: (name) => {
+        local.add(name);
+        branch = name;
+      },
+      start: async (id) => startItem(await opened(), env, id),
+      block: async (id, why) => blockItem(await opened(), env, id, why),
+      count: async (id, kind) => countAgainstLimit(await opened(), env, id, kind),
+      budget: async (id) => readBudget(await opened(), env, id),
+    };
+  };
+
+  const main = clone();
+  if (options.synced ?? true) {
+    const io = bufferIo();
+    if ((await makeSyncCommand(main.env).run([], io)) !== 0) throw new Error(io.stderr);
+  }
+
+  const room = new GitHubRoom({ client: github.as("olive") });
+  const records = async () => (await readTrusted(room)).records;
+  const reports = async () => runReportsOf(await records());
+
+  return {
+    cwd,
+    github,
+    room,
+    clone,
+    /** A clone where olive runs Hum from a terminal of her own. */
+    main,
+    /** Moves the clock. */
+    pass(minutes: number): void {
+      at += minutes * 60_000;
+    },
+    now: () => new Date(at),
+    reports,
+    /** The one run on record, and the item it builds. */
+    async run(): Promise<{ run: RunRecord; item: RunItem }> {
+      const all = await reports();
+      const [first] = all;
+      if (all.length !== 1 || !first?.run.items[0]) throw new Error(`Expected one run, found ${all.length}`);
+      return { run: first.run, item: first.run.items[0] };
+    },
+    /** An item's issue as a trusted reader sees it. */
+    async record(id: keyof typeof ISSUES): Promise<RoomRecord> {
+      const found = (await records()).find((candidate) => candidate.ref === String(ISSUES[id]));
+      if (!found) throw new Error(`There is no record for ${id}`);
+      return found;
+    },
+    labels: (id: keyof typeof ISSUES) => [...github.issue(ISSUES[id]).labels].sort(),
+    /** A comment written by hand on an item's issue. */
+    reply: (login: string, id: keyof typeof ISSUES, body: string) => github.as(login).createComment(ISSUES[id], body),
+  };
+}
+
+export type Rig = Awaited<ReturnType<typeof rig>>;

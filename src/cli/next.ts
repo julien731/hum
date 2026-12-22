@@ -1,40 +1,11 @@
 import { localProjectEnv, openProject, type ProjectEnv } from "../project/project.js";
 import { type Next, readNext } from "../scheduler/read.js";
-import type { BlockedReason, ScheduledItem, Waiting } from "../scheduler/schedule.js";
+import type { ScheduledItem, Waiting } from "../scheduler/schedule.js";
+import { list, oneLine, reasonText } from "../scheduler/words.js";
 import type { Command } from "./io.js";
 import { EXIT_USAGE } from "./main.js";
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-function list(words: readonly string[]): string {
-  if (words.length <= 1) return words.join("");
-  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
-}
-
-const STATE_WORDS = { running: "running", "in-review": "in review", blocked: "blocked" } as const;
-
-/** A question as one line: people write several, and the first says what is asked. */
-function oneLine(text: string): string {
-  const [first = ""] = text.trim().split("\n");
-  return first.length > 160 ? `${first.slice(0, 159)}…` : first;
-}
-
-function reason(reason: BlockedReason): string {
-  switch (reason.kind) {
-    case "dependency":
-      return `waits on ${list(reason.items)}: ${reason.items.length === 1 ? "its pull request isn't" : "their pull requests aren't"} merged`;
-    case "blocked":
-      return `blocked by ${reason.by}${reason.reason === undefined ? ", with no reason given" : `: ${oneLine(reason.reason)}`}`;
-    case "hold":
-      return `held by ${reason.by}${reason.on === "feature" ? ", with its whole feature" : ""}`;
-    case "collision": {
-      const state = STATE_WORDS[reason.state as keyof typeof STATE_WORDS] ?? reason.state;
-      const areas = reason.on.every((overlap) => overlap.kind === "area");
-      const what = `${areas ? (reason.on.length === 1 ? "the area " : "the areas ") : ""}${list(reason.on.map((overlap) => overlap.name))}`;
-      return `collides with ${reason.with}, which is ${state}, on ${what}`;
-    }
-  }
-}
 
 function waitingLine(waiting: Waiting): string {
   const unblocks = `unblocks ${count(waiting.unblocks, "item")}`;
@@ -90,7 +61,7 @@ export function renderNext(next: Next): string {
     "Blocked",
     next.blocked.flatMap((item) => [
       `  ${named(item)}`,
-      ...item.reasons.map((each) => `  ${" ".repeat(width)}  ${reason(each)}`),
+      ...item.reasons.map((each) => `  ${" ".repeat(width)}  ${reasonText(each)}`),
     ]),
   );
 

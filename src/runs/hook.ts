@@ -1,0 +1,147 @@
+// What a hook answers in an agent session (M2/TD-10). It works from the copy under `.git/hum/` and the
+// clock alone, so it costs a session nothing it can notice. The limits don't rest on it: the `hum item`
+// commands refuse at a limit whether a hook ran or not.
+
+import { isAbsolute, resolve } from "node:path";
+import { z } from "zod";
+import type { LimitKind } from "../model/records.js";
+import { allowanceOf, budgetLine, exhausted, limitWords, usageOf } from "./budget.js";
+import type { CachedItem } from "./cache.js";
+import { openBlock } from "./record.js";
+
+const EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse"] as const;
+
+/**
+ * The fields Hum reads of what Claude Code and Codex CLI send a hook on standard input. OpenCode's
+ * entry file sends the same shape.
+ */
+const HookEventSchema = z.object({
+  hook_event_name: z.enum(EVENTS),
+  session_id: z.string().min(1).optional(),
+  cwd: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
+  tool_name: z.string().optional(),
+  tool_input: z.object({ command: z.string().optional() }).optional(),
+});
+
+export type HookEvent = z.infer<typeof HookEventSchema>;
+
+/** Undefined for anything that isn't an event Hum answers. */
+export function readHookEvent(text: string): HookEvent | undefined {
+  try {
+    const parsed = HookEventSchema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The words of a shell command, or undefined when it does more than run one program. */
+function singleCommand(command: string): string[] | undefined {
+  const words: string[] = [];
+  let word: string | undefined;
+  let quote: '"' | "'" | undefined;
+  for (let at = 0; at < command.length; at++) {
+    const char = command[at] ?? "";
+    if (quote === "'") {
+      if (char === "'") quote = undefined;
+      else word = (word ?? "") + char;
+      continue;
+    }
+    // Inside double quotes too, these run another command.
+    if (char === "`" || (char === "$" && command[at + 1] === "(")) return undefined;
+    if (char === "\\" && at + 1 < command.length) {
+      word = (word ?? "") + command[++at];
+    } else if (quote === '"') {
+      if (char === '"') quote = undefined;
+      else word = (word ?? "") + char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      word ??= "";
+    } else if (/[;&|<>()\n\r]/.test(char)) {
+      return undefined;
+    } else if (/\s/.test(char)) {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    } else {
+      word = (word ?? "") + char;
+    }
+  }
+  if (quote !== undefined) return undefined;
+  if (word !== undefined) words.push(word);
+  return words;
+}
+
+/**
+ * Whether a shell command runs Hum's CLI and nothing else: `hum …`, or `node` on the very script
+ * that is answering. A command that goes on to anything else doesn't count, even after a `hum` call.
+ */
+export function onlyCallsHum(command: string, script: string, cwd: string): boolean {
+  const words = singleCommand(command);
+  if (!words) return false;
+  const [program, first] = words;
+  if (program === "hum") return true;
+  if (program !== "node" || first === undefined) return false;
+  return (isAbsolute(first) ? resolve(first) : resolve(cwd, first)) === resolve(script);
+}
+
+/** The limit that stops the item, and whether a person was already asked about it. */
+function limitOf(cached: CachedItem, now: Date): { kind: LimitKind; asked: boolean } | undefined {
+  const blocked = openBlock(cached.item)?.limit;
+  if (blocked) return { kind: blocked, asked: true };
+  const kind = exhausted(usageOf(cached.item, now), allowanceOf(cached.item, cached.limits));
+  return kind && { kind, asked: false };
+}
+
+export interface HookSituation {
+  now: Date;
+  /** The copy of the run of the item the session's branch is for. Undefined on any other branch, or with no run. */
+  cached: CachedItem | undefined;
+  /** The CLI that is answering, which a session may still run at a limit. */
+  script: string;
+  cwd: string;
+}
+
+/**
+ * The answer to print, in the shape Claude Code and Codex CLI read. Undefined when there is nothing
+ * to say, which is every session that isn't building an item.
+ */
+export function hookAnswer(event: HookEvent, situation: HookSituation): object | undefined {
+  const { cached, now } = situation;
+  if (!cached) return undefined;
+  const { item } = cached;
+  if (item.endedAt !== undefined || (item.outcome !== undefined && item.outcome !== "blocked")) return undefined;
+  const id = item.item;
+  const allowance = allowanceOf(item, cached.limits);
+  const limit = limitOf(cached, now);
+  const words = limit && limitWords(limit.kind, allowance);
+  // Spelled out as a command the refusal lets through: `hum` alone isn't on every session's PATH.
+  const hum = `node "${situation.script}"`;
+  const stopped = !limit
+    ? undefined
+    : limit.asked
+      ? `${id} reached its limit of ${words} and is blocked until a person answers. Only Hum's own commands run until then: \`${hum} item start ${id}\` shows the answer once it is there.`
+      : `${id} has reached its limit of ${words}. Only Hum's own commands run from here: \`${hum} item block ${id} --reason "<where the work stands>"\` records where it stopped and asks a person.`;
+
+  if (event.hook_event_name === "PreToolUse") {
+    if (stopped === undefined) return undefined;
+    const command = event.tool_input?.command;
+    const allowed =
+      event.tool_name === "Bash" && command !== undefined && onlyCallsHum(command, situation.script, situation.cwd);
+    if (allowed) return undefined;
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: stopped,
+      },
+    };
+  }
+  const budget = budgetLine(id, usageOf(item, now), allowance);
+  return {
+    hookSpecificOutput: {
+      hookEventName: event.hook_event_name,
+      additionalContext: stopped === undefined ? budget : `${budget}\n${stopped}`,
+    },
+  };
+}

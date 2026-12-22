@@ -21,6 +21,7 @@
   },
   "files": [
     ".claude-plugin/",
+    "hooks/",
     "opencode/",
     "scripts/hum.js",
     "skills/"

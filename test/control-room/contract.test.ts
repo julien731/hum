@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   type Comment,
   escalationsOf,
+  holdOf,
   LABELS,
   type Label,
   ROOM_STATUSES,
   type RoomRecord,
+  runReportsOf,
   runsOf,
   STATUS_LABELS,
   statusOf,
@@ -19,6 +21,7 @@ function record(labels: Label[] = [], comments: Comment[] = []): RoomRecord {
     content: { kind: "feature", feature: "shopping-list", key: "SL", title: "A", synced: "s" },
     labels,
     comments,
+    verified: [],
   };
 }
 
@@ -83,20 +86,28 @@ describe("statusOf", () => {
   });
 });
 
+describe("holdOf", () => {
+  it("says who holds a record back, and nothing without the label", () => {
+    expect(holdOf(record([{ name: LABELS.hold, by: "colin" }]))).toEqual({ by: "colin" });
+    expect(holdOf(record([{ name: LABELS.blocked, by: "colin" }]))).toBeUndefined();
+  });
+});
+
 describe("escalationsOf", () => {
   it("gives each reply to the latest question above it", () => {
     const comments: Comment[] = [
       { kind: "reply", by: "colin", body: "Nice work so far." },
-      { kind: "escalation", by: "olive", id: "e1", body: "Which unit?" },
+      { kind: "escalation", ref: "c1", by: "olive", id: "e1", body: "Which unit?", closed: true },
       { kind: "notice", by: "olive", body: "Hum put back the dependencies." },
       { kind: "reply", by: "colin", body: "Grams." },
       { kind: "reply", by: "olive", body: "And millilitres for liquids." },
-      { kind: "escalation", by: "olive", id: "e2", body: "Round up or down?" },
-      { kind: "run-report", by: "olive", run: run("r1") },
+      { kind: "escalation", ref: "c2", by: "olive", id: "e2", body: "Round up or down?", closed: false },
+      { kind: "run-report", ref: "c3", by: "olive", run: run("r1") },
     ];
 
     expect(escalationsOf(record([], comments))).toEqual([
       {
+        ref: "c1",
         id: "e1",
         question: "Which unit?",
         by: "olive",
@@ -104,8 +115,9 @@ describe("escalationsOf", () => {
           { by: "colin", body: "Grams." },
           { by: "olive", body: "And millilitres for liquids." },
         ],
+        closed: true,
       },
-      { id: "e2", question: "Round up or down?", by: "olive", answers: [] },
+      { ref: "c2", id: "e2", question: "Round up or down?", by: "olive", answers: [], closed: false },
     ]);
   });
 
@@ -119,17 +131,22 @@ describe("runsOf", () => {
     const first = record(
       [],
       [
-        { kind: "run-report", by: "olive", run: run("r1") },
+        { kind: "run-report", ref: "c1", by: "olive", run: run("r1") },
         { kind: "reply", by: "colin", body: "Go on." },
-        { kind: "run-report", by: "olive", run: run("r2") },
+        { kind: "run-report", ref: "c2", by: "olive", run: run("r2") },
       ],
     );
     const second = record(
       [],
-      [{ kind: "run-report", by: "olive", run: run("r1", { endedAt: "2026-12-01T10:00:00Z" }) }],
+      [{ kind: "run-report", ref: "c3", by: "olive", run: run("r1", { endedAt: "2026-12-01T10:00:00Z" }) }],
     );
 
     expect(runsOf([first, second])).toEqual([run("r1", { endedAt: "2026-12-01T10:00:00Z" }), run("r2")]);
     expect(runsOf([record()])).toEqual([]);
+    // The report to replace is the one that counts, on the record that holds it.
+    expect(runReportsOf([first, { ...second, ref: "2" }]).map(({ ref, feature }) => [ref, feature])).toEqual([
+      ["c3", "2"],
+      ["c2", "1"],
+    ]);
   });
 });

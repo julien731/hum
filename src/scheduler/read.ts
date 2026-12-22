@@ -1,7 +1,7 @@
 import { currentPullRequest, readItemPullRequests } from "../code-host/items.js";
-import { type LeftOutPlan, readApprovedPlans } from "../project/plans.js";
+import { type ApprovedPlan, type LeftOutPlan, readApprovedPlans } from "../project/plans.js";
 import type { Project } from "../project/project.js";
-import { readTrusted, trustPolicy } from "../trust/trust.js";
+import { readTrusted, type TrustedState, trustPolicy } from "../trust/trust.js";
 import { type ItemPullRequest, type Schedule, schedule } from "./schedule.js";
 
 export interface Next extends Schedule {
@@ -13,8 +13,17 @@ export interface Next extends Schedule {
   ignored: { records: number; labels: number; comments: number; pullRequests: number };
 }
 
+/** What comes next, with the facts it was worked out from. */
+export interface Work {
+  next: Next;
+  features: ApprovedPlan[];
+  state: TrustedState;
+  /** By item ID: the pull request that says where each item stands. */
+  pullRequests: ReadonlyMap<string, ItemPullRequest>;
+}
+
 /** Gathers the facts and works out what comes next. Reads only. */
-export async function readNext(project: Project): Promise<Next> {
+export async function readWork(project: Project): Promise<Work> {
   const { approved, leftOut } = await readApprovedPlans(project);
   const { trustedPeople } = project.config;
   const pulls = await readItemPullRequests(project.codeHost, trustPolicy(project.room, trustedPeople));
@@ -34,10 +43,15 @@ export async function readNext(project: Project): Promise<Next> {
       pullRequests.set(item.id, { number: pull.number, state: pull.state, files });
     }
   }
-  return {
+  const next = {
     ...schedule({ features: approved, state, pullRequests }),
     plans: approved.length,
     leftOut,
     ignored: { ...state.ignored, pullRequests: pulls.ignored },
   };
+  return { next, features: approved, state, pullRequests };
+}
+
+export async function readNext(project: Project): Promise<Next> {
+  return (await readWork(project)).next;
 }

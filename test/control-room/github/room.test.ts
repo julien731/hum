@@ -2,7 +2,7 @@
 // what it leaves to people, and who it asks about whom.
 
 import { describe, expect, it } from "vitest";
-import { LABELS, statusOf } from "../../../src/control-room/contract.js";
+import { escalationsOf, LABELS, runReportsOf, statusOf } from "../../../src/control-room/contract.js";
 import type { GitHubClient } from "../../../src/control-room/github/client.js";
 import { GitHubRoom } from "../../../src/control-room/github/room.js";
 import { syncPlan } from "../../../src/control-room/sync.js";
@@ -462,7 +462,147 @@ const discovered = {
   filedBy: "2026-12-01-shopping-list",
 };
 
+describe("answered questions", () => {
+  it("are marked as closed in their own comment, and take the label with them", async () => {
+    const { github, room } = await synced();
+    await room.postEscalation(String(SL2), { id: "e1", question: "Do ticked items stay on the list?" });
+    await github.as("colin").createComment(SL2, "Yes, crossed out.");
+    const [asked] = escalationsOf(itemRecord(await readTrusted(room), "SL-2"));
+
+    await room.closeEscalation(String(SL2), asked?.ref ?? "");
+
+    expect(github.issue(SL2).thread.map((comment) => comment.body)).toEqual([
+      '<!-- hum:escalation {"id":"e1","closed":true} -->\nDo ticked items stay on the list?',
+      "Yes, crossed out.",
+    ]);
+    expect(github.issue(SL2).labels).toEqual([]);
+
+    const writes = github.writes;
+    await room.closeEscalation(String(SL2), asked?.ref ?? "");
+    expect(github.writes).toBe(writes);
+  });
+
+  it("can't be closed through a comment that isn't a question", async () => {
+    const { github, room } = await synced();
+    await room.postEscalation(String(SL2), { id: "e1", question: "Do ticked items stay on the list?" });
+    await github.as("colin").createComment(SL2, "Yes, crossed out.");
+    const reply = github.issue(SL2).thread.at(-1);
+
+    await expect(room.closeEscalation(String(SL2), String(reply?.id))).rejects.toThrow(
+      `There is no question ${reply?.id} on issue #${SL2}.`,
+    );
+    expect(github.issue(SL2).labels).toEqual([LABELS.needsYou]);
+  });
+});
+
+describe("a run's report", () => {
+  const started = RunRecordSchema.parse({
+    id: "SL-2-20261201T094100Z",
+    plan: "shopping-list",
+    startedAt: "2026-12-01T09:41:00Z",
+    items: [{ item: "SL-2", startedAt: "2026-12-01T09:41:00Z" }],
+  });
+
+  it("is one comment on the feature's issue, edited in place as the run moves on", async () => {
+    const { github, room } = await synced();
+    await room.postRunReport(String(FEATURE), started);
+    const [report] = runReportsOf((await readTrusted(room)).records);
+    const [first] = github.issue(FEATURE).thread;
+
+    const counted = { ...started, items: [{ ...started.items[0], item: "SL-2", reviewCycles: 1 }] };
+    await room.postRunReport(String(FEATURE), RunRecordSchema.parse(counted), report?.ref);
+
+    const thread = github.issue(FEATURE).thread;
+    expect(thread).toHaveLength(1);
+    expect(thread[0]?.id).toBe(first?.id);
+    expect(thread[0]?.body).toMatch(/^<!-- hum:run-report \{"id":"SL-2-20261201T094100Z",/);
+    expect(thread[0]?.body).toContain("| SL-2 | not finished | 0 local, 0 CI | 1 |  |  |");
+    expect(github.calls.filter((call) => call === "olive updateComment")).toHaveLength(1);
+    expect(github.calls.filter((call) => call === "olive createComment")).toHaveLength(1);
+  });
+
+  it("never takes the place of another comment: a person's, or another run's report", async () => {
+    const { github, room } = await synced();
+    await room.postRunReport(String(FEATURE), started);
+    await github.as("colin").createComment(FEATURE, "How long will this take?");
+    const [, reply] = github.issue(FEATURE).thread;
+    const other = { ...started, id: "SL-3-20261201T120000Z", items: [{ ...started.items[0], item: "SL-3" }] };
+    const [report] = runReportsOf((await readTrusted(room)).records);
+
+    await expect(room.postRunReport(String(FEATURE), started, String(reply?.id))).rejects.toThrow(
+      `There is no report of run SL-2-20261201T094100Z to replace on issue #${FEATURE}.`,
+    );
+    await expect(room.postRunReport(String(FEATURE), RunRecordSchema.parse(other), report?.ref)).rejects.toThrow(
+      `There is no report of run SL-3-20261201T120000Z to replace on issue #${FEATURE}.`,
+    );
+    expect(github.issue(FEATURE).thread.map((comment) => comment.body)[1]).toBe("How long will this take?");
+  });
+});
+
+describe("verified criteria", () => {
+  it("are ticked tasks, next to the ones a person ticked", async () => {
+    const { github, room } = await synced();
+    await edit(github, SL1, (body) => body.replace("- [ ] **AC-2.**", "- [x] **AC-2.**"));
+
+    await room.markVerified(String(SL1), ["AC-1"]);
+
+    expect(github.issue(SL1).body).toContain(
+      "- [x] **AC-1.** Choosing recipes creates a list holding every ingredient once.",
+    );
+    expect(github.issue(SL1).body).toContain("- [x] **AC-2.** Quantities with the same unit are added.");
+    expect(itemRecord(await readTrusted(room), "SL-1").verified).toEqual(["AC-1", "AC-2"]);
+
+    const writes = github.writes;
+    await room.markVerified(String(SL1), ["AC-1", "AC-2"]);
+    expect(github.writes).toBe(writes);
+  });
+
+  it("are refused for a criterion the item doesn't have, and nothing is ticked", async () => {
+    const { github, room } = await synced();
+    await expect(room.markVerified(String(SL1), ["AC-1", "AC-7"])).rejects.toThrow(
+      `Issue #${SL1} has no criterion AC-7.`,
+    );
+    expect(github.issue(SL1).body).not.toContain("- [x]");
+  });
+});
+
 describe("discovered work", () => {
+  it("says what kind of report it is, in a label and in its text", async () => {
+    const { github, room } = setup();
+    const problem = await room.fileDiscoveredWork(
+      DiscoveredWorkSchema.parse({
+        kind: "problem",
+        title: "The brief leaves out the spike's question",
+        description: "It printed the criteria and not what the spike must answer.",
+        filedBy: "olive",
+      }),
+    );
+    const defect = await room.fileDiscoveredWork(
+      DiscoveredWorkSchema.parse({
+        kind: "defect",
+        title: "Cups and millilitres are added together",
+        description: "A list built from two recipes shows 3 for 1 cup and 2 ml.",
+        defectIn: "SL-1",
+        foundIn: "SL-2",
+        filedBy: "SL-2-20261201T094100Z",
+      }),
+    );
+
+    expect(github.issue(Number(problem)).labels).toEqual([LABELS.discovered, LABELS.problem]);
+    expect(github.issue(Number(problem)).body).toContain(
+      "_A problem with Hum itself. Filed by `olive`. It isn't planned work:",
+    );
+    expect(github.issue(Number(defect)).labels).toEqual([LABELS.discovered, LABELS.defect]);
+    expect(github.issue(Number(defect)).body).toContain(
+      "_A defect in SL-1. Found while working on SL-2 and filed by `SL-2-20261201T094100Z`. It isn't planned work:",
+    );
+    expect(github.labels.map((label) => label.name)).toEqual([LABELS.discovered, LABELS.problem, LABELS.defect]);
+    for (const label of github.labels) {
+      expect(label.color).toMatch(/^[0-9a-f]{6}$/);
+      expect(label.description).toMatch(/^Hum: /);
+    }
+  });
+
   it("is an issue of its own, with its title, its description and the hum:discovered label", async () => {
     const { github, room } = setup();
     const ref = await room.fileDiscoveredWork(DiscoveredWorkSchema.parse(discovered));

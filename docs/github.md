@@ -43,11 +43,26 @@ Run it from the project's root. It says what it created, updated, restored and c
 | A dependency between items | A "blocked by" link between their issues |
 | An item's acceptance criteria | A task list in the issue's body |
 | A stored status | One of the labels `hum:in-progress`, `hum:in-review` and `hum:blocked`. The reason of a block is quoted at the top of the issue |
-| A question for you (an escalation) | A comment on the item's issue, the `hum:needs-you` label, and the repository's owner as assignee. Your replies on the issue are the answers |
-| A run report | A comment on the feature's issue |
-| Work an agent found outside its item | An issue of its own, labelled `hum:discovered` |
+| A question for you (an escalation) | A comment on the item's issue, the `hum:needs-you` label, and the repository's owner as assignee. Your replies on the issue are the answers. Once the run has gone on with your answer, Hum marks the comment as closed and takes the label off |
+| A run's record | One comment per run on the feature's issue, which Hum edits in place as the run moves on |
+| A report (`hum report`) | An issue of its own, labelled `hum:discovered`. A problem with Hum itself is also labelled `hum:problem`, and a defect in an accepted item `hum:defect` |
 | An item removed from the plan | Its issue is closed as not planned |
 | An item whose pull request is merged | Its issue is closed as completed, and the feature's issue once every item's is |
+
+### The run comment
+
+An [item's run](item.md) is recorded in a single comment on its feature's issue. It shows the item's outcome, its fix rounds and review cycles, and a line per step with the tool, the model and the times; the full [run record](formats.md#run-record) is in a hidden marker at its top. Hum rewrites that comment at each step instead of adding a new one, so the issue keeps one comment per run however long the run lasts. Don't edit it: Hum reads the run back from it.
+
+### Labels
+
+| Label | Meaning | Applied by |
+|---|---|---|
+| `hum:in-progress`, `hum:in-review`, `hum:blocked` | Where an item stands | Hum. You can also block an item by hand with `hum:blocked` |
+| `hum:needs-you` | The item waits on your answer | Hum |
+| `hum:hold` | Don't start this work | You |
+| `hum:discovered` | A report, waiting to be planned or dismissed | Hum |
+| `hum:problem` | The report is about Hum itself | Hum |
+| `hum:defect` | The report is a defect in an item that was accepted | Hum |
 
 Hum creates its labels in the repository the first time it needs them. One label is yours to apply: `hum:hold` on an item's issue, or on a feature's, keeps that work from starting ([what comes next](next.md#holding-work-back)). When the repository belongs to an organization there is no single owner to assign, so a question is shown by the label alone.
 

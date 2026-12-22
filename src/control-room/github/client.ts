@@ -33,6 +33,8 @@ export interface IssueLink {
 }
 
 export interface IssueComment {
+  /** GitHub's own ID, which names the comment without its issue. */
+  id: number;
   /** Empty when the account no longer exists. */
   author: string;
   body: string;
@@ -117,6 +119,8 @@ export interface GitHubClient {
   /** Oldest first. */
   listComments(number: number): Promise<IssueComment[]>;
   createComment(number: number, body: string): Promise<void>;
+  /** Replaces the text of a comment, which stays its first author's. Takes write access for someone else's. */
+  updateComment(id: number, body: string): Promise<void>;
 
   hasLabel(name: string): Promise<boolean>;
   createLabel(label: LabelDefinition): Promise<void>;
@@ -141,6 +145,7 @@ export const WRITES = [
   "createIssue",
   "updateIssue",
   "createComment",
+  "updateComment",
   "createLabel",
   "addLabels",
   "removeLabel",

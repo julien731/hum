@@ -12,3 +12,7 @@ roles:
   fast-cheap:
     claude-code: haiku
     codex: gpt-5.5-mini
+limits:
+  review_cycles: 2
+  hours: 4
+  spend_usd: 20

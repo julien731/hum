@@ -7,7 +7,7 @@ hum next          # the answer, for a person
 hum next --json   # the same answer, for a program
 ```
 
-Run it from the project's root. It only reads: nothing changes in the control room or in any pull request. In an agent tool, the `next` skill runs it for you.
+Run it from the project's root. It only reads: nothing changes in the control room or in any pull request. In an agent tool, the `next` skill runs it for you. To start one of the items it lists as ready, see [an item's run](item.md).
 
 ```text
 3 items in 1 approved plan: 1 running.

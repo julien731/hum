@@ -30,6 +30,7 @@ export class MemoryRoom {
   writes = 0;
   private readonly records: RoomRecord[] = [];
   private readonly writers: string[];
+  private comments = 0;
 
   constructor(options: MemoryRoomOptions) {
     this.writers = [options.owner, ...(options.collaborators ?? [])];
@@ -75,7 +76,11 @@ export class MemoryRoom {
         if (record.content.kind !== content.kind) {
           throw new Error(`Record ${ref} is a ${record.content.kind}, not a ${content.kind}.`);
         }
-        if (content.kind === "item") this.checkLinks(content.parent, content.dependsOn);
+        if (content.kind === "item") {
+          this.checkLinks(content.parent, content.dependsOn);
+          // A criterion the plan dropped has nothing left to verify.
+          record.verified = record.verified.filter((id) => content.criteria.some((c) => c.id === id));
+        }
         record.content = structuredClone(content);
         this.writes++;
       },
@@ -103,17 +108,58 @@ export class MemoryRoom {
       },
       postEscalation: async (ref, escalation) => {
         const record = this.find(ref, "item");
-        record.comments.push({ kind: "escalation", by: person, id: escalation.id, body: escalation.question });
+        record.comments.push({
+          kind: "escalation",
+          ref: this.commentRef(),
+          by: person,
+          id: escalation.id,
+          body: escalation.question,
+          closed: false,
+        });
         this.applyLabel(record, { name: LABELS.needsYou, by: person });
         this.writes++;
       },
-      postRunReport: async (ref, run) => {
-        this.find(ref, "feature");
-        this.addComment(ref, { kind: "run-report", by: person, run: RunRecordSchema.parse(run) });
+      closeEscalation: async (ref, escalation) => {
+        // Closing takes the label off, so it takes the same access as changing the record.
+        const record = this.own(person, ref, "item");
+        const comment = record.comments.find((c) => c.kind === "escalation" && c.ref === escalation);
+        if (comment?.kind !== "escalation") throw new Error(`There is no question ${escalation} on record ${ref}.`);
+        comment.closed = true;
+        record.labels = record.labels.filter((label) => label.name !== LABELS.needsYou);
+        this.writes++;
+      },
+      postRunReport: async (ref, run, replaces) => {
+        const record = this.find(ref, "feature");
+        const report = RunRecordSchema.parse(run);
+        if (replaces === undefined) {
+          this.addComment(ref, { kind: "run-report", ref: this.commentRef(), by: person, run: report });
+          return;
+        }
+        const comment = record.comments.find((c) => c.kind === "run-report" && c.ref === replaces);
+        if (comment?.kind !== "run-report" || comment.run.id !== report.id) {
+          throw new Error(`There is no report of run ${report.id} to replace on record ${ref}.`);
+        }
+        if (!sameName(comment.by, person) && !this.canWrite(person)) {
+          throw new Error(`${person} can't change a report ${comment.by} wrote.`);
+        }
+        comment.run = report;
+        this.writes++;
+      },
+      markVerified: async (ref, criteria) => {
+        const record = this.own(person, ref, "item");
+        const known = record.content.kind === "item" ? record.content.criteria.map((c) => c.id) : [];
+        const unknown = criteria.filter((id) => !known.includes(id));
+        if (unknown.length > 0) throw new Error(`Record ${ref} has no criterion ${unknown.join(", ")}.`);
+        record.verified = known.filter((id) => record.verified.includes(id) || criteria.includes(id));
+        this.writes++;
       },
       fileDiscoveredWork: async (work) => {
-        const ref = this.add(person, { kind: "discovered", work: DiscoveredWorkSchema.parse(work) });
-        this.find(ref).labels.push({ name: LABELS.discovered, by: person });
+        const filed = DiscoveredWorkSchema.parse(work);
+        const ref = this.add(person, { kind: "discovered", work: filed });
+        const record = this.find(ref);
+        record.labels.push({ name: LABELS.discovered, by: person });
+        if (filed.kind === "problem") record.labels.push({ name: LABELS.problem, by: person });
+        if (filed.kind === "defect") record.labels.push({ name: LABELS.defect, by: person });
         return ref;
       },
     };
@@ -160,9 +206,20 @@ export class MemoryRoom {
 
   private add(person: string, content: RecordContent): Ref {
     const ref = String(this.records.length + 1);
-    this.records.push({ ref, createdBy: person, content: structuredClone(content), labels: [], comments: [] });
+    this.records.push({
+      ref,
+      createdBy: person,
+      content: structuredClone(content),
+      labels: [],
+      comments: [],
+      verified: [],
+    });
     this.writes++;
     return ref;
+  }
+
+  private commentRef(): Ref {
+    return `c${++this.comments}`;
   }
 
   private addComment(ref: Ref, comment: Comment): void {

@@ -43,6 +43,7 @@ Inside `plugin/`:
 - `skills/<name>/SKILL.md`: one folder per workflow. It's the only entry point; there are no separate slash commands.
 - `.claude-plugin/plugin.json`: read by both Claude Code and Codex CLI. Don't add Codex-specific manifests (`.codex-plugin/`, `.agents/plugins/`): Codex would use them instead of the shared ones.
 - `package.json` and `opencode/server.js`: make the same folder the npm package and an OpenCode plugin. The entry file registers every skill, prefixed `hum-`.
+- `hooks/hooks.json`: the hooks, read by both Claude Code and Codex CLI from this default place. OpenCode has no such file, so the entry file registers the same hooks in code. See [Runs and hooks](#runs-and-hooks).
 - `scripts/hum.js`: the built CLI. Ignored by git on `main`.
 
 **Never put skills, agents or plugin config in `.claude/`, `.agents/`, `.codex/`, `.opencode/` or an `opencode.json`,** anywhere in the repository. Agent tools load those automatically, so everyone working in the repository would run Hum's unreleased workflows. A test fails if one appears.
@@ -68,6 +69,7 @@ A control room is the tool where people follow Hum's work and answer its questio
 - `src/trust/` decides whose records, labels and comments Hum listens to: the owner, the people with write access, and the people listed in `hum/config.yaml`.
 - `src/code-host/` is where pull requests are read: a small `CodeHost` interface, apart from the control room so that another control room can keep GitHub for the code. `github.ts` implements it on the `GitHubClient`, and `memory.ts` holds one in memory for the tests. Both run `codeHostContract` from `test/code-host/suite.ts`.
 - `src/scheduler/` works out [what comes next](docs/next.md) from the approved plans, the pull requests and the control room. `hum next` prints its answer.
+- `src/runs/` is [an item's run](docs/item.md): starting, carrying on, counting against the limits, stopping to ask, and what the hooks answer.
 
 Four rules:
 
@@ -88,6 +90,16 @@ When the adapter needs something new from GitHub, add it to the interface and to
 `hum sync` only pushes a plan that is [approved](docs/formats.md#approval). `src/model/approval.ts` decides that from what the default branch holds, which the client reads with `publishedFile`. The settings check reads `hum/config.yaml` the same way. Both read the repository the checkout's `origin` names, which can differ from the one holding the control room.
 
 `body.ts` defines what Hum writes into issues and comments. An issue is one of Hum's records only if its body holds Hum's section, between the `<!-- hum:begin {…} -->` and `<!-- hum:end -->` markers. Hum never changes the text outside that section.
+
+### Runs and hooks
+
+Where an item stands is read each time from the control room and the code host, and written back to them. Three things follow:
+
+- **Nothing about a run is stored on the machine.** `src/runs/cache.ts` keeps a copy of the run under `.git/hum/` for the hooks, and the mark each hook leaves for its session. Never read that copy to decide something a command does: a command must behave the same with the folder deleted.
+- **A write names what it changes.** A comment Hum changes later (a question, a run's report) has a `ref` in what `readTrusted` returns, and the contract's methods take that `ref`. An adapter never searches a record for "the report of this run": anyone can post a comment that claims to be one.
+- **The limits are held by the commands.** A step that counts against a limit goes through `countAgainstLimit` in `src/runs/item.ts`, which refuses, blocks the item and asks a person once the limit is reached. The hooks only show the budget sooner: Codex CLI skips them until a person trusts them, so nothing may rest on them.
+
+All three tools' hooks run one command, `hum hook`. It reads the event Claude Code and Codex CLI send on standard input, and OpenCode's entry file sends it the same shape. It must stay fast and silent: it runs at every tool call of every session, reads only `.git/HEAD` and the cache, never opens the project or the network, and prints nothing outside an item's branch. Its logic is in `src/runs/hook.ts`, with no I/O, so every case has a unit test. Whether each tool really runs the hooks is only known from `npm run test:tools`: the entry file's tests run on Node, where OpenCode's own process isn't.
 
 ## Code comments
 
@@ -138,7 +150,7 @@ Build first (`npm run build`), then:
 |---|---|---|
 | `npm test` | Unit tests, the control-room contract suite, the skill lint, the manifest checks, the package-contents check and the forbidden-folders check | CI and locally |
 | `node plugin/scripts/hum.js validate hum/` | Checks Hum's own specs and plans | CI and locally |
-| `npm run test:tools` | Runs each skill from your working copy in every agent tool you have installed, and checks that it called the CLI | Locally only |
+| `npm run test:tools` | Runs each skill from your working copy in every agent tool you have installed, and checks that it called the CLI. Then checks the hooks in a session on an item's branch: the agent sees the budget line, and a tool call is refused at a limit | Locally only |
 | `npm run test:github` | Runs the control-room contract suite against a real GitHub repository, named in a local `.env` | Locally only |
 
 `npm run test:tools` calls real models with your own logins, so it never runs in CI: this repository is public, and CI holds no model credentials or write tokens. It leaves your tool configuration alone (see the comment at the top of `test/tools/run.mjs`). A tool you don't have is reported as skipped. Run it before opening a pull request that changes a skill or the packaging.

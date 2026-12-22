@@ -12,6 +12,7 @@ const ALLOWED = [
   /^LICENSE$/,
   /^\.claude-plugin\/plugin\.json$/,
   /^opencode\/server\.js$/,
+  /^hooks\/hooks\.json$/,
   /^scripts\/hum\.js$/,
   /^skills\/[a-z0-9-]+\/[^/]+$/,
   /^skills\/[a-z0-9-]+\/(references|assets)\/.+$/,
@@ -38,7 +39,8 @@ describe("npm package contents", () => {
     expect(unexpected).toEqual([]);
   });
 
-  it("contains the CLI, the manifests, the OpenCode entry file and every skill", () => {
+  it("contains the CLI, the manifests, the hooks, the OpenCode entry file and every skill", () => {
+    expect(files).toContain("hooks/hooks.json");
     expect(files).toContain("scripts/hum.js");
     expect(files).toContain("package.json");
     expect(files).toContain(".claude-plugin/plugin.json");
