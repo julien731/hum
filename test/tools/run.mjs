@@ -15,6 +15,7 @@
 // clone of the sandbox repository, with the sandbox's token and no other.
 //
 // Options: --only claude|codex|opencode
+//          --trial (only the build trial)
 //          --keep (keep the temporary folders, and what the trial left in the sandbox, for inspection)
 
 import { execFileSync, spawn } from "node:child_process";
@@ -40,6 +41,7 @@ const SKILLS = [
 const args = process.argv.slice(2);
 const only = args.includes("--only") ? args[args.indexOf("--only") + 1] : undefined;
 const keep = args.includes("--keep");
+const trialOnly = args.includes("--trial");
 const temps = [];
 
 function temp(name) {
@@ -306,6 +308,7 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     continue;
   }
   present.push(name);
+  if (trialOnly) continue;
   for (const skill of SKILLS) {
     process.stdout.write(`… ${name}: running the ${skill.name} skill\n`);
     const { code, output } = await tool.prompt(temp(name), tool.skill(skill.name, skill.args));

@@ -26,6 +26,14 @@ const KEY = "PT";
 const MADE_UP_REPOSITORY = "example-org/pantry";
 const TOOL_NAMES = { claude: "Claude Code", codex: "Codex CLI", opencode: "OpenCode" };
 
+const SANDBOX_README = [
+  "# Hum's sandbox",
+  "",
+  "Hum's own tests write to this repository: they open and close issues, push branches and merge pull",
+  "requests. Nothing here is real work.",
+  "",
+].join("\n");
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -161,6 +169,21 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
     return dir;
   }
 
+  /** Gives a sandbox with no commit yet its default branch: a pull request needs one to merge into. */
+  function begin(dir, branch) {
+    try {
+      git(dir, "rev-parse", "--verify", "--quiet", "HEAD");
+      return;
+    } catch {
+      // No commit yet.
+    }
+    git(dir, "symbolic-ref", "HEAD", `refs/heads/${branch}`);
+    writeFileSync(join(dir, "README.md"), SANDBOX_README);
+    git(dir, "add", "--", "README.md");
+    git(dir, "commit", "--quiet", "--no-verify", "-m", "docs: what this repository is for");
+    git(dir, "push", "--quiet", "origin", `refs/heads/${branch}:refs/heads/${branch}`);
+  }
+
   /** Brings a branch to the default branch the way a person approves a plan: a merged pull request. */
   async function merge(branch, title, base) {
     const pull = await api("POST", "/pulls", {
@@ -201,6 +224,7 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
     async publish(trials) {
       base = (await api("GET", "")).default_branch;
       seed = clone("trial-seed");
+      begin(seed, base);
       const files = trialFiles(root);
       for (const trial of trials) {
         const project = namespaced(files, { key: trial.key, feature: trial.feature, repository });
@@ -304,7 +328,13 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
         );
       }
       await attempt("the run's issues", async () => {
-        const marks = trials.flatMap((trial) => [`"feature":"${trial.feature}"`, `"item":"${trial.item}"`]);
+        // A feature's record, an item's, and what a session reported while it built the item.
+        const marks = trials.flatMap((trial) => [
+          `"feature":"${trial.feature}"`,
+          `"item":"${trial.item}"`,
+          `"foundIn":"${trial.item}"`,
+          `"filedBy":"${trial.item}-`,
+        ]);
         for (let page = 1; page <= 10; page++) {
           const issues = await api("GET", `/issues?state=open&since=${started}&per_page=100&page=${page}`);
           for (const issue of issues) {
