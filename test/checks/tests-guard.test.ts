@@ -174,6 +174,40 @@ describe("the guard on tests", () => {
     expect(unexplained(before, after, '- `a.test.ts`: "adds" waits on the new importer.')).toHaveLength(1);
   });
 
+  it("takes a test file moved to where it is no test, or to a name it can't read, for a deleted one", () => {
+    const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
+    const moved = (to: string, files: Files = {}) =>
+      found({ "src/list.test.ts": one }, { [to]: one, ...files }, { [to]: "src/list.test.ts" });
+
+    expect(moved("src/list.ts")).toEqual([
+      "src/list.test.ts: the test file was moved to `src/list.ts`, which isn't a test file Hum reads",
+    ]);
+    expect(moved("src/list.test.ts.disabled")).toEqual([
+      "src/list.test.ts: the test file was moved to `src/list.test.ts.disabled`, which isn't a test file Hum reads",
+    ]);
+    // Its tests may have gone to a file that is still one.
+    expect(moved("src/list.ts", { "src/all.test.ts": one })).toEqual([]);
+    expect(moved("src/lists/list.test.ts")).toEqual([]);
+  });
+
+  it("reports a test that now runs alone, and one that runs on a condition", () => {
+    const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
+    const two = 'it("removes", () => {\n  expect(2).toBe(2);\n});\n';
+    const changed = (after: string) => found({ "a.test.ts": one + two }, { "a.test.ts": after });
+
+    expect(changed(one.replace("it(", "it.only(") + two)).toEqual(["a.test.ts: a new skip: `it.only(`"]);
+    expect(changed(`describe.only("a list", () => {\n${one}});\n${two}`)).toEqual([
+      "a.test.ts: a new skip: `describe.only(`",
+    ]);
+    expect(changed(one.replace("it(", "fit(") + two)).toEqual(["a.test.ts: a new skip: `fit(`"]);
+    expect(changed(one.replace("it(", "it.skipIf(true)(") + two)).toEqual([
+      'a.test.ts: the test "adds" is now skipped',
+    ]);
+    expect(changed(one + two.replace("it(", "it.runIf(false)("))).toEqual([
+      'a.test.ts: the test "removes" is now skipped',
+    ]);
+  });
+
   it("lets a helper among the tests go, since it holds none", () => {
     expect(found({ "test/helpers.ts": "export const root = process.cwd();\n" }, {})).toEqual([]);
   });

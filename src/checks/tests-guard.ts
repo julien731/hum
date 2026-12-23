@@ -32,14 +32,14 @@ const JAVASCRIPT: TestLanguage = {
     {
       // Between the function and its name, `it.each` takes a table: in brackets, or as a template.
       pattern: new RegExp(
-        `(?<![.\\w$])x?(?:it|test|specify)(?:\\.(?!describe\\b)\\w+)*(?:\\s*\\((?:[^()]|\\([^()]*\\))*\\)|\\s*\`[^\`]*\`)?\\s*\\(\\s*${NAME}`,
+        `(?<![.\\w$])[xf]?(?:it|test|specify)(?:\\.(?!describe\\b)\\w+)*(?:\\s*\\((?:[^()]|\\([^()]*\\))*\\)|\\s*\`[^\`]*\`)?\\s*\\(\\s*${NAME}`,
         "g",
       ),
-      skips: /^(?:x|\w+(?:\.\w+)*\.(?:skip|todo|fixme|fails|failing)\b)/,
+      skips: /^(?:x|\w+(?:\.\w+)*\.(?:skip|skipIf|runIf|todo|fixme|fails|failing)\b)/,
     },
   ],
   skipInside:
-    /(?<![.\w$])(?:x(?:describe|context)|(?:describe|context|suite|test\.describe)(?:\.\w+)*\.(?:skip|todo))\s*\(|(?<![.\w$])(?:it|test)\.skip\s*\(\s*\)|\bthis\.skip\s*\(/g,
+    /(?<![.\w$])(?:x(?:describe|context)|(?:describe|context|suite|test\.describe)(?:\.\w+)*\.(?:skip|todo))\s*\(|(?<![.\w$])(?:it|test)\.skip\s*\(\s*\)|\bthis\.skip\s*\(|(?<![.\w$])(?:f(?:it|describe)|(?:it|test|specify|describe|context|suite)(?:\.\w+)*\.only)\s*\(/g,
   assertion: /(?<![.\w$])(?:expect|assert|expectTypeOf|assertType)(?:\.\w+)*\s*[(<]|\.should\b/g,
 };
 
@@ -189,6 +189,8 @@ interface Moved {
 interface Compared {
   path: string;
   kind: ChangeKind;
+  /** Where a file that counts as deleted went. */
+  movedTo?: string;
   before: Tests | undefined;
   after: Tests | undefined;
 }
@@ -200,13 +202,16 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
     if (!isTest(change.path) && !isTest(from)) continue;
     const beforeText = change.kind === "added" ? undefined : comparison.before(from);
     const afterText = change.kind === "deleted" ? undefined : comparison.after(change.path);
-    compared.push({
-      path: change.path,
-      kind: change.kind,
-      before: change.kind === "added" ? NO_TESTS : beforeText === undefined ? undefined : readTests(beforeText, from),
-      after:
-        change.kind === "deleted" ? NO_TESTS : afterText === undefined ? undefined : readTests(afterText, change.path),
-    });
+    const before =
+      change.kind === "added" ? NO_TESTS : beforeText === undefined ? undefined : readTests(beforeText, from);
+    const after =
+      change.kind === "deleted" ? NO_TESTS : afterText === undefined ? undefined : readTests(afterText, change.path);
+    // A test file moved to where no runner looks, or to a name Hum can't read tests under, is gone
+    // as far as the guard can tell: what it held has to turn up in a file that is still a test.
+    const gone =
+      change.from !== undefined && isTest(from) && (!isTest(change.path) || (before !== undefined && !after));
+    if (gone) compared.push({ path: from, kind: "deleted", movedTo: change.path, before, after: NO_TESTS });
+    else compared.push({ path: change.path, kind: change.kind, before, after });
   }
 
   const names = (tests: Tests | undefined) => tests?.cases.map((found) => found.name) ?? [];
@@ -244,7 +249,7 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
     }
   };
 
-  for (const { path, kind, before, after } of compared) {
+  for (const { path, kind, movedTo, before, after } of compared) {
     // A new file has nothing to lose. Its tests only count as where others may have moved to.
     if (kind === "added") continue;
     if (kind === "deleted") {
@@ -252,7 +257,8 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
       if (before !== undefined && before.cases.length === 0 && before.shared === 0) continue;
       const moves = (before?.cases ?? []).map((left) => ({ left, arrived: arrivals.get(left.name)?.shift() }));
       if (moves.length === 0 || moves.some(({ arrived }) => arrived === undefined)) {
-        report(path, "the test file was deleted");
+        const moved = `the test file was moved to \`${movedTo}\`, which isn't a test file Hum reads`;
+        report(path, movedTo === undefined ? "the test file was deleted" : moved);
         continue;
       }
       for (const { left, arrived } of moves) {
