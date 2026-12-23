@@ -137,7 +137,7 @@ export async function checkItem(project: Project, env: RunEnv, id: string, given
   const failures: string[] = [];
   for (const command of settings.commands) {
     const left = allowanceOf(item, limits).hours * HOUR - usageOf(item, env.now()).elapsedMs;
-    const result = workspace.run(command.run, Math.max(left, 1000));
+    const result = await workspace.run(command.run, Math.max(left, 1000));
     results.push({ name: command.name, passed: result.passed });
     marks.push(`  ${result.passed ? "✓" : "✗"} ${command.name} (${command.run})`);
     if (result.passed) continue;

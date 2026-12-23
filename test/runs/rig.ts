@@ -169,7 +169,7 @@ export async function rig(options: RigOptions = {}) {
         if (against !== "main") throw new Error(`git knows no branch ${against} to compare this one with.`);
         return comparisonOf(base, tip().files);
       },
-      run(command) {
+      async run(command) {
         state.ran.push(command);
         const answer = state.commands[command];
         const result = typeof answer === "function" ? answer() : answer;

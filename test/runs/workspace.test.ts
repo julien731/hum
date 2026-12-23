@@ -2,7 +2,16 @@
 // its branch, compare it with the default branch, run the project's checks and push.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -321,41 +330,63 @@ describe("an item's branch against the default branch", () => {
 
 describe("one of the project's check commands", () => {
   const node = (script: string) => `node -e ${JSON.stringify(script)}`;
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
-  it("passes when it exits with 0, and fails otherwise, with what it printed to both streams in order", () => {
+  it("passes when it exits with 0, and fails otherwise, with what it printed to both streams in order", async () => {
     const here = workspace(repository());
 
-    const passed = here.run(node("console.log('one'); console.error('two'); console.log('three')"), 30_000);
-    const failed = here.run(node("console.error('boom'); process.exit(3)"), 30_000);
+    const passed = await here.run(node("console.log('one'); console.error('two'); console.log('three')"), 30_000);
+    const failed = await here.run(node("console.error('boom'); process.exit(3)"), 30_000);
 
     expect(passed).toEqual({ passed: true, output: "one\ntwo\nthree\n", timedOut: false });
     expect(failed).toEqual({ passed: false, output: "boom\n", timedOut: false });
   });
 
-  it("runs in a shell, from the project's root, with nothing to read", () => {
+  it("runs in a shell, from the project's root, with nothing to read", async () => {
     const folder = repository();
     mkdirSync(join(folder, "apps/web"), { recursive: true });
     const here = workspace(join(folder, "apps/web"));
 
-    const where = here.run(`${node("console.log(process.cwd())")} && echo done`, 30_000);
-    const input = here.run(node("console.log(JSON.stringify(require('fs').readFileSync(0, 'utf8')))"), 30_000);
+    const where = await here.run(`${node("console.log(process.cwd())")} && echo done`, 30_000);
+    const input = await here.run(node("console.log(JSON.stringify(require('fs').readFileSync(0, 'utf8')))"), 30_000);
 
     expect(where.output).toBe(`${join(folder, "apps/web")}\ndone\n`);
     expect(input).toMatchObject({ passed: true, output: '""\n' });
   });
 
-  it("fails a command that doesn't exist", () => {
-    const result = workspace(repository()).run("hum-no-such-command --now", 30_000);
+  it("fails a command that doesn't exist", async () => {
+    const result = await workspace(repository()).run("hum-no-such-command --now", 30_000);
 
     expect(result.passed).toBe(false);
     expect(result.timedOut).toBe(false);
   });
 
-  it("is stopped when it takes longer than it is given", () => {
-    const result = workspace(repository()).run(node("console.log('started'); setTimeout(() => {}, 60000)"), 1500);
+  it("is stopped when it takes longer than it is given", async () => {
+    const result = await workspace(repository()).run(node("console.log('started'); setTimeout(() => {}, 60000)"), 1500);
 
     expect(result).toMatchObject({ passed: false, timedOut: true });
     expect(result.output).toContain("started\n");
+  });
+
+  it("is stopped with every process it started", async () => {
+    const folder = repository();
+    const pidFile = join(folder, "started.pid");
+    const started = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
+    const starter = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(started)}], { stdio: 'inherit' }); setInterval(() => {}, 1000)`;
+
+    const result = await workspace(folder).run(`${node(starter)}; echo done`, 2000);
+
+    expect(result).toMatchObject({ passed: false, timedOut: true });
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    expect(pid).toBeGreaterThan(0);
+    await expect.poll(() => alive(pid), { timeout: 5000 }).toBe(false);
   });
 });
 

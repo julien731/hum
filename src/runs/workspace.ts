@@ -1,6 +1,6 @@
 // The checkout an item is built in. An item's work lives on the branch `hum/<item ID>` (M2/TD-7).
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,8 +34,11 @@ export interface Workspace {
    * first. Throws when git knows no such branch.
    */
   compare(base: string): Comparison;
-  /** Runs a command of the project's in a shell, from the project's root, with nothing to read. */
-  run(command: string, timeoutMs: number): CommandResult;
+  /**
+   * Runs a command of the project's in a shell, from the project's root, with nothing to read. Past
+   * `timeoutMs` it is stopped, with every process it started.
+   */
+  run(command: string, timeoutMs: number): Promise<CommandResult>;
   /** Pushes a branch to `origin`. Throws with git's own words when git refuses. */
   push(branch: string): void;
 }
@@ -178,22 +181,49 @@ export function localWorkspace(cwd: () => string): Workspace {
       const folder = mkdtempSync(join(tmpdir(), "hum-check-"));
       const file = join(folder, "output");
       const fd = openSync(file, "w");
-      try {
-        const done = spawnSync(command, {
+      return new Promise((resolve) => {
+        const child = spawn(command, {
           cwd: cwd(),
           shell: true,
           stdio: ["ignore", fd, fd],
-          timeout: Math.max(1, Math.floor(timeoutMs)),
-          killSignal: "SIGKILL",
+          // Its own process group, so that stopping it stops what it started too.
+          detached: process.platform !== "win32",
           windowsHide: true,
         });
-        const timedOut = (done.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
-        const failed = done.error && !timedOut ? `${done.error.message}\n` : "";
-        return { passed: done.status === 0, output: tail(file) + failed, timedOut };
-      } finally {
-        closeSync(fd);
-        rmSync(folder, { recursive: true, force: true });
-      }
+        let timedOut = false;
+        let settled = false;
+        // A group of its own no longer hears the terminal's Ctrl-C, so Hum passes it on.
+        const interrupted = (signal: NodeJS.Signals) => {
+          stopTree(child);
+          release();
+          process.kill(process.pid, signal);
+        };
+        const release = () => {
+          for (const signal of INTERRUPTS) process.off(signal, interrupted);
+        };
+        for (const signal of INTERRUPTS) process.on(signal, interrupted);
+        const timer = setTimeout(
+          () => {
+            timedOut = true;
+            stopTree(child);
+          },
+          Math.max(1, Math.floor(timeoutMs)),
+        );
+        const finish = (code: number | null, failed = "") => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          release();
+          try {
+            resolve({ passed: code === 0 && !timedOut, output: tail(file) + failed, timedOut });
+          } finally {
+            closeSync(fd);
+            rmSync(folder, { recursive: true, force: true });
+          }
+        };
+        child.on("error", (error) => finish(null, `${error.message}\n`));
+        child.on("close", (code) => finish(code));
+      });
     },
     push(branch) {
       try {
@@ -206,6 +236,22 @@ export function localWorkspace(cwd: () => string): Workspace {
 }
 
 /** The end of a file: what a failing command printed last says why it failed. */
+const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/** Stops a command started in a group of its own, and everything it started. */
+function stopTree(child: ChildProcess): void {
+  if (child.pid === undefined) return;
+  try {
+    if (process.platform === "win32") {
+      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    } else {
+      process.kill(-child.pid, "SIGKILL");
+    }
+  } catch {
+    // It has ended by itself.
+  }
+}
+
 function tail(file: string, bytes = 256 * 1024): string {
   const all = readFileSync(file);
   return all.subarray(Math.max(0, all.length - bytes)).toString("utf8");
