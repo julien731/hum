@@ -200,6 +200,9 @@ describe("the guard on tests", () => {
       "a.test.ts: a new skip: `describe.only(`",
     ]);
     expect(changed(one.replace("it(", "fit(") + two)).toEqual(["a.test.ts: a new skip: `fit(`"]);
+    expect(changed(`${one}it.only.each([1, 2])("removes", (n) => {\n  expect(n).toBe(n);\n});\n`)).toEqual([
+      "a.test.ts: a new skip: `it.only.each(`",
+    ]);
     expect(changed(one.replace("it(", "it.skipIf(true)(") + two)).toEqual([
       'a.test.ts: the test "adds" is now skipped',
     ]);
