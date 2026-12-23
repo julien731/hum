@@ -54,13 +54,13 @@ The comment check found:
 A comment says what the code can't, not which item, criterion or pull request it came from. Take these out, or say why one stays under "## Deviations" in the evidence, in an entry that names the file and what the comment cites.
 ```
 
-For a failing command, Hum prints the end of what it wrote, at most 60 lines. A command is given the run time the item has left, and no more.
+For a failing command, Hum prints the end of what it wrote, at most 60 lines. A command is given the run time the item has left, and no more: past it, Hum stops the command and every process it started.
 
 A check that fails for the first time counts for nothing. A check that fails again on a new commit, after a failure, is a fix that didn't work: it counts as a local fix round. With none left, the item is [blocked and a person is asked](item.md#limits-and-the-budget).
 
 ### The guard on tests
 
-A test that is deleted, skipped or left with fewer assertions can make a failing build pass. The guard compares the branch's test files with the default branch and fails for each of these. See [which files are tests, and what it reads](formats.md#checks).
+A test that is deleted, skipped or left with fewer assertions can make a failing build pass. The guard compares the branch's test files with the default branch and fails for each of these. A test may move to another file, as long as it arrives as it left: one that is skipped or has fewer assertions where it arrives is reported there. See [which files are tests, and what it reads](formats.md#checks).
 
 When the change is right, because the behaviour the test covered is gone, the evidence says so under Deviations, in an entry that names the file and the test:
 
@@ -135,7 +135,7 @@ Hum adds what it knows for itself, so that none of it rests on the builder's wor
 - the commit the proof is for;
 - the checks it ran on that commit, and what each answered;
 - which agent tools and models built the item, unless the project leaves the [AI disclosure](formats.md#evidence) out;
-- under Risk, the changes a reviewer is always shown, whatever level the builder gave: a new dependency, a migration, and a path the project calls sensitive (`review.sensitive_paths`).
+- under Risk, the changes a reviewer is always shown, whatever level the builder gave: a new dependency, a migration, and a path the project calls sensitive (`review.sensitive_paths`). A file moved out of such a path is shown by the path it left.
 
 At each push Hum writes its own parts again and leaves alone the sections it doesn't know, so a person can add screenshots or notes to the description.
 
