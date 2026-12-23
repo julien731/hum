@@ -123,7 +123,7 @@ export async function checkItem(project: Project, env: RunEnv, id: string, given
         "These files have changes that aren't committed:",
         ...listed,
         ...more,
-        "Commit them first, or remove them: the checks run on what a push would send.",
+        "Commit them first, or remove them: the checks run on what a push would send. The evidence file is left out when it is passed with --evidence.",
       ].join("\n"),
     );
   }

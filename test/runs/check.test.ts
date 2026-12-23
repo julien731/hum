@@ -190,7 +190,7 @@ Every check passed. \`hum item push SL-1\` pushes this commit.
 
     expect(dirty.ok).toBe(false);
     expect(dirty.err).toBe(
-      "These files have changes that aren't committed:\n  src/lists/list.ts\n  notes.txt\nCommit them first, or remove them: the checks run on what a push would send.\n",
+      "These files have changes that aren't committed:\n  src/lists/list.ts\n  notes.txt\nCommit them first, or remove them: the checks run on what a push would send. The evidence file is left out when it is passed with --evidence.\n",
     );
     expect(dirty.budget).toContain("Budget for SL-1");
 
