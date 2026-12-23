@@ -135,6 +135,45 @@ describe("the guard on tests", () => {
     expect(found({ "a.test.ts": one + two }, { "b.test.ts": one })).toEqual(["a.test.ts: the test file was deleted"]);
   });
 
+  it("holds a moved test to what it was: skipped or emptied where it arrives, it is reported there", () => {
+    const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
+    const two = 'it("removes", () => {\n  expect(2).toBe(2);\n});\n';
+    const skipped = one.replace("it(", "it.skip(");
+    const emptied = 'it("adds", () => {});\n';
+
+    expect(found({ "a.test.ts": one }, { "b.test.ts": skipped })).toEqual([
+      'b.test.ts: the test "adds", moved from `a.test.ts`, is now skipped',
+    ]);
+    expect(found({ "a.test.ts": one }, { "b.test.ts": emptied })).toEqual([
+      'b.test.ts: the test "adds", moved from `a.test.ts`, has fewer assertions: 1 before, 0 now',
+    ]);
+    expect(found({ "a.test.ts": one + two }, { "a.test.ts": two, "b.test.ts": skipped })).toEqual([
+      'b.test.ts: the test "adds", moved from `a.test.ts`, is now skipped',
+    ]);
+    expect(
+      found({ "a.test.ts": one + two, "b.test.ts": two }, { "a.test.ts": two, "b.test.ts": two + emptied }),
+    ).toEqual(['b.test.ts: the test "adds", moved from `a.test.ts`, has fewer assertions: 1 before, 0 now']);
+    // Skipped before the move, or gaining assertions with it, is no loss.
+    expect(found({ "a.test.ts": skipped }, { "b.test.ts": skipped })).toEqual([]);
+    expect(found({ "a.test.ts": emptied }, { "b.test.ts": one })).toEqual([]);
+  });
+
+  it("reports the skipped suite of a new file once a test that ran elsewhere moves under it", () => {
+    const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
+    const under = `describe.skip("a list", () => {\n${one}});\n`;
+
+    expect(found({ "a.test.ts": one }, { "b.test.ts": under })).toEqual(["b.test.ts: a new skip: `describe.skip(`"]);
+    expect(found({}, { "b.test.ts": under })).toEqual([]);
+  });
+
+  it("takes an explanation of a weakened move that names the file the test arrived in", () => {
+    const before = { "a.test.ts": 'it("adds", () => {\n  expect(1).toBe(1);\n});\n' };
+    const after = { "b.test.ts": 'it.skip("adds", () => {\n  expect(1).toBe(1);\n});\n' };
+
+    expect(unexplained(before, after, '- `b.test.ts`: "adds" waits on the new importer.')).toEqual([]);
+    expect(unexplained(before, after, '- `a.test.ts`: "adds" waits on the new importer.')).toHaveLength(1);
+  });
+
   it("lets a helper among the tests go, since it holds none", () => {
     expect(found({ "test/helpers.ts": "export const root = process.cwd();\n" }, {})).toEqual([]);
   });

@@ -179,6 +179,13 @@ function lost<T>(before: readonly T[], after: readonly T[]): T[] {
 const sum = (cases: readonly Case[], name: string, of: (found: Case) => number) =>
   cases.filter((found) => found.name === name).reduce((total, found) => total + of(found), 0);
 
+/** One side of a test's move from a file to another. */
+interface Moved {
+  path: string;
+  skipped: boolean;
+  assertions: number;
+}
+
 interface Compared {
   path: string;
   kind: ChangeKind;
@@ -202,43 +209,73 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
     });
   }
 
-  // A test that left one file for another moved. Each name gained somewhere pays for one lost elsewhere.
-  const gained = tally(
-    compared.flatMap(({ before, after }) =>
-      lost(after?.cases.map((found) => found.name) ?? [], before?.cases.map((found) => found.name) ?? []),
-    ),
-  );
-  const moved = (name: string): boolean => {
-    const left = gained.get(name) ?? 0;
-    if (left > 0) gained.set(name, left - 1);
-    return left > 0;
-  };
+  const names = (tests: Tests | undefined) => tests?.cases.map((found) => found.name) ?? [];
+  const skips = (tests: Tests | undefined, name: string) =>
+    sum(tests?.cases ?? [], name, (found) => Number(found.skipped));
+  const assertions = (tests: Tests | undefined, name: string) =>
+    sum(tests?.cases ?? [], name, (found) => found.assertions);
+
+  // A test that left one file for another moved. Each name gained somewhere pays for one lost
+  // elsewhere, and is held to what the lost one was: a move is no way to skip a test or empty it.
+  const arrivals = new Map<string, Moved[]>();
+  for (const { path, before, after } of compared) {
+    for (const name of lost(names(after), names(before))) {
+      const here = arrivals.get(name) ?? [];
+      here.push({
+        path,
+        skipped: skips(after, name) > skips(before, name),
+        assertions: assertions(after, name) - assertions(before, name),
+      });
+      arrivals.set(name, here);
+    }
+  }
 
   const findings: Finding[] = [];
   const report = (path: string, message: string, subject?: string) =>
     findings.push({ check: "tests", path, message, ...(subject === undefined ? {} : { subject }) });
+  const received = new Set<string>();
+  const reportWeaker = (name: string, left: Moved, arrived: Moved) => {
+    received.add(arrived.path);
+    const moved = `the test "${name}", moved from \`${left.path}\`,`;
+    if (arrived.skipped && !left.skipped) report(arrived.path, `${moved} is now skipped`, name);
+    else if (arrived.assertions < left.assertions) {
+      const counts = `${left.assertions} before, ${arrived.assertions} now`;
+      report(arrived.path, `${moved} has fewer assertions: ${counts}`, name);
+    }
+  };
 
   for (const { path, kind, before, after } of compared) {
     // A new file has nothing to lose. Its tests only count as where others may have moved to.
     if (kind === "added") continue;
     if (kind === "deleted") {
       // A file Hum can read and finds no test in is a helper: deleting it weakens nothing by itself.
-      const empty = before !== undefined && before.cases.length === 0 && before.shared === 0;
-      const kept = before?.cases.every((found) => moved(found.name)) ?? false;
-      if (!empty && !(kept && (before?.cases.length ?? 0) > 0)) report(path, "the test file was deleted");
+      if (before !== undefined && before.cases.length === 0 && before.shared === 0) continue;
+      const moves = (before?.cases ?? []).map((left) => ({ left, arrived: arrivals.get(left.name)?.shift() }));
+      if (moves.length === 0 || moves.some(({ arrived }) => arrived === undefined)) {
+        report(path, "the test file was deleted");
+        continue;
+      }
+      for (const { left, arrived } of moves) {
+        if (arrived) reportWeaker(left.name, { path, skipped: left.skipped, assertions: left.assertions }, arrived);
+      }
       continue;
     }
     if (!before || !after) continue;
-    const names = (tests: Tests) => tests.cases.map((found) => found.name);
     for (const name of lost(names(before), names(after))) {
-      if (!moved(name)) report(path, `the test "${name}" is gone`, name);
+      const arrived = arrivals.get(name)?.shift();
+      const left = {
+        path,
+        skipped: skips(before, name) > skips(after, name),
+        assertions: assertions(before, name) - assertions(after, name),
+      };
+      if (arrived) reportWeaker(name, left, arrived);
+      else report(path, `the test "${name}" is gone`, name);
     }
     for (const name of new Set(names(after))) {
       if (!names(before).includes(name)) continue;
-      const skippedBefore = sum(before.cases, name, (found) => Number(found.skipped));
-      const had = sum(before.cases, name, (found) => found.assertions);
-      const has = sum(after.cases, name, (found) => found.assertions);
-      if (sum(after.cases, name, (found) => Number(found.skipped)) > skippedBefore) {
+      const had = assertions(before, name);
+      const has = assertions(after, name);
+      if (skips(after, name) > skips(before, name)) {
         report(path, `the test "${name}" is now skipped`, name);
       } else if (has < had) {
         report(path, `the test "${name}" has fewer assertions: ${had} before, ${has} now`, name);
@@ -248,6 +285,11 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
     if (after.shared < before.shared) {
       report(path, `fewer assertions outside its tests: ${before.shared} before, ${after.shared} now`);
     }
+  }
+  // A new file's skipped suites cost nothing, until a test that ran elsewhere moves under one.
+  for (const { path, kind, after } of compared) {
+    if (kind !== "added" || !received.has(path)) continue;
+    for (const skip of new Set(after?.skips ?? [])) report(path, `a new skip: \`${skip}\``);
   }
   return findings;
 }
