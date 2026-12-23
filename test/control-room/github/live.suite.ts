@@ -85,7 +85,11 @@ if (!repository || !token) {
     return {
       room: new GitHubRoom({ client: trusted, namespace }),
       writes: () => writes,
-      trusted: { name: await trusted.viewer(), reply: reply(trusted) },
+      trusted: {
+        name: await trusted.viewer(),
+        reply: reply(trusted),
+        label: (ref: Ref, name: string) => trusted.addLabels(Number(ref), [name]),
+      },
       outsider: outsider && {
         name: await outsider.viewer(),
         room: new GitHubRoom({ client: outsider, namespace }),

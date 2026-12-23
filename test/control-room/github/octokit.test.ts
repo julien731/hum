@@ -263,6 +263,23 @@ describe("the Octokit client", () => {
     expect(await client.hasLabel("hum:needs-you")).toBe(false);
   });
 
+  it("reads an issue's comments, each with the ID that edits it", async () => {
+    const { client, sent } = setup(() => ({
+      body: [
+        { id: 9001, user: { login: "olive" }, body: "Hello" },
+        { id: 9002, user: null, body: null },
+      ],
+    }));
+
+    expect(await client.listComments(9)).toEqual([
+      { id: 9001, author: "olive", body: "Hello" },
+      { id: 9002, author: "", body: "" },
+    ]);
+    expect(sent.map(({ method, path }) => [method, path])).toEqual([
+      ["GET", "/repos/olive/recipe-box/issues/9/comments"],
+    ]);
+  });
+
   it("makes each change with the request GitHub expects", async () => {
     const { client, sent } = setup(({ method }) =>
       method === "POST" ? { status: 201, body: rawIssue(9) } : { body: rawIssue(9) },
@@ -275,6 +292,7 @@ describe("the Octokit client", () => {
     await client.updateIssue(9, { state: "closed", stateReason: "not_planned" });
     await client.updateIssue(9, { title: "New" });
     await client.createComment(9, "Hello");
+    await client.updateComment(9001, "Hello again");
     await client.createLabel({ name: "hum:blocked", color: "d1242f", description: "Hum: blocked" });
     await client.addLabels(9, ["hum:blocked"]);
     await client.removeLabel(9, "hum:blocked");
@@ -290,6 +308,7 @@ describe("the Octokit client", () => {
       ["PATCH", "/issues/9", { state: "closed", state_reason: "not_planned" }],
       ["PATCH", "/issues/9", { title: "New" }],
       ["POST", "/issues/9/comments", { body: "Hello" }],
+      ["PATCH", "/issues/comments/9001", { body: "Hello again" }],
       ["POST", "/labels", { name: "hum:blocked", color: "d1242f", description: "Hum: blocked" }],
       ["POST", "/issues/9/labels", { labels: ["hum:blocked"] }],
       ["DELETE", "/issues/9/labels/hum%3Ablocked", undefined],

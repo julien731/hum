@@ -13,6 +13,7 @@ import {
   type ControlRoom,
   escalationsOf,
   type FeatureContent,
+  holdOf,
   type ItemContent,
   isDiscovered,
   isFeature,
@@ -20,6 +21,7 @@ import {
   LABELS,
   type Ref,
   type RoomRecord,
+  runReportsOf,
   runsOf,
   statusOf,
 } from "../../src/control-room/contract.js";
@@ -35,13 +37,13 @@ import { repoRoot } from "../helpers.js";
 export interface Person {
   name: string;
   reply(ref: Ref, body: string): Promise<void>;
+  /** Applies a label by hand. Leave it out where this person can't label: the cases that need it are skipped. */
+  label?(ref: Ref, name: string): Promise<void>;
 }
 
 export interface Outsider extends Person {
   /** The adapter acting as the outsider, to open records that claim to be Hum's. */
   room: ControlRoom;
-  /** Applies a label by hand. Leave it out where outsiders can't label: that case is then skipped. */
-  label?(ref: Ref, name: string): Promise<void>;
 }
 
 export interface ContractHarness {
@@ -181,6 +183,7 @@ export function controlRoomContract(name: string, factory: () => ContractHarness
           expect(after.createdBy).toBe(before.createdBy);
           expect(labelNames(after)).toEqual([LABELS.inProgress]);
           expect(after.comments).toEqual([{ kind: "reply", by: harness.trusted.name, body: "Looks right to me." }]);
+          expect(after.verified).toEqual([]);
         }),
       );
 
@@ -242,7 +245,14 @@ export function controlRoomContract(name: string, factory: () => ContractHarness
           const asked = itemRecord(await readTrusted(harness.room), "SL-2");
           expect(labelNames(asked)).toEqual([LABELS.needsYou]);
           expect(escalationsOf(asked)).toEqual([
-            { id: "e1", question: "Do ticked items stay on the list?", by: createdBy, answers: [] },
+            {
+              ref: expect.any(String),
+              id: "e1",
+              question: "Do ticked items stay on the list?",
+              by: createdBy,
+              answers: [],
+              closed: false,
+            },
           ]);
 
           await harness.trusted.reply(ref, "Yes, crossed out, until the list is cleared.");
@@ -254,11 +264,61 @@ export function controlRoomContract(name: string, factory: () => ContractHarness
       );
 
       it(
+        "closes a question once it is answered, and keeps it and its answer",
+        withRoom(async (harness) => {
+          const { state } = await synced(harness);
+          const { ref } = itemRecord(state, "SL-2");
+          const read = async () => itemRecord(await readTrusted(harness.room), "SL-2");
+          await harness.room.postEscalation(ref, { id: "e1", question: "Do ticked items stay on the list?" });
+          await harness.trusted.reply(ref, "Yes, crossed out.");
+          const [asked] = escalationsOf(await read());
+          if (!asked) throw new Error("The question was not read back");
+
+          await harness.room.closeEscalation(ref, asked.ref);
+
+          const closed = await read();
+          expect(labelNames(closed)).toEqual([]);
+          expect(escalationsOf(closed)).toEqual([
+            { ...asked, closed: true, answers: [{ by: harness.trusted.name, body: "Yes, crossed out." }] },
+          ]);
+
+          // Closing it again changes nothing, and a later question brings the label back.
+          await harness.room.closeEscalation(ref, asked.ref);
+          await harness.room.postEscalation(ref, { id: "e2", question: "And cleared lists?" });
+          const again = await read();
+          expect(labelNames(again)).toEqual([LABELS.needsYou]);
+          expect(escalationsOf(again).map((escalation) => [escalation.id, escalation.closed])).toEqual([
+            ["e1", true],
+            ["e2", false],
+          ]);
+        }),
+      );
+
+      it(
+        "refuses to close a question that isn't on the record",
+        withRoom(async (harness) => {
+          const { state } = await synced(harness);
+          const first = itemRecord(state, "SL-1");
+          const second = itemRecord(state, "SL-2");
+          await harness.room.postEscalation(second.ref, { id: "e1", question: "Do ticked items stay on the list?" });
+          const [asked] = escalationsOf(itemRecord(await readTrusted(harness.room), "SL-2"));
+          if (!asked) throw new Error("The question was not read back");
+
+          await expect(harness.room.closeEscalation(first.ref, asked.ref)).rejects.toThrow();
+          await expect(harness.room.closeEscalation(second.ref, "no-such-comment")).rejects.toThrow();
+          expect(labelNames(itemRecord(await readTrusted(harness.room), "SL-2"))).toEqual([LABELS.needsYou]);
+        }),
+      );
+
+      it(
         "posts a run report on the feature, and the last report of a run counts",
         withRoom(async (harness) => {
           const { state } = await synced(harness);
           const { ref } = featureRecord(state);
-          const finished = RunRecordSchema.parse(record("run.json"));
+          const finished = RunRecordSchema.parse({
+            ...(record("run.json") as object),
+            endedAt: "2026-12-01T11:00:00Z",
+          });
           const { endedAt: _, ...started } = finished;
 
           await harness.room.postRunReport(ref, started);
@@ -272,17 +332,136 @@ export function controlRoomContract(name: string, factory: () => ContractHarness
       );
 
       it(
-        "files discovered work with the hum:discovered label",
+        "replaces a run's report as the run moves on, and never adds a second one",
         withRoom(async (harness) => {
-          const work = DiscoveredWorkSchema.parse(record("discovered-work.json"));
-          const ref = await harness.room.fileDiscoveredWork(work);
+          const { state } = await synced(harness);
+          const { ref } = featureRecord(state);
+          const finished = RunRecordSchema.parse({
+            ...(record("run.json") as object),
+            endedAt: "2026-12-01T11:00:00Z",
+          });
+          const { endedAt: _, ...started } = finished;
+          const other = RunRecordSchema.parse({
+            id: "SL-3-20261201T120000Z",
+            plan: started.plan,
+            startedAt: "2026-12-01T12:00:00Z",
+            items: [{ item: "SL-3", startedAt: "2026-12-01T12:00:00Z" }],
+          });
+          const reports = async () => runReportsOf((await readTrusted(harness.room)).records);
 
-          const filed = (await readTrusted(harness.room)).records.filter(isDiscovered);
-          expect(filed.map((r) => r.ref)).toEqual([ref]);
-          expect(filed[0]?.content.work).toEqual(work);
-          expect(filed[0]?.labels).toEqual([{ name: LABELS.discovered, by: filed[0]?.createdBy }]);
+          await harness.room.postRunReport(ref, started);
+          await harness.room.postRunReport(ref, other);
+          const [first, second] = await reports();
+          if (!first || !second) throw new Error("The reports were not read back");
+          expect(first).toEqual({ ref: expect.any(String), feature: ref, run: started });
+          expect(second.ref).not.toBe(first.ref);
+
+          await harness.room.postRunReport(ref, finished, first.ref);
+
+          const after = await readTrusted(harness.room);
+          expect(featureRecord(after).comments).toHaveLength(2);
+          expect(runReportsOf(after.records)).toEqual([{ ...first, run: finished }, second]);
+
+          // A report only takes the place of an earlier report of the same run.
+          await expect(harness.room.postRunReport(ref, finished, second.ref)).rejects.toThrow();
+          await expect(harness.room.postRunReport(ref, finished, "no-such-comment")).rejects.toThrow();
+          expect(await reports()).toEqual([{ ...first, run: finished }, second]);
         }),
       );
+
+      it(
+        "marks acceptance criteria as verified, and keeps them through a sync",
+        withRoom(async (harness) => {
+          const { spec, plan, state } = await synced(harness);
+          const { ref } = itemRecord(state, "SL-1");
+          const read = async () => itemRecord(await readTrusted(harness.room), "SL-1");
+          expect((await read()).verified).toEqual([]);
+
+          await harness.room.markVerified(ref, ["AC-2"]);
+          expect((await read()).verified).toEqual(["AC-2"]);
+          await harness.room.markVerified(ref, ["AC-1"]);
+          expect((await read()).verified).toEqual(["AC-1", "AC-2"]);
+          await expect(harness.room.markVerified(ref, ["AC-9"])).rejects.toThrow();
+
+          const before = harness.writes();
+          expect((await syncPlan(harness.room, { spec, plan })).changes).toEqual([]);
+          expect(harness.writes()).toBe(before);
+
+          // A change to the plan rewrites the record, and what was verified stays.
+          const changed: Plan = {
+            ...plan,
+            items: plan.items.map((item) =>
+              item.id === "SL-1" ? { ...item, title: "Build a list from chosen recipes" } : item,
+            ),
+          };
+          await syncPlan(harness.room, { spec, plan: changed });
+          const after = await read();
+          expect(after.content.title).toBe("Build a list from chosen recipes");
+          expect(after.verified).toEqual(["AC-1", "AC-2"]);
+        }),
+      );
+
+      it(
+        "reads a hold with who set it",
+        withRoom(async (harness, context) => {
+          const { trusted } = harness;
+          if (!trusted.label) return context.skip();
+          const { spec, plan, state } = await synced(harness);
+          const { ref } = itemRecord(state, "SL-3");
+          expect(holdOf(itemRecord(state, "SL-3"))).toBeUndefined();
+
+          await trusted.label(ref, LABELS.hold);
+
+          const held = itemRecord(await readTrusted(harness.room), "SL-3");
+          expect(holdOf(held)).toEqual({ by: trusted.name });
+          // A hold is a person's, so neither a status nor a sync takes it away.
+          await harness.room.setStatus(ref, { status: "in-progress" });
+          await syncPlan(harness.room, { spec, plan });
+          const after = itemRecord(await readTrusted(harness.room), "SL-3");
+          expect(holdOf(after)).toEqual({ by: trusted.name });
+          expect(statusOf(after)).toMatchObject({ status: "in-progress" });
+        }),
+      );
+
+      const reports: Array<[string, unknown, string[]]> = [
+        ["a follow-up", record("discovered-work.json"), [LABELS.discovered]],
+        [
+          "a problem with Hum",
+          {
+            kind: "problem",
+            title: "The brief leaves out the spike's question",
+            description: "`hum item start SL-3` printed the criteria and not what the spike must answer.",
+            filedBy: "olive",
+          },
+          [LABELS.discovered, LABELS.problem],
+        ],
+        [
+          "a defect in an accepted item",
+          {
+            kind: "defect",
+            title: "Quantities in cups and millilitres are added together",
+            description: "A list built from two recipes shows 3 for 1 cup and 2 ml.",
+            defectIn: "SL-1",
+            foundIn: "SL-2",
+            filedBy: "SL-2-20261201T094100Z",
+          },
+          [LABELS.discovered, LABELS.defect],
+        ],
+      ];
+      for (const [what, report, labels] of reports) {
+        it(
+          `files ${what} as a record of its own, with its labels`,
+          withRoom(async (harness) => {
+            const work = DiscoveredWorkSchema.parse(report);
+            const ref = await harness.room.fileDiscoveredWork(work);
+
+            const filed = (await readTrusted(harness.room)).records.filter(isDiscovered);
+            expect(filed.map((r) => r.ref)).toEqual([ref]);
+            expect(filed[0]?.content.work).toEqual(work);
+            expect(filed[0]?.labels).toEqual(labels.map((name) => ({ name, by: filed[0]?.createdBy })));
+          }),
+        );
+      }
     });
 
     describe("sync", () => {
@@ -554,6 +733,36 @@ export function controlRoomContract(name: string, factory: () => ContractHarness
           const after = await read();
           expect(after.labels).toEqual([{ name: LABELS.needsYou, by: createdBy }]);
           expect(escalationsOf(after).map((escalation) => escalation.id)).toEqual(["e1"]);
+        }),
+      );
+
+      it(
+        "lets no outsider close a question, replace a run's report or mark a criterion verified",
+        withRoom(async (harness, context) => {
+          const { outsider } = harness;
+          if (!outsider) return context.skip();
+          const { state } = await synced(harness);
+          const item = itemRecord(state, "SL-2");
+          const feature = featureRecord(state);
+          const started = RunRecordSchema.parse(record("run.json"));
+          await harness.room.postEscalation(item.ref, { id: "e1", question: "Do ticked items stay on the list?" });
+          await harness.room.postRunReport(feature.ref, started);
+          const before = await readTrusted(harness.room);
+          const [asked] = escalationsOf(itemRecord(before, "SL-2"));
+          const [report] = runReportsOf(before.records);
+          if (!asked || !report) throw new Error("The question and the report were not read back");
+
+          await expect(outsider.room.closeEscalation(item.ref, asked.ref)).rejects.toThrow();
+          await expect(
+            outsider.room.postRunReport(feature.ref, { ...started, endedAt: "2026-12-01T11:00:00Z" }, report.ref),
+          ).rejects.toThrow();
+          await expect(outsider.room.markVerified(item.ref, ["AC-1"])).rejects.toThrow();
+
+          const after = await readTrusted(harness.room);
+          expect(escalationsOf(itemRecord(after, "SL-2"))).toEqual([asked]);
+          expect(labelNames(itemRecord(after, "SL-2"))).toEqual([LABELS.needsYou]);
+          expect(itemRecord(after, "SL-2").verified).toEqual([]);
+          expect(runReportsOf(after.records)).toEqual([report]);
         }),
       );
 

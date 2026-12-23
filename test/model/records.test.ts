@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DiscoveredWorkSchema, isRunActive, RunRecordSchema } from "../../src/model/records.js";
+import { DiscoveredWorkSchema, isRunActive, RunRecordSchema, spendOf } from "../../src/model/records.js";
 import { repoRoot } from "../helpers.js";
 
 const fixture = (name: string): unknown =>
@@ -12,10 +12,12 @@ const run = {
   plan: "shopping-list",
   startedAt: "2026-12-01T09:00:00Z",
   items: [
-    { item: "SL-1", outcome: "built", reviewCycles: 1, costUsd: 0.42, pullRequest: 12 },
+    { item: "SL-1", outcome: "built", reviewCycles: 1, pullRequest: 12 },
     { item: "SL-2", startedAt: "2026-12-01T09:30:00+01:00" },
   ],
 };
+
+const step = { step: "build", role: "strong-reasoning", startedAt: "2026-12-01T09:00:00Z" };
 
 describe("run records", () => {
   it("accepts the fixture", () => {
@@ -24,8 +26,13 @@ describe("run records", () => {
 
   it("accepts a run in progress and fills in defaults", () => {
     const parsed = RunRecordSchema.parse(run);
-    expect(parsed.items[1]?.reviewCycles).toBe(0);
-    expect(parsed.items[1]?.models).toEqual([]);
+    expect(parsed.items[1]).toMatchObject({
+      localFixRounds: 0,
+      ciFixRounds: 0,
+      reviewCycles: 0,
+      steps: [],
+      blocks: [],
+    });
     expect(isRunActive(parsed, "SL-2")).toBe(true);
     expect(isRunActive(parsed, "SL-1")).toBe(false);
     expect(isRunActive(parsed, "SL-3")).toBe(false);
@@ -42,17 +49,82 @@ describe("run records", () => {
     ],
     ["a bad item ID", { ...run, items: [{ item: "sl-1" }] }, "expected an item ID such as M1-2"],
     ["a date without a time zone", { ...run, startedAt: "2026-12-01 09:00" }, "expected an ISO 8601 date and time"],
-    ["a negative cost", { ...run, costUsd: -1 }, "Too small"],
+    ["a negative cost", { ...run, items: [{ item: "SL-1", steps: [{ ...step, costUsd: -1 }] }] }, "Too small"],
     ["an unknown field", { ...run, owner: "x" }, "Unrecognized key"],
     [
-      "a model for an unknown role",
-      { ...run, items: [{ item: "SL-1", models: [{ step: "build", role: "smart", tool: "codex", model: "m" }] }] },
+      "a step for an unknown role",
+      { ...run, items: [{ item: "SL-1", steps: [{ ...step, role: "smart" }] }] },
       "Invalid option",
+    ],
+    [
+      "a step in an unknown tool",
+      { ...run, items: [{ item: "SL-1", steps: [{ ...step, tool: "vim" }] }] },
+      "Invalid option",
+    ],
+    [
+      "a step that never started",
+      { ...run, items: [{ item: "SL-1", steps: [{ step: "build", role: "fast-cheap" }] }] },
+      "expected an ISO 8601 date and time",
+    ],
+    [
+      "tokens that aren't whole numbers",
+      { ...run, items: [{ item: "SL-1", steps: [{ ...step, tokens: { input: 1.5, output: 2 } }] }] },
+      "expected int",
+    ],
+    [
+      "a block on a limit Hum doesn't have",
+      { ...run, items: [{ item: "SL-1", blocks: [{ from: "2026-12-01T09:00:00Z", reason: "x", limit: "patience" }] }] },
+      "Invalid option",
+    ],
+    [
+      "an earlier block left open",
+      {
+        ...run,
+        items: [
+          {
+            item: "SL-1",
+            blocks: [
+              { from: "2026-12-01T09:00:00Z", reason: "First." },
+              { from: "2026-12-01T10:00:00Z", reason: "Second." },
+            ],
+          },
+        ],
+      },
+      "only an item's last block can be open",
     ],
   ])("refuses %s", (_, record, message) => {
     const result = RunRecordSchema.safeParse(record);
     expect(result.success).toBe(false);
     expect(result.error?.issues.map((issue) => issue.message).join("; ")).toContain(message);
+  });
+});
+
+describe("what a run's steps hold", () => {
+  it("keeps the times, the pairing, the tokens and the cost of a step", () => {
+    const full = {
+      ...step,
+      tool: "opencode",
+      model: "openrouter/z-ai/glm-5.3-flash",
+      endedAt: "2026-12-01T09:20:00Z",
+      tokens: { input: 1364, output: 131, reasoning: 162, cacheRead: 1152, cacheWrite: 0 },
+      costUsd: 0.00038566,
+    };
+    const parsed = RunRecordSchema.parse({ ...run, items: [{ item: "SL-1", steps: [full, step] }] });
+    expect(parsed.items[0]?.steps).toEqual([full, step]);
+  });
+
+  it("adds up the cost the tools reported, and says nothing when none did", () => {
+    const priced = (costs: Array<number | undefined>) =>
+      RunRecordSchema.parse({
+        ...run,
+        items: [{ item: "SL-1", steps: costs.map((costUsd) => (costUsd === undefined ? step : { ...step, costUsd })) }],
+      }).items[0];
+    const some = priced([1.5, undefined, 0.25]);
+    const none = priced([undefined, undefined]);
+    const free = priced([0]);
+    expect(some && spendOf(some)).toBe(1.75);
+    expect(none && spendOf(none)).toBeUndefined();
+    expect(free && spendOf(free)).toBe(0);
   });
 });
 
@@ -63,8 +135,17 @@ describe("discovered work", () => {
     expect(DiscoveredWorkSchema.safeParse(fixture("discovered-work.json")).error).toBeUndefined();
   });
 
-  it("starts as a candidate", () => {
-    expect(DiscoveredWorkSchema.parse(work).status).toBe("candidate");
+  it("starts as a candidate, and is a follow-up unless it says otherwise", () => {
+    expect(DiscoveredWorkSchema.parse(work)).toMatchObject({ status: "candidate", kind: "follow-up" });
+  });
+
+  it("names the accepted item a defect is in, and only for a defect", () => {
+    const { foundIn: _, ...found } = work;
+    expect(DiscoveredWorkSchema.safeParse({ ...found, kind: "defect", defectIn: "SL-1" }).success).toBe(true);
+    expect(DiscoveredWorkSchema.safeParse({ ...work, kind: "defect" }).success).toBe(false);
+    expect(DiscoveredWorkSchema.safeParse({ ...work, kind: "problem", defectIn: "SL-1" }).success).toBe(false);
+    expect(DiscoveredWorkSchema.safeParse({ ...found, kind: "problem" }).success).toBe(true);
+    expect(DiscoveredWorkSchema.safeParse({ ...work, kind: "bug" }).success).toBe(false);
   });
 
   it("records the item it became, and only when planned", () => {

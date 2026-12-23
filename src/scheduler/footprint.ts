@@ -26,6 +26,13 @@ function clean(path: string): string {
 /** Whether `outer` is `inner`, or a folder that holds it. */
 const holds = (outer: string, inner: string) => outer === "" || outer === inner || inner.startsWith(`${outer}/`);
 
+/** The rules on a file that one of the paths is, holds or is inside. With no path, nothing says which apply, so all do. */
+export function rulesTouching(footprint: Footprint, rules: readonly SharedFileRule[]): SharedFileRule[] {
+  if (footprint.paths.length === 0) return [...rules];
+  const paths = footprint.paths.map(clean);
+  return rules.filter((rule) => paths.some((path) => holds(clean(rule.path), path) || holds(path, clean(rule.path))));
+}
+
 /**
  * Paths are compared when both footprints list some, areas otherwise. Two paths overlap when one is,
  * or holds, the other; what they share is then the narrower of the two. An `add-only` rule lets them

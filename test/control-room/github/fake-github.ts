@@ -6,6 +6,7 @@
 // - anyone can open an issue, comment, and edit or close an issue they opened;
 // - labels, assignees, sub-issues, blockers and closing someone else's issue take the triage role;
 // - editing someone else's issue, and creating a label in the repository, take write access;
+// - editing someone else's comment takes write access;
 // - only people with write access may ask what someone's permission is;
 // - putting a label on an issue that already has it does nothing, and leaves no event.
 
@@ -71,6 +72,7 @@ export class FakeGitHub {
   private readonly files = new Map<string, PublishedDocument>();
   private readonly pulls: StoredPull[] = [];
   private minutes = 0;
+  private commentIds = 9000;
 
   constructor(options: FakeGitHubOptions = {}) {
     this.repository = options.repository ?? "olive/recipe-box";
@@ -271,8 +273,15 @@ export class FakeGitHub {
 
       createComment: write("createComment", (number, body) => {
         const issue = this.issue(number);
-        issue.thread.push({ author: login, body });
+        issue.thread.push({ id: ++this.commentIds, author: login, body });
         issue.comments++;
+      }),
+
+      updateComment: write("updateComment", (id, body) => {
+        const comment = this.issues.flatMap((issue) => issue.thread).find((candidate) => candidate.id === id);
+        if (!comment) throw new GitHubError(404, "GitHub answered 404: Not Found");
+        if (!sameName(comment.author, login)) need("write", "edit someone else's comment");
+        comment.body = body;
       }),
 
       hasLabel: read("hasLabel", (name) => this.labels.some((label) => sameName(label.name, name))),

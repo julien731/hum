@@ -13,7 +13,11 @@ function harness(outsider: "mallory" | "tess"): ContractHarness {
   return {
     room: new GitHubRoom({ client: github.as("olive") }),
     writes: () => github.writes,
-    trusted: { name: "colin", reply: reply("colin") },
+    trusted: {
+      name: "colin",
+      reply: reply("colin"),
+      label: (ref: Ref, name: string) => github.as("colin").addLabels(Number(ref), [name]),
+    },
     outsider: {
       name: outsider,
       room: new GitHubRoom({ client: github.as(outsider) }),

@@ -15,6 +15,8 @@ export interface ApprovedPlan {
   feature: string;
   spec: Spec;
   plan: Plan;
+  /** The plan's text as it passed the check. The file itself changes when the checkout moves to another branch. */
+  planText: string;
 }
 
 export interface LeftOutPlan {
@@ -71,7 +73,7 @@ export async function readApprovedPlans(
       (await refusal({ file: specFile, text: specText, status: spec.status })) ??
       (await refusal({ file, text: planText, status: plan.status }));
     if (refused !== undefined) leftOut.push({ feature, reason: refused });
-    else approved.push({ feature, spec, plan });
+    else approved.push({ feature, spec, plan, planText });
   }
   return { approved, leftOut };
 }

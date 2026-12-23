@@ -11,8 +11,8 @@
 import { z } from "zod";
 import { scanFences } from "../../formats/markdown.js";
 import { FEATURE_NAME, ITEM_TYPES } from "../../model/documents.js";
-import { DiscoveredWorkSchema, type RunRecord, RunRecordSchema } from "../../model/records.js";
-import type { Comment, Criterion, Escalation } from "../contract.js";
+import { DiscoveredWorkSchema, type RunRecord, RunRecordSchema, spendOf } from "../../model/records.js";
+import type { Comment, Criterion, Escalation, Ref } from "../contract.js";
 
 const shared = {
   /** Keeps a set of records apart from the others in the same repository. See `GitHubRoomOptions`. */
@@ -134,10 +134,12 @@ function visible(marker: Marker, criteria: readonly Criterion[], ticked: readonl
   }
   if (marker.record === "discovered") {
     const { work } = marker;
+    const what = { "follow-up": "", problem: "A problem with Hum itself. ", defect: `A defect in ${work.defectIn}. ` };
+    const found = work.foundIn === undefined ? "Filed" : `Found while working on ${work.foundIn} and filed`;
     return [
       work.description,
       "",
-      `_Found while working on ${work.foundIn} and filed by \`${work.filedBy}\`. It isn't planned work: it becomes an item only when a plan adds it through a pull request._`,
+      `_${what[work.kind]}${found} by \`${work.filedBy}\`. It isn't planned work: it becomes an item only when a plan adds it through a pull request._`,
     ];
   }
   const lines: string[] = [];
@@ -196,8 +198,9 @@ export function noticeComment(body: string): string {
   return `<!-- hum:notice -->\n${body}`;
 }
 
-export function escalationComment(escalation: Escalation): string {
-  return `<!-- hum:escalation ${commentJson({ id: escalation.id })} -->\n${escalation.question}`;
+export function escalationComment(escalation: Escalation, closed = false): string {
+  const marker = { id: escalation.id, ...(closed ? { closed } : {}) };
+  return `<!-- hum:escalation ${commentJson(marker)} -->\n${escalation.question}`;
 }
 
 const money = (amount: number | undefined) => (amount === undefined ? "" : `$${amount.toFixed(2)}`);
@@ -210,19 +213,35 @@ const cell = (text: string) =>
 
 function runSummary(run: RunRecord): string {
   const state = run.endedAt === undefined ? `started ${run.startedAt}` : `ran from ${run.startedAt} to ${run.endedAt}`;
-  const cost = run.costUsd === undefined ? "" : `, ${money(run.costUsd)}`;
   const rows = run.items.map((item) => {
     const outcome =
       item.outcome === "blocked" ? `blocked: ${item.blockedReason ?? ""}` : (item.outcome ?? "not finished");
     const pullRequest = item.pullRequest === undefined ? "" : `#${item.pullRequest}`;
-    return `| ${[item.item, cell(outcome), String(item.reviewCycles), money(item.costUsd), pullRequest].join(" | ")} |`;
+    const rounds = `${item.localFixRounds} local, ${item.ciFixRounds} CI`;
+    const cells = [item.item, cell(outcome), rounds, String(item.reviewCycles), money(spendOf(item)), pullRequest];
+    return `| ${cells.join(" | ")} |`;
   });
+  const steps = run.items.flatMap((item) =>
+    item.steps.map((step) => {
+      const who = [step.role, step.tool ?? "no agent tool", step.model ?? "model not reported"].map(cell);
+      const cells = [item.item, cell(step.step), ...who, step.startedAt, step.endedAt ?? "", money(step.costUsd)];
+      return `| ${cells.join(" | ")} |`;
+    }),
+  );
   return [
-    `**Run \`${run.id}\`** ${state}${cost}.`,
+    `**Run \`${run.id}\`** ${state}.`,
     "",
-    "| Item | Outcome | Review cycles | Cost | Pull request |",
-    "|---|---|---|---|---|",
+    "| Item | Outcome | Fix rounds | Review cycles | Cost | Pull request |",
+    "|---|---|---|---|---|---|",
     ...rows,
+    ...(steps.length === 0
+      ? []
+      : [
+          "",
+          "| Item | Step | Role | Tool | Model | Started | Ended | Cost |",
+          "|---|---|---|---|---|---|---|---|",
+          ...steps,
+        ]),
   ].join("\n");
 }
 
@@ -235,7 +254,7 @@ export function runReportComment(run: RunRecord): string {
  * trust filter then keeps or drops it by its author, like any comment. Anything else, including a
  * marker Hum can't read, is a reply.
  */
-export function readComment(by: string, text: string): Comment {
+export function readComment(by: string, text: string, ref: Ref): Comment {
   const body = text.replace(/\r\n/g, "\n");
   const match = COMMENT.exec(body);
   const kind = match?.[1];
@@ -245,10 +264,10 @@ export function readComment(by: string, text: string): Comment {
     try {
       const json: unknown = JSON.parse(match?.[2] ?? "");
       if (kind === "escalation") {
-        const { id } = z.object({ id: z.string().min(1) }).parse(json);
-        return { kind, by, id, body: rest };
+        const { id, closed } = z.object({ id: z.string().min(1), closed: z.boolean().default(false) }).parse(json);
+        return { kind, ref, by, id, body: rest, closed };
       }
-      return { kind, by, run: RunRecordSchema.parse(json) };
+      return { kind, ref, by, run: RunRecordSchema.parse(json) };
     } catch {
       // Not one of Hum's after all.
     }

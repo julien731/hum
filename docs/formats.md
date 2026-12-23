@@ -8,7 +8,7 @@ Hum keeps a feature's spec and plan as Markdown files in your repository, next t
 | [Plan](#plan) | `hum/specs/<feature>/plan.md` | People, with an agent's help |
 | [Project configuration](#project-configuration) | `hum/config.yaml` | People |
 | [Run record](#run-record) | The control room | Hum |
-| [Discovered work](#discovered-work) | The control room | Hum's agents |
+| [Reports](#reports) | The control room | Hum's agents, and people |
 | [Evidence](#evidence) | Each pull request's description | Hum, then people |
 
 Run `hum validate` to check the files in `hum/`, or `hum validate <path>` for one file or folder. It lists every problem with its file and line, and exits with code 1 if there is any.
@@ -133,7 +133,7 @@ footprint:
 | `ready` | Every dependency is accepted: its pull request is merged |
 | `running` | A run record shows the item in progress, or its pull request is a draft |
 | `in-review` | The item's pull request is marked ready for review |
-| `blocked` | The control room records a reason (stored there) |
+| `blocked` | The control room records a reason (stored there): a question the item's run asked, a [limit](#limits) it reached, or a block a person set by hand |
 | `accepted` | The item's pull request is merged |
 
 Only `approved` and `blocked` are stored; Hum works out the others from facts that git, GitHub and the run records already hold. An item moves `draft → approved → ready → running → in-review → accepted`. It can become `blocked` from `ready`, `running` or `in-review`, and goes back to one of them once unblocked. An approved item returns to `draft` if its plan does.
@@ -152,6 +152,7 @@ A spec or plan counts as approved only when `status: approved` reached the defau
 - `trust.allow`: people trusted on top of the repository owner and the collaborators with write access.
 - `roles`: the model each agent tool uses for a role. Skills name the kind of model they need, never a model, so a project can change models in one place. The roles are `strong-reasoning`, `fast-cheap` and `different-family`; the tools are `claude-code`, `codex` and `opencode`. A step fails with a clear message when its role has no model for the tool it runs in.
 - `evidence.ai_disclosure`: whether pull requests include the [AI disclosure](#evidence). It's on unless set to `false`. Run records name the models either way.
+- `limits`: how far one item's run may go before it stops and asks a person. See [Limits](#limits).
 
 <!-- example: test/fixtures/valid/hum/config.yaml -->
 ```yaml
@@ -168,6 +169,10 @@ roles:
   fast-cheap:
     claude-code: haiku
     codex: gpt-5.5-mini
+limits:
+  review_cycles: 2
+  hours: 4
+  spend_usd: 20
 ```
 
 A skill declares its role in its frontmatter:
@@ -177,42 +182,117 @@ metadata:
   hum-role: strong-reasoning
 ```
 
+### Limits
+
+An item's run stops by itself rather than going round in circles. Each limit is per item, and each has a default:
+
+| Setting | What it limits | Default |
+|---|---|---|
+| `limits.local_fix_rounds` | How many times the project's checks may fail again after a fix | 2 |
+| `limits.ci_fix_rounds` | How many times CI may fail again after a fix | 2 |
+| `limits.review_cycles` | How many times review may send the item back for fixes | 3 |
+| `limits.hours` | Run time, not counting the time the item spent blocked | 6 |
+| `limits.spend_usd` | What the agent tools report spending, in US dollars | No limit |
+
+When an item reaches a limit, the step that would pass it is refused, the item is recorded as blocked with the limit as the reason, and a question is posted on its record. Once someone the project trusts answers, `hum item start <ID>` shows the answer and the run goes on with that limit granted once more. See [an item's run](item.md).
+
+Hum never estimates a cost: spending is what the tools report, and a tool that reports none counts for nothing. So `limits.spend_usd` only stops a run in a tool that reports its cost.
+
 ## Run record
 
-A run builds a plan's items in dependency order. Hum stores one record per run in the control room, as JSON. A run without `endedAt` is still going. Each item has an `outcome` once it's done: `built`, `blocked` (with a `blockedReason`), `failed` or `skipped`. `reviewCycles` counts how many times review sent the item back for fixes. `models` says which role, tool and model did each step, so results can be compared across models.
+A run is the building of one work item, opened by `hum item start`. Hum stores one record per run in the control room, as JSON, and rewrites that one record as the run moves on. A run without `endedAt` is still going.
+
+For the item it builds, the record holds:
+
+- `outcome`, once there is one: `built`, `blocked` (with a `blockedReason`), `failed` or `skipped`. A blocked item goes on once a trusted person has answered, and the outcome is then cleared.
+- `localFixRounds`, `ciFixRounds` and `reviewCycles`: what the item has used of its [limits](#limits).
+- `pullRequest`: the number of its pull request, once it has one.
+- `steps`: each stretch of work by one agent tool and model, such as building, a review cycle or a QA pass. A step has its name, the `role` it asked for, its `startedAt` and `endedAt`, and the `tool` and `model` that did it. `model` is left out when the tool's hooks didn't report it, and `tool` when the step ran outside an agent tool. `tokens` and `costUsd` are there only when the tool reported them, exactly as it did. Steps are kept whether or not pull requests show the AI disclosure, so results can be compared across models.
+- `blocks`: each time the item waited on a person, with `from`, `to` once the wait is over, the `reason`, and the `limit` that was reached when that is why: `local-fix-rounds`, `ci-fix-rounds`, `review-cycles`, `time` or `spending`. Time spent blocked doesn't count against `limits.hours`.
 
 <!-- example: test/fixtures/records/run.json -->
 ```json
+{
+  "id": "SL-2-20261201T094100Z",
+  "plan": "shopping-list",
+  "startedAt": "2026-12-01T09:41:00Z",
+  "items": [
     {
       "item": "SL-2",
       "outcome": "blocked",
       "startedAt": "2026-12-01T09:41:00Z",
-      "endedAt": "2026-12-01T10:12:00Z",
-      "reviewCycles": 0,
-      "costUsd": 1.13,
-      "blockedReason": "The list screen has no design for ticked items.",
-      "models": [
+      "localFixRounds": 2,
+      "ciFixRounds": 0,
+      "reviewCycles": 1,
+      "pullRequest": 14,
+      "blockedReason": "It reached its limit of 2 local fix rounds.",
+      "steps": [
         {
           "step": "build",
           "role": "strong-reasoning",
           "tool": "claude-code",
-          "model": "opus"
+          "model": "claude-opus-5-5",
+          "startedAt": "2026-12-01T09:41:00Z",
+          "endedAt": "2026-12-01T10:02:00Z"
+        },
+        {
+          "step": "review",
+          "role": "different-family",
+          "tool": "codex",
+          "model": "gpt-5.5",
+          "startedAt": "2026-12-01T10:02:00Z",
+          "endedAt": "2026-12-01T10:06:00Z",
+          "tokens": {
+            "input": 38790,
+            "output": 1139,
+            "cacheRead": 25744
+          }
+        },
+        {
+          "step": "build",
+          "role": "strong-reasoning",
+          "tool": "opencode",
+          "startedAt": "2026-12-01T10:06:00Z",
+          "endedAt": "2026-12-01T10:12:00Z",
+          "tokens": {
+            "input": 1364,
+            "output": 131
+          },
+          "costUsd": 0.31
+        }
+      ],
+      "blocks": [
+        {
+          "from": "2026-12-01T10:12:00Z",
+          "reason": "It reached its limit of 2 local fix rounds.",
+          "limit": "local-fix-rounds"
         }
       ]
     }
+  ]
+}
 ```
 
-## Discovered work
+## Reports
 
-When an agent finds work outside its own item, such as a bug that was already there, it files it in the control room as a `candidate`. It only becomes planned work through a pull request on a plan; the record then says which item it became (`status: planned`, `plannedAs`). A person can also mark it `dismissed`.
+`hum report` files what an agent, or a person, comes across outside an item's own work. Each report is a record of its own in the control room, and has a `kind`:
+
+| Kind | What it is |
+|---|---|
+| `follow-up` | Work outside the item, such as a bug that was already there or a case the plan missed |
+| `problem` | A problem with Hum itself, such as a command that fails or guidance that turned out wrong |
+| `defect` | A defect in an item that was already accepted. `defectIn` names that item |
+
+`foundIn` is the item whose work uncovered it, when there was one, and `filedBy` the run that filed it, or the account when no run did. A report starts as a `candidate`. It only becomes planned work through a pull request on a plan; the record then says which item it became (`status: planned`, `plannedAs`). A person can also mark it `dismissed`.
 
 <!-- example: test/fixtures/records/discovered-work.json -->
 ```json
 {
+  "kind": "follow-up",
   "title": "Clearing an empty list shows an error",
   "description": "Found while building SL-2: clearing a list with no ticked items returns a 500.",
   "foundIn": "SL-2",
-  "filedBy": "2026-12-01-shopping-list",
+  "filedBy": "SL-2-20261201T094100Z",
   "status": "candidate"
 }
 ```

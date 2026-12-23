@@ -4,6 +4,7 @@ import { MemoryRoom } from "../../src/control-room/memory/room.js";
 import { syncPlan } from "../../src/control-room/sync.js";
 import type { SharedFileRule, Spec, WorkItem } from "../../src/model/documents.js";
 import { ITEM_STATES } from "../../src/model/lifecycle.js";
+import { RunRecordSchema } from "../../src/model/records.js";
 import { type Feature, type ItemPullRequest, type Schedule, schedule } from "../../src/scheduler/schedule.js";
 import { readTrusted } from "../../src/trust/trust.js";
 
@@ -315,12 +316,15 @@ describe("the scheduler", () => {
       pull("L-1", "merged");
       pull("L-2", "ready");
       pull("L-3", "draft");
-      await room.postRunReport(await record("lists"), {
-        id: "run-1",
-        plan: "lists",
-        startedAt: "2026-01-05T09:00:00Z",
-        items: [{ item: "L-4", startedAt: "2026-01-05T09:00:00Z", reviewCycles: 0, models: [] }],
-      });
+      await room.postRunReport(
+        await record("lists"),
+        RunRecordSchema.parse({
+          id: "run-1",
+          plan: "lists",
+          startedAt: "2026-01-05T09:00:00Z",
+          items: [{ item: "L-4", startedAt: "2026-01-05T09:00:00Z" }],
+        }),
+      );
       await room.setStatus(await record("L-5"), { status: "blocked", reason: "Needs a key." });
       const answer = await next();
 

@@ -446,12 +446,21 @@ export function octokitClient(options: OctokitClientOptions): GitHubClient {
     listComments: (number) =>
       call(async () => {
         const all = await octokit.paginate(issues.listComments, { ...at(number), per_page: 100 });
-        return all.map((comment) => ({ author: comment.user?.login ?? "", body: comment.body ?? "" }));
+        return all.map((comment) => ({
+          id: comment.id,
+          author: comment.user?.login ?? "",
+          body: comment.body ?? "",
+        }));
       }),
 
     createComment: (number, body) =>
       call(async () => {
         await issues.createComment({ ...at(number), body });
+      }),
+
+    updateComment: (id, body) =>
+      call(async () => {
+        await issues.updateComment({ owner, repo, comment_id: id, body });
       }),
 
     hasLabel: (name) =>

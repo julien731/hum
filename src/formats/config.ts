@@ -24,6 +24,26 @@ const ControlRoomSchema = z.discriminatedUnion(
 );
 export type ControlRoomConfig = z.infer<typeof ControlRoomSchema>;
 
+/** What an item's run may use before Hum stops it and asks a person. */
+export interface Limits {
+  localFixRounds: number;
+  ciFixRounds: number;
+  reviewCycles: number;
+  /** Run time, not counting the time the item spent blocked. */
+  hours: number;
+  /** What the agent tools report having spent. Undefined: no limit. */
+  spendUsd: number | undefined;
+}
+
+/** Generous on purpose: an agent given too little stops early (M2/BR-8). */
+export const DEFAULT_LIMITS: Limits = {
+  localFixRounds: 2,
+  ciFixRounds: 2,
+  reviewCycles: 3,
+  hours: 6,
+  spendUsd: undefined,
+};
+
 /** hum/config.yaml: the project's settings. Every section is optional. */
 export const ConfigSchema = z.strictObject({
   control_room: ControlRoomSchema.optional(),
@@ -40,6 +60,15 @@ export const ConfigSchema = z.strictObject({
       ai_disclosure: z.boolean().default(true),
     })
     .optional(),
+  limits: z
+    .strictObject({
+      local_fix_rounds: z.int().nonnegative().default(DEFAULT_LIMITS.localFixRounds),
+      ci_fix_rounds: z.int().nonnegative().default(DEFAULT_LIMITS.ciFixRounds),
+      review_cycles: z.int().positive().default(DEFAULT_LIMITS.reviewCycles),
+      hours: z.number().positive().default(DEFAULT_LIMITS.hours),
+      spend_usd: z.number().positive().optional(),
+    })
+    .optional(),
 });
 
 export interface Config {
@@ -49,6 +78,7 @@ export interface Config {
   roles: RoleMap;
   /** Pull requests include the AI disclosure section. Run records name the models either way. */
   aiDisclosure: boolean;
+  limits: Limits;
 }
 
 export function parseConfig(text: string, file: string): Parsed<Config> {
@@ -62,6 +92,15 @@ export function parseConfig(text: string, file: string): Parsed<Config> {
       trustedPeople: value.trust?.allow ?? [],
       roles: (value.roles ?? {}) as RoleMap,
       aiDisclosure: value.evidence?.ai_disclosure ?? true,
+      limits: value.limits
+        ? {
+            localFixRounds: value.limits.local_fix_rounds,
+            ciFixRounds: value.limits.ci_fix_rounds,
+            reviewCycles: value.limits.review_cycles,
+            hours: value.limits.hours,
+            spendUsd: value.limits.spend_usd,
+          }
+        : DEFAULT_LIMITS,
     },
     diagnostics,
   };

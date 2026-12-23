@@ -13,6 +13,8 @@ export const LABEL_DEFINITIONS: readonly LabelDefinition[] = [
     description: "Hum: work an agent found outside its item. Not planned yet",
   },
   { name: LABELS.hold, color: "fbca04", description: "Hum: don't start this item, or any item of this feature" },
+  { name: LABELS.problem, color: "e99695", description: "Hum: a problem with Hum itself, found during a run" },
+  { name: LABELS.defect, color: "b60205", description: "Hum: a defect in an item that was already accepted" },
 ];
 
 /** GitHub compares label names without regard to case. */

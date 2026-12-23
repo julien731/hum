@@ -4,6 +4,7 @@
 import type { PullRequestState } from "../code-host/contract.js";
 import {
   escalationsOf,
+  holdOf,
   isFeature,
   isItem,
   LABELS,
@@ -148,8 +149,8 @@ export function schedule(input: ScheduleInput): Schedule {
         runActive,
         pullRequest: pull?.state,
       });
-      const ownHold = labelled(record, LABELS.hold);
-      const featureHold = labelled(featureRecord, LABELS.hold);
+      const ownHold = record && holdOf(record);
+      const featureHold = featureRecord && holdOf(featureRecord);
       entries.push({
         feature,
         item,
@@ -238,7 +239,7 @@ export function schedule(input: ScheduleInput): Schedule {
   for (const { scheduled, record } of entries) {
     if (scheduled.state === "accepted" || !record) continue;
     for (const escalation of escalationsOf(record)) {
-      if (escalation.answers.length > 0) continue;
+      if (escalation.answers.length > 0 || escalation.closed) continue;
       const { feature, id, title, unblocks } = scheduled;
       const { question } = escalation;
       waiting.push({

@@ -5,7 +5,8 @@
 // - Stored statuses are the `hum:` labels. Who applied a label comes from the issue's events.
 // - An item's acceptance criteria are a task list in Hum's section of the issue body (see body.ts).
 // - An escalation is a comment, the `hum:needs-you` label and the repository's owner as assignee.
-//   Run reports are comments on the feature's issue.
+//   A run's report is one comment on the feature's issue, edited as the run moves on.
+// - A criterion marked as verified is a ticked task.
 //
 // A record's ref is its issue number. What people can change in GitHub (the title, the task list,
 // the parent, the blockers) is read from where they would change it, so sync sees the change and
@@ -40,7 +41,7 @@ import {
   type Section,
   writeSection,
 } from "./body.js";
-import { type GitHubClient, hasStatus, type Issue, type IssueLink } from "./client.js";
+import { type GitHubClient, hasStatus, type Issue, type IssueComment, type IssueLink } from "./client.js";
 import { LABEL_DEFINITIONS, labelsWithAuthors } from "./labels.js";
 
 export interface GitHubRoomOptions {
@@ -180,7 +181,9 @@ export class GitHubRoom implements ControlRoom {
     const comments =
       issue.comments === 0
         ? []
-        : (await this.client.listComments(issue.number)).map((comment) => readComment(comment.author, comment.body));
+        : (await this.client.listComments(issue.number)).map((comment) =>
+            readComment(comment.author, comment.body, String(comment.id)),
+          );
 
     let closed: CloseReason | undefined;
     if (issue.state === "closed") {
@@ -194,6 +197,7 @@ export class GitHubRoom implements ControlRoom {
       ...(closed ? { closed } : {}),
       labels,
       comments,
+      verified: marker.record === "item" ? section.ticked : [],
     };
   }
 
@@ -299,10 +303,49 @@ export class GitHubRoom implements ControlRoom {
     }
   }
 
-  async postRunReport(feature: Ref, run: RunRecord): Promise<void> {
+  async closeEscalation(item: Ref, escalation: Ref): Promise<void> {
+    const issue = await this.issue(item);
+    this.sectionOf(issue, "item");
+    // The triage role can take a label off, and Hum doesn't trust it: see `setStatus`.
+    if (!(await this.mayChange(issue))) {
+      throw new Error(`${await this.whoAmI()} can't change issue #${issue.number}: it belongs to ${issue.author}.`);
+    }
+    const comment = await this.commentOf(issue, escalation);
+    const asked = comment && readComment(comment.author, comment.body, escalation);
+    if (!comment || asked?.kind !== "escalation") {
+      throw new Error(`There is no question ${escalation} on issue #${issue.number}.`);
+    }
+    if (!asked.closed) {
+      await this.client.updateComment(comment.id, escalationComment({ id: asked.id, question: asked.body }, true));
+    }
+    const label = issue.labels.find((name) => sameName(name, LABELS.needsYou));
+    if (label !== undefined) await this.client.removeLabel(issue.number, label);
+  }
+
+  async postRunReport(feature: Ref, run: RunRecord, replaces?: Ref): Promise<void> {
     const issue = await this.issue(feature);
     this.sectionOf(issue, "feature");
-    await this.client.createComment(issue.number, runReportComment(RunRecordSchema.parse(run)));
+    const report = RunRecordSchema.parse(run);
+    if (replaces === undefined) {
+      await this.client.createComment(issue.number, runReportComment(report));
+      return;
+    }
+    const comment = await this.commentOf(issue, replaces);
+    const earlier = comment && readComment(comment.author, comment.body, replaces);
+    if (!comment || earlier?.kind !== "run-report" || earlier.run.id !== report.id) {
+      throw new Error(`There is no report of run ${report.id} to replace on issue #${issue.number}.`);
+    }
+    await this.client.updateComment(comment.id, runReportComment(report));
+  }
+
+  async markVerified(item: Ref, criteria: readonly string[]): Promise<void> {
+    const issue = await this.issue(item);
+    const section = this.sectionOf(issue, "item");
+    const unknown = criteria.filter((id) => !section.criteria.some((criterion) => criterion.id === id));
+    if (unknown.length > 0) throw new Error(`Issue #${issue.number} has no criterion ${unknown.join(", ")}.`);
+    const ticked = [...new Set([...section.ticked, ...criteria])];
+    const body = writeSection(issue.body, { marker: section.marker, criteria: section.criteria, ticked });
+    if (body !== issue.body) await this.client.updateIssue(issue.number, { body });
   }
 
   async fileDiscoveredWork(work: DiscoveredWork): Promise<Ref> {
@@ -318,8 +361,13 @@ export class GitHubRoom implements ControlRoom {
     }
     const issue = await this.client.createIssue({ title: filed.title, body });
     this.ids.set(issue.number, issue.id);
-    await this.ensureLabel(LABELS.discovered);
-    await this.client.addLabels(issue.number, [LABELS.discovered]);
+    const labels = [
+      LABELS.discovered,
+      ...(filed.kind === "problem" ? [LABELS.problem] : []),
+      ...(filed.kind === "defect" ? [LABELS.defect] : []),
+    ];
+    for (const label of labels) await this.ensureLabel(label);
+    await this.client.addLabels(issue.number, labels);
     return String(issue.number);
   }
 
@@ -356,6 +404,11 @@ export class GitHubRoom implements ControlRoom {
       if (hasStatus(error, 404)) throw new Error(`There is no issue #${number} in ${this.client.repository}.`);
       throw error;
     }
+  }
+
+  /** A comment of an issue, by the ref a read gave it. */
+  private async commentOf(issue: Issue, ref: Ref): Promise<IssueComment | undefined> {
+    return (await this.client.listComments(issue.number)).find((comment) => String(comment.id) === ref);
   }
 
   private async idOf(ref: Ref): Promise<number> {

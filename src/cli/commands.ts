@@ -1,7 +1,20 @@
+import { budgetCommand } from "./budget.js";
 import { doctorCommand } from "./doctor.js";
+import { hookCommand } from "./hook.js";
 import type { Command } from "./io.js";
+import { itemCommand } from "./item.js";
 import { nextCommand } from "./next.js";
+import { reportCommand } from "./report.js";
 import { syncCommand } from "./sync.js";
 import { validateCommand } from "./validate.js";
 
-export const commands: readonly Command[] = [doctorCommand, validateCommand, syncCommand, nextCommand];
+export const commands: readonly Command[] = [
+  doctorCommand,
+  validateCommand,
+  syncCommand,
+  nextCommand,
+  itemCommand,
+  budgetCommand,
+  reportCommand,
+  hookCommand,
+];

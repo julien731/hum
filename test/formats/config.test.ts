@@ -9,7 +9,14 @@ const parse = (text: string) => parseConfig(text, "config.yaml");
 describe("hum/config.yaml", () => {
   it("is optional in every section", () => {
     expect(parse("")).toEqual({
-      value: { file: "config.yaml", controlRoom: undefined, trustedPeople: [], roles: {}, aiDisclosure: true },
+      value: {
+        file: "config.yaml",
+        controlRoom: undefined,
+        trustedPeople: [],
+        roles: {},
+        aiDisclosure: true,
+        limits: { localFixRounds: 2, ciFixRounds: 2, reviewCycles: 3, hours: 6, spendUsd: undefined },
+      },
       diagnostics: [],
     });
   });

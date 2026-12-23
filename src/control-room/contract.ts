@@ -26,6 +26,10 @@ export const LABELS = {
   discovered: "hum:discovered",
   /** Applied by a person, on an item or on a feature, to keep work from starting. */
   hold: "hum:hold",
+  /** On a report of a problem with Hum itself, next to `hum:discovered`. */
+  problem: "hum:problem",
+  /** On a report of a defect in an accepted item, next to `hum:discovered`. */
+  defect: "hum:defect",
 } as const;
 
 /** Hum's or the project's own. `by` identifies a person whatever its case, as a GitHub login does. */
@@ -36,12 +40,16 @@ export interface Label {
   note?: string | undefined;
 }
 
-/** A record's comments are listed oldest first. */
+/**
+ * A record's comments are listed oldest first. The ones Hum changes later carry a `ref`, since anyone
+ * can write a comment that claims to be the same question or the same run's report.
+ */
 export type Comment = { by: string } & (
   | { kind: "reply"; body: string } // Written by a person, by hand.
   | { kind: "notice"; body: string } // Hum explaining something it did, such as restoring a dependency.
-  | { kind: "escalation"; id: string; body: string } // A question from Hum. The replies below it answer it.
-  | { kind: "run-report"; run: RunRecord }
+  // A question from Hum. The replies below it answer it. Closed, it no longer waits on anyone.
+  | { kind: "escalation"; ref: Ref; id: string; body: string; closed: boolean }
+  | { kind: "run-report"; ref: Ref; run: RunRecord }
 );
 
 export interface Criterion {
@@ -106,6 +114,11 @@ export interface RoomRecord<C extends RecordContent = RecordContent> {
   closed?: CloseReason | undefined;
   labels: Label[];
   comments: Comment[];
+  /**
+   * The IDs of an item's acceptance criteria that are marked as verified. Not part of the content:
+   * the plan doesn't decide it, so replacing the content keeps it.
+   */
+  verified: string[];
 }
 
 /** Everything read from a control room, oldest record first. Not filtered: see src/trust/. */
@@ -187,11 +200,23 @@ export interface ControlRoom {
    */
   postEscalation(item: Ref, escalation: Escalation): Promise<void>;
   /**
-   * Posts a run's record on its feature. A run is posted again as it moves on; the last report of
-   * a run is the one that counts.
+   * Closes a question: it no longer waits on anyone, and `hum:needs-you` goes from the item. Hum
+   * keeps one question open per item, so no other one still needs the label. Like a status, it
+   * fails for someone who can't write to the control room.
    */
-  postRunReport(feature: Ref, run: RunRecord): Promise<void>;
-  /** Files a candidate as a record of its own, labelled `hum:discovered`. */
+  closeEscalation(item: Ref, escalation: Ref): Promise<void>;
+  /**
+   * Posts a run's record on its feature, or puts it in place of the report `replaces` names, which
+   * must be an earlier report of the same run on that feature. A run keeps one report as it moves
+   * on, so a feature's record doesn't fill up.
+   */
+  postRunReport(feature: Ref, run: RunRecord, replaces?: Ref): Promise<void>;
+  /** Marks acceptance criteria of an item as verified, on top of the ones that already are. */
+  markVerified(item: Ref, criteria: readonly string[]): Promise<void>;
+  /**
+   * Files a report as a record of its own, labelled `hum:discovered`, and `hum:problem` or
+   * `hum:defect` when that is its kind.
+   */
   fileDiscoveredWork(work: DiscoveredWork): Promise<Ref>;
 }
 
@@ -226,10 +251,18 @@ export function statusOf(
   return undefined;
 }
 
+/** Who holds a record back with `hum:hold`: an item, or every item of a feature. */
+export function holdOf(record: RoomRecord): { by: string } | undefined {
+  const label = record.labels.find((l) => l.name === LABELS.hold);
+  return label && { by: label.by };
+}
+
 export interface AskedEscalation extends Escalation {
+  ref: Ref;
   /** Who asked: the account Hum was running as. */
   by: string;
   answers: Array<{ by: string; body: string }>;
+  closed: boolean;
 }
 
 /**
@@ -240,7 +273,8 @@ export function escalationsOf(record: RoomRecord): AskedEscalation[] {
   const escalations: AskedEscalation[] = [];
   for (const comment of record.comments) {
     if (comment.kind === "escalation") {
-      escalations.push({ id: comment.id, question: comment.body, by: comment.by, answers: [] });
+      const { ref, id, body, by, closed } = comment;
+      escalations.push({ ref, id, question: body, by, answers: [], closed });
     } else if (comment.kind === "reply") {
       escalations.at(-1)?.answers.push({ by: comment.by, body: comment.body });
     }
@@ -248,13 +282,27 @@ export function escalationsOf(record: RoomRecord): AskedEscalation[] {
   return escalations;
 }
 
+export interface RunReport {
+  /** The report itself, to replace it as the run moves on. */
+  ref: Ref;
+  /** The feature's record it is on. */
+  feature: Ref;
+  run: RunRecord;
+}
+
 /** Every run reported on the given records, each as its last report says, in the order they first appear. */
-export function runsOf(records: readonly RoomRecord[]): RunRecord[] {
-  const runs = new Map<string, RunRecord>();
+export function runReportsOf(records: readonly RoomRecord[]): RunReport[] {
+  const reports = new Map<string, RunReport>();
   for (const record of records) {
     for (const comment of record.comments) {
-      if (comment.kind === "run-report") runs.set(comment.run.id, comment.run);
+      if (comment.kind === "run-report") {
+        reports.set(comment.run.id, { ref: comment.ref, feature: record.ref, run: comment.run });
+      }
     }
   }
-  return [...runs.values()];
+  return [...reports.values()];
+}
+
+export function runsOf(records: readonly RoomRecord[]): RunRecord[] {
+  return runReportsOf(records).map((report) => report.run);
 }

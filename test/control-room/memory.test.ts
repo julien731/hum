@@ -8,7 +8,11 @@ controlRoomContract("the in-memory control room", () => {
   return {
     room: tracker.as("olive"),
     writes: () => tracker.writes,
-    trusted: { name: "colin", reply: async (ref, body) => tracker.reply("colin", ref, body) },
+    trusted: {
+      name: "colin",
+      reply: async (ref, body) => tracker.reply("colin", ref, body),
+      label: async (ref, name) => tracker.label("colin", ref, name),
+    },
     outsider: {
       name: "mallory",
       room: tracker.as("mallory"),
