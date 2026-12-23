@@ -68,6 +68,39 @@ describe("the changes a reviewer is always shown", () => {
     ]);
   });
 
+  it("name a file moved out of a sensitive path or a migrations folder, by the path it left", () => {
+    const moved = alwaysShown(
+      comparisonOf(
+        { "src/auth/verify.ts": "a\n", "db/migrations/004_ticked.sql": "b\n", "src/lists/list.ts": "c\n" },
+        { "src/helpers/verify.ts": "a\n", "db/old/004_ticked.sql": "b\n", "src/lists/all.ts": "c\n" },
+        {
+          "src/helpers/verify.ts": "src/auth/verify.ts",
+          "db/old/004_ticked.sql": "db/migrations/004_ticked.sql",
+          "src/lists/all.ts": "src/lists/list.ts",
+        },
+      ),
+      DEFAULT_SENSITIVE_PATHS,
+    );
+
+    expect(moved).toEqual([
+      "Migration: `db/migrations/004_ticked.sql` (moved to `db/old/004_ticked.sql`).",
+      "Sensitive path: `src/auth/verify.ts` (moved to `src/helpers/verify.ts`).",
+    ]);
+  });
+
+  it("name a file moved into or inside such a path once, by where it is", () => {
+    const moved = alwaysShown(
+      comparisonOf(
+        { "src/helpers/verify.ts": "a\n", "src/auth/token.ts": "b\n" },
+        { "src/auth/verify.ts": "a\n", "src/auth/tokens.ts": "b\n" },
+        { "src/auth/verify.ts": "src/helpers/verify.ts", "src/auth/tokens.ts": "src/auth/token.ts" },
+      ),
+      DEFAULT_SENSITIVE_PATHS,
+    );
+
+    expect(moved).toEqual(["Sensitive path: `src/auth/tokens.ts`.", "Sensitive path: `src/auth/verify.ts`."]);
+  });
+
   it("take the project's own patterns in place of Hum's", () => {
     const after = { "src/auth/token.ts": "a\n", "src/pricing/rates.ts": "b\n" };
 

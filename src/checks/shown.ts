@@ -76,13 +76,17 @@ function newDependencies(comparison: Comparison, change: Change): string[] {
  */
 export function alwaysShown(comparison: Comparison, sensitivePaths: readonly string[]): string[] {
   const sensitive = pathMatcher(sensitivePaths, { ignoreCase: true });
+  const kindOf = (path: string) => (MIGRATIONS(path) ? "Migration" : sensitive(path) ? "Sensitive path" : undefined);
   const lines: string[] = [];
   for (const change of comparison.changes) {
     if (change.kind !== "deleted") lines.push(...newDependencies(comparison, change));
-    if (MIGRATIONS(change.path)) {
-      lines.push(`Migration: \`${change.path}\`${change.kind === "deleted" ? " (deleted)" : ""}.`);
-    } else if (sensitive(change.path)) {
-      lines.push(`Sensitive path: \`${change.path}\`${change.kind === "deleted" ? " (deleted)" : ""}.`);
+    const here = kindOf(change.path);
+    // A file moved out of such a path is still a change to it.
+    const left = here === undefined && change.from !== undefined ? kindOf(change.from) : undefined;
+    if (here !== undefined) {
+      lines.push(`${here}: \`${change.path}\`${change.kind === "deleted" ? " (deleted)" : ""}.`);
+    } else if (left !== undefined) {
+      lines.push(`${left}: \`${change.from}\` (moved to \`${change.path}\`).`);
     }
   }
   return lines;
