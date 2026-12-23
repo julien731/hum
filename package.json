@@ -10,9 +10,9 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check .",
+    "lint": "biome check --error-on-warnings .",
     "format": "biome check --write .",
-    "test": "vitest run",
+    "test": "vitest run --coverage",
     "test:watch": "vitest",
     "test:tools": "node test/tools/run.mjs",
     "test:github": "vitest run --config test/live.config.ts",
@@ -21,6 +21,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "5.1.2",
     "esbuild": "0.28.2",
     "typescript": "7.1.2",
     "vitest": "5.1.2"

@@ -9,6 +9,7 @@ export function makeValidateCommand(cwd: () => string): Command {
   return {
     name: "validate",
     summary: "Check specs, plans and hum/config.yaml (default: the hum/ folder)",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     async run(args, io) {
       if (args.length > 1 || args[0]?.startsWith("-")) {
         io.err("Usage: hum validate [path]\n");

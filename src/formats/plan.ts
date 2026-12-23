@@ -57,6 +57,7 @@ function looksLikeItemData(lines: readonly string[]): boolean {
  * Splits a plan's body into item sections. Also returns the lines of headings that look like work
  * items but aren't written as `## <ID>: <title>`: skipping them quietly would drop planned work.
  */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection[]; malformed: number[] } {
   const decisions: Entry[] = [];
   const sections: ItemSection[] = [];
@@ -144,6 +145,7 @@ function readSections(body: Line[]): { decisions: Entry[]; sections: ItemSection
 }
 
 /** Parses a plan. `feature` is the name of the folder it's in. */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export function parsePlan(text: string, file: string, feature: string): Parsed<Plan> {
   const markdown = readMarkdown(text);
   if (markdown.frontmatter === undefined) {

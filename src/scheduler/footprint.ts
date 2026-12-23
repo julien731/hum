@@ -39,6 +39,7 @@ export function rulesTouching(footprint: Footprint, rules: readonly SharedFileRu
  * share it when its own path is, or holds, the overlap. A `serial` rule forbids it when its path
  * touches the overlap at all: above it, or anywhere inside it.
  */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export function collision(a: Footprint, b: Footprint, rules: readonly SharedFileRule[]): Collision {
   if (a.paths.length === 0 || b.paths.length === 0) {
     const areas = a.areas.filter((area) => b.areas.includes(area));

@@ -59,6 +59,7 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 function differences(have: PlanContent, want: PlanContent): string[] {
   const found: string[] = [];
   if (have.kind === "feature" && want.kind === "feature") {
@@ -118,6 +119,7 @@ export async function syncPlan(room: ControlRoom, input: SyncInput): Promise<Syn
     candidates: readonly RoomRecord<PlanContent>[],
     want: PlanContent,
     done: boolean,
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
   ): Promise<{ ref: Ref; complete: () => Promise<void> }> => {
     const kind = want.kind;
     const id = want.kind === "feature" ? want.feature : want.item;

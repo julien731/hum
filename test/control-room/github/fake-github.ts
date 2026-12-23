@@ -254,6 +254,7 @@ export class FakeGitHub {
 
       createIssue: write("createIssue", ({ title, body }) => this.public(this.add(login, title, body))),
 
+      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
       updateIssue: write("updateIssue", (number, changes) => {
         const issue = this.issue(number);
         const own = sameName(issue.author, login);

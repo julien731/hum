@@ -22,6 +22,7 @@ export function dependencyCycles(items: readonly Node[]): string[][] {
   const cycles: string[][] = [];
   const seen = new Set<string>();
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
   const visit = (id: string) => {
     state.set(id, "visiting");
     stack.push(id);

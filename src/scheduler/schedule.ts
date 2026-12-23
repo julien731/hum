@@ -120,6 +120,7 @@ function dependents(plan: Plan, accepted: ReadonlySet<string>): Map<string, numb
   return counts;
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export function schedule(input: ScheduleInput): Schedule {
   const { pullRequests } = input;
   const features = [...input.features].sort((a, b) => a.feature.localeCompare(b.feature));
