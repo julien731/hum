@@ -109,15 +109,19 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
   const folder = `trials/${run}`;
   const url = `https://github.com/${repository}.git`;
   const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
-  const count = Number(process.env.GIT_CONFIG_COUNT ?? 0) || 0;
+  // A session runs outside its tool's sandbox, so no other GitHub credential of the shell that
+  // started the run goes with it: the GitHub CLI, for one, takes GH_TOKEN before GITHUB_TOKEN.
+  const inherited = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !/^(?:GH|GITHUB)_/.test(name) && !/^GIT_CONFIG_/.test(name)),
+  );
   /** What a session, or git, needs to reach the sandbox. */
   const env = {
-    ...process.env,
+    ...inherited,
     GITHUB_TOKEN: token,
     GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: String(count + 1),
-    [`GIT_CONFIG_KEY_${count}`]: "http.https://github.com/.extraheader",
-    [`GIT_CONFIG_VALUE_${count}`]: `AUTHORIZATION: basic ${basic}`,
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
   };
   const scrub = (text) => String(text).replaceAll(token, "[token]").replaceAll(basic, "[token]");
 

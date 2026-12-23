@@ -4,14 +4,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../../src/formats/config.js";
 import { parsePlan } from "../../src/formats/plan.js";
 import { validatePath } from "../../src/formats/project.js";
 import { SpecFrontmatterSchema } from "../../src/formats/spec.js";
 import { FEATURE_NAME } from "../../src/model/documents.js";
 import { repoRoot } from "../helpers.js";
-import { namespaced, planTrials, readSandbox, trialFiles } from "./trial.mjs";
+import { namespaced, openSandbox, planTrials, readSandbox, trialFiles } from "./trial.mjs";
 
 const temps: string[] = [];
 afterEach(() => {
@@ -106,6 +106,47 @@ describe("the trials of a run", () => {
 
   it("has no handover with one tool", () => {
     expect(planTrials(["codex"])).toMatchObject({ builds: [{ tool: "codex" }], handover: undefined });
+  });
+});
+
+describe("what a build session is given", () => {
+  const open = () =>
+    openSandbox({
+      root: repoRoot,
+      repository: "sandbox-owner/sandbox",
+      token: "made-up-token",
+      run: "20261201094100-4fa9c1",
+      script: "hum.js",
+      temp: () => "",
+    });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("is the sandbox's token, and no other GitHub credential of the shell that started the run", () => {
+    vi.stubEnv("GH_TOKEN", "a-person's-own-token");
+    vi.stubEnv("GITHUB_TOKEN", "another-token");
+    vi.stubEnv("GITHUB_ENTERPRISE_TOKEN", "a-third-token");
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "credential.helper");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "store");
+
+    const { env } = open();
+
+    expect(env.GITHUB_TOKEN).toBe("made-up-token");
+    expect(Object.keys(env).filter((name) => /^(GH|GITHUB)_/.test(name))).toEqual(["GITHUB_TOKEN"]);
+    expect(env.GIT_CONFIG_COUNT).toBe("1");
+    expect(env.GIT_CONFIG_KEY_0).toBe("http.https://github.com/.extraheader");
+    expect(env.PATH).toBe(process.env.PATH);
+  });
+
+  it("is cut out of anything the run prints", () => {
+    const { env, scrub } = open();
+
+    expect(scrub(`remote: made-up-token ${env.GIT_CONFIG_VALUE_0}`)).toBe(
+      "remote: [token] AUTHORIZATION: basic [token]",
+    );
   });
 });
 

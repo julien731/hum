@@ -12,7 +12,8 @@
 //
 // A session that builds an item edits files, commits and pushes, so it runs without its tool's
 // sandbox: Codex CLI's keeps a session off the network and out of `.git`. It works in a temporary
-// clone of the sandbox repository, with the sandbox's token and no other.
+// clone of the sandbox repository, and the sandbox's token is the only GitHub token in its
+// environment. It still runs as you: what your account can reach on this machine, it can.
 //
 // Options: --only claude|codex|opencode
 //          --trial (only the build trial)

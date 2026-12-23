@@ -12,6 +12,14 @@ export function namespaced(
   files: Record<string, string>,
   namespace: { key: string; feature: string; repository: string },
 ): Record<string, string>;
+export function openSandbox(options: {
+  root: string;
+  repository: string;
+  token: string;
+  run: string;
+  script: string;
+  temp(name: string): string;
+}): { env: Record<string, string | undefined>; scrub(text: string): string };
 export function planTrials(tools: string[]): {
   run: string;
   builds: (Trial & { tool: string })[];

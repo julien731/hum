@@ -165,7 +165,7 @@ Whether a tool can build an item with the `build` skill is only known by letting
 3. One more copy changes hands. The first tool's session is ended as soon as its pull request exists, the last tool carries on in another clone, and the evidence must name both.
 4. It closes its pull requests and issues, deletes its branches and takes its folder off the default branch. `--keep` leaves them for you to look at.
 
-Without a sandbox the trial is reported as skipped. It needs more from the token than the contract suite: read and write access to contents and pull requests as well as issues. The sessions are given that token and run without their tool's own sandbox, since a build commits and pushes, which is one more reason the token must reach the sandbox repository only. A trial takes a few minutes for each tool.
+Without a sandbox the trial is reported as skipped. It needs more from the token than the contract suite: read and write access to contents and pull requests as well as issues. The sessions are given that token, and no other GitHub token from your shell, and run without their tool's own sandbox, since a build commits and pushes. That is one more reason the token must reach the sandbox repository only, and a reason to run the trial on a machine where an agent session running as you is acceptable. A trial takes a few minutes for each tool.
 
 `test/tools/trial.mjs` holds the trial, and `test/tools/trial.test.ts` checks the parts of it that run without GitHub.
 
