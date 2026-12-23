@@ -1,7 +1,7 @@
 // The checkout an item is built in. An item's work lives on the branch `hum/<item ID>` (M2/TD-7).
 
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Comparison, parseAddedLines, parseNameStatus } from "../checks/comparison.js";
@@ -235,7 +235,6 @@ export function localWorkspace(cwd: () => string): Workspace {
   };
 }
 
-/** The end of a file: what a failing command printed last says why it failed. */
 const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** Stops a command started in a group of its own, and everything it started. */
@@ -252,7 +251,15 @@ function stopTree(child: ChildProcess): void {
   }
 }
 
+/** The end of a file, whatever its size: what a failing command printed last says why it failed. */
 function tail(file: string, bytes = 256 * 1024): string {
-  const all = readFileSync(file);
-  return all.subarray(Math.max(0, all.length - bytes)).toString("utf8");
+  const fd = openSync(file, "r");
+  try {
+    const { size } = fstatSync(fd);
+    const end = Buffer.alloc(Math.min(size, bytes));
+    readSync(fd, end, 0, end.length, size - end.length);
+    return end.toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
 }

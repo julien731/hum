@@ -375,6 +375,16 @@ describe("one of the project's check commands", () => {
     expect(result.output).toContain("started\n");
   });
 
+  it("keeps the end of what a command printed, however much it printed", async () => {
+    const script = "for (let i = 0; i < 30000; i++) console.log(String(i).padStart(9, '0')); console.log('the end')";
+
+    const result = await workspace(repository()).run(node(script), 30_000);
+
+    expect(result.passed).toBe(true);
+    expect(Buffer.byteLength(result.output)).toBe(256 * 1024);
+    expect(result.output.endsWith("000029999\nthe end\n")).toBe(true);
+  });
+
   it("is stopped with every process it started", async () => {
     const folder = repository();
     const pidFile = join(folder, "started.pid");
