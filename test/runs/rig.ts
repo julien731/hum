@@ -1,7 +1,8 @@
 // The fixture project on a GitHub held in memory, and clones of it. Each clone has its own branch,
 // its own cache folder and its own session, and they all share one clock the test moves by hand.
 
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeSyncCommand } from "../../src/cli/sync.js";
@@ -9,11 +10,14 @@ import { type RoomRecord, runReportsOf } from "../../src/control-room/contract.j
 import { GitHubRoom } from "../../src/control-room/github/room.js";
 import type { RunItem, RunRecord } from "../../src/model/records.js";
 import { openProject } from "../../src/project/project.js";
+import { checkItem } from "../../src/runs/check.js";
 import type { RunEnv } from "../../src/runs/env.js";
 import { blockItem, countAgainstLimit, readBudget, type StepResult, startItem } from "../../src/runs/item.js";
+import { type PushOptions, pushItem } from "../../src/runs/push.js";
 import type { Variables } from "../../src/runs/session.js";
-import type { Workspace } from "../../src/runs/workspace.js";
+import type { CommandResult, Workspace } from "../../src/runs/workspace.js";
 import { readTrusted } from "../../src/trust/trust.js";
+import { comparisonOf, type Files } from "../checks/compare.js";
 import { machine, merge, project, rewrite, scratch } from "../cli/checkout.js";
 import { FakeGitHub } from "../control-room/github/fake-github.js";
 import { bufferIo } from "../helpers.js";
@@ -22,6 +26,33 @@ import { bufferIo } from "../helpers.js";
 export const ISSUES = { feature: 1, "SL-1": 2, "SL-2": 3, "SL-3": 4 } as const;
 
 export const evidence = (item: string) => `<!-- hum:evidence item=${item} -->\n## Intent\n\nDelivers ${item}.`;
+
+/** What a builder writes for an item whose criteria are `criteria`. */
+export const written = (criteria: readonly string[], deviations = "None.") =>
+  [
+    "## Intent",
+    "",
+    "Lets a cook build a list from recipes.",
+    "",
+    "## Proof",
+    "",
+    ...criteria.map((id) => `- ${id}: covered by \`npm test\`.`),
+    "",
+    "## Deviations",
+    "",
+    deviations,
+    "",
+    "## Risk",
+    "",
+    "**Level:** low",
+    "",
+    "Touches only the list.",
+    "",
+    "## Where to look",
+    "",
+    "`src/lists/list.ts`.",
+    "",
+  ].join("\n");
 
 export interface CloneOptions {
   /** Who Hum runs as. Default `olive`. */
@@ -43,6 +74,21 @@ export interface Clone {
   branch(): string | undefined;
   /** Puts the checkout on a branch by hand. */
   checkout(branch: string): void;
+  /** Commits on the branch the checkout is on: `files` replace or, with `undefined`, delete. Answers the commit. */
+  commit(files?: Record<string, string | undefined>): string;
+  head(): string | undefined;
+  /** Files with changes that aren't committed. */
+  loose: string[];
+  /** What each of the project's check commands answers, by its command line. One that isn't here passes. */
+  commands: Record<string, Partial<CommandResult> | (() => Partial<CommandResult>)>;
+  /** The command lines that ran, in order. */
+  ran: string[];
+  /** Makes git refuse to push, with these words. */
+  pushRefuses: string | undefined;
+  /** What the command reads on its standard input. */
+  stdin: string | undefined;
+  check(id: string, evidence?: string): Promise<StepResult>;
+  push(id: string, options?: { evidence?: string; waitMs?: number }): Promise<StepResult>;
   start(id: string): Promise<StepResult>;
   block(id: string, why: { reason: string; question?: string }): Promise<StepResult>;
   count(id: string, kind: Parameters<typeof countAgainstLimit>[3]): Promise<StepResult>;
@@ -56,6 +102,13 @@ export interface RigOptions {
   synced?: boolean;
   /** Changes the project's files before they are merged. */
   prepare?(cwd: string): void;
+  /** The code the default branch holds, besides hum/. */
+  base?: Files;
+}
+
+interface Tip {
+  commit: string | undefined;
+  files: Files;
 }
 
 export async function rig(options: RigOptions = {}) {
@@ -73,7 +126,10 @@ export async function rig(options: RigOptions = {}) {
 
   let at = Date.parse("2026-12-01T09:00:00Z");
   /** Branches some clone pushed, which every clone can then switch to. */
-  const pushed = new Set<string>();
+  const pushed = new Map<string, Tip>();
+  const base: Files = options.base ?? {};
+  let commits = 0;
+  const hooks: { onWait: (() => void) | undefined } = { onWait: undefined };
 
   const clone = (given: CloneOptions = {}): Clone => {
     const { login = "olive", variables = {}, gitRefuses, branchHolds, readOnlyCache = false } = given;
@@ -82,8 +138,17 @@ export async function rig(options: RigOptions = {}) {
     // A folder can't be made inside a file, whoever runs the tests.
     if (readOnlyCache) writeFileSync(join(folder, "git"), "");
     const cache = readOnlyCache ? join(folder, "git", "hum") : join(folder, "hum");
-    const local = new Set(["main"]);
+    const main: Tip = { commit: "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567", files: base };
+    const local = new Map<string, Tip>([["main", main]]);
     let branch: string | undefined = "main";
+    const tip = (): Tip => local.get(branch ?? "") ?? { commit: undefined, files: {} };
+    const state: Pick<Clone, "loose" | "commands" | "ran" | "pushRefuses" | "stdin"> = {
+      loose: [],
+      commands: {},
+      ran: [],
+      pushRefuses: undefined,
+      stdin: undefined,
+    };
     const workspace: Workspace = {
       branch: () => branch,
       cacheDir: () => cache,
@@ -91,11 +156,31 @@ export async function rig(options: RigOptions = {}) {
         if (branch === name) return "already";
         if (gitRefuses !== undefined) throw new Error(gitRefuses);
         const known = local.has(name) || pushed.has(name);
-        local.add(name);
-        pushed.add(name);
+        // A branch another clone pushed arrives as it was pushed. A new one starts where the checkout is.
+        if (!local.has(name)) local.set(name, { ...(pushed.get(name) ?? tip()) });
+        if (!pushed.has(name)) pushed.set(name, { ...(local.get(name) as Tip) });
         branch = name;
         branchHolds?.(cwd);
         return known ? "switched" : "created";
+      },
+      head: () => tip().commit,
+      uncommitted: () => [...state.loose],
+      compare(against) {
+        if (against !== "main") throw new Error(`git knows no branch ${against} to compare this one with.`);
+        return comparisonOf(base, tip().files);
+      },
+      run(command) {
+        state.ran.push(command);
+        const answer = state.commands[command];
+        const result = typeof answer === "function" ? answer() : answer;
+        return { passed: true, output: "", timedOut: false, ...result };
+      },
+      push(name) {
+        if (state.pushRefuses !== undefined) throw new Error(state.pushRefuses);
+        const sent = local.get(name);
+        if (!sent?.commit) throw new Error(`error: src refspec ${name} does not match any`);
+        pushed.set(name, { ...sent });
+        github.push(name, sent.commit);
       },
     };
     const env: RunEnv = {
@@ -103,25 +188,52 @@ export async function rig(options: RigOptions = {}) {
       now: () => new Date(at),
       variables: () => variables,
       workspace: () => workspace,
+      async wait(ms) {
+        at += ms;
+        hooks.onWait?.();
+      },
+      read(file) {
+        if (file !== "-") return readFileSync(join(cwd, file), "utf8");
+        if (state.stdin === undefined) throw new Error("The standard input is closed.");
+        return state.stdin;
+      },
     };
     const opened = async () => {
       const result = await openProject(env);
       if (!result.ok) throw new Error(result.message);
       return result.project;
     };
-    return {
+    const passed = (text: string | undefined) => (text === undefined ? undefined : { file: "-", text });
+    return Object.assign(state, {
       env,
       cache,
       branch: () => branch,
-      checkout: (name) => {
-        local.add(name);
+      checkout: (name: string) => {
+        if (!local.has(name)) local.set(name, { ...tip() });
         branch = name;
       },
-      start: async (id) => startItem(await opened(), env, id),
-      block: async (id, why) => blockItem(await opened(), env, id, why),
-      count: async (id, kind) => countAgainstLimit(await opened(), env, id, kind),
-      budget: async (id) => readBudget(await opened(), env, id),
-    };
+      commit(files: Record<string, string | undefined> = {}) {
+        const next: Record<string, string> = { ...tip().files };
+        for (const [path, text] of Object.entries(files)) {
+          if (text === undefined) delete next[path];
+          else next[path] = text;
+        }
+        const commit = createHash("sha1").update(`commit ${++commits}`).digest("hex");
+        local.set(branch ?? "", { commit, files: next });
+        return commit;
+      },
+      head: () => tip().commit,
+      check: async (id: string, text?: string) => checkItem(await opened(), env, id, passed(text)),
+      push: async (id: string, options: { evidence?: string; waitMs?: number } = {}) => {
+        const push: PushOptions = { evidence: passed(options.evidence), waitMs: options.waitMs };
+        return pushItem(await opened(), env, id, push);
+      },
+      start: async (id: string) => startItem(await opened(), env, id),
+      block: async (id: string, why: { reason: string; question?: string }) => blockItem(await opened(), env, id, why),
+      count: async (id: string, kind: Parameters<typeof countAgainstLimit>[3]) =>
+        countAgainstLimit(await opened(), env, id, kind),
+      budget: async (id: string) => readBudget(await opened(), env, id),
+    });
   };
 
   const main = clone();
@@ -146,6 +258,10 @@ export async function rig(options: RigOptions = {}) {
       at += minutes * 60_000;
     },
     now: () => new Date(at),
+    /** Runs each time a command waits, after the clock has moved: what CI does meanwhile. */
+    whileWaiting(run: (() => void) | undefined): void {
+      hooks.onWait = run;
+    },
     reports,
     /** The one run on record, and the item it builds. */
     async run(): Promise<{ run: RunRecord; item: RunItem }> {

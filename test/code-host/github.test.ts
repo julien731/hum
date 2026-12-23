@@ -11,6 +11,18 @@ codeHostContract("GitHub as the code host", () => {
     markReady: (number) => github.markReady(number),
     merge: (number, by) => github.mergePullRequest(number, by),
     close: (number) => github.closePullRequest(number),
+    push: (branch, commit) => github.push(branch, commit),
+    report: (commit, checks) =>
+      github.report(
+        commit,
+        checks.map(({ name, state, url, summary }) => ({
+          name,
+          completed: state !== "running",
+          conclusion: state === "running" ? null : state === "passing" ? "success" : "failure",
+          url: url ?? null,
+          summary: summary ?? null,
+        })),
+      ),
   };
 });
 
@@ -26,13 +38,52 @@ describe("GitHub as the code host", () => {
     expect(pulls.map((pull) => pull.number)).toEqual([direct]);
   });
 
-  it("changes nothing", async () => {
+  it("names a pull request from someone's fork by the fork's owner and its branch", async () => {
+    const github = new FakeGitHub();
+    github.openPullRequest({ author: "mallory", head: "mallory:hum/SL-1" });
+
+    const [pull] = await new GitHubCodeHost(github.as("olive")).listPullRequests();
+
+    expect(pull?.branch).toBe("mallory:hum/SL-1");
+  });
+
+  it("refuses to open a pull request from a branch nobody pushed", async () => {
+    const host = new GitHubCodeHost(new FakeGitHub().as("olive"));
+
+    await expect(
+      host.openPullRequest({ branch: "hum/SL-1", title: "SL-1", description: "", draft: true }),
+    ).rejects.toThrow("head is invalid");
+  });
+
+  it.each([
+    ["success", "passing"],
+    ["neutral", "passing"],
+    ["skipped", "passing"],
+    ["failure", "failing"],
+    ["error", "failing"],
+    ["cancelled", "failing"],
+    ["timed_out", "failing"],
+    ["action_required", "failing"],
+    ["stale", "failing"],
+  ])("counts a check that ended with %s as %s", async (conclusion, state) => {
+    const github = new FakeGitHub();
+    github.report("3f2a1b9", [{ name: "test", conclusion }]);
+
+    expect(await new GitHubCodeHost(github.as("olive")).ci("3f2a1b9")).toEqual({
+      state,
+      checks: [{ name: "test", state }],
+    });
+  });
+
+  it("changes nothing when it reads", async () => {
     const github = new FakeGitHub();
     const number = github.openPullRequest({ files: ["README.md"] });
     const host = new GitHubCodeHost(github.as("olive"));
 
     await host.listPullRequests();
     await host.changedFiles(number);
+    await host.defaultBranch();
+    await host.ci("3f2a1b9");
 
     expect(github.writes).toBe(0);
   });

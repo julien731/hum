@@ -16,7 +16,7 @@ Then commit `hum/config.yaml` to the default branch, through a pull request or a
 
 Hum needs a GitHub token of an account that can write to that repository. It takes `GITHUB_TOKEN` if it's set, and otherwise the token of the GitHub CLI (`gh auth login`). The token is only ever sent to GitHub: Hum doesn't print it or store it.
 
-A fine-grained token needs read and write access to the repository's issues. On a private repository it also needs read access to its contents and pull requests, which is how Hum checks the settings, that a plan was merged, and where each item's pull request stands. When the issues are kept in another repository than the code, the token needs that access to both.
+A fine-grained token needs read and write access to the repository's issues. On a private repository it also needs read access to its contents and pull requests, which is how Hum checks the settings, that a plan was merged, and where each item's pull request stands. To [build an item](build.md), it needs read and write access to pull requests, since `hum item push` opens the item's draft pull request and writes its description, and read access to commit statuses and checks on a private repository, to see what CI answered. The push itself is git's, with your own git credentials. When the issues are kept in another repository than the code, the token needs that access to both.
 
 ## Syncing a plan
 

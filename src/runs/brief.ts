@@ -3,13 +3,15 @@
 
 import type { PullRequestState } from "../code-host/contract.js";
 import type { AskedEscalation } from "../control-room/contract.js";
-import type { Limits } from "../formats/config.js";
+import type { Limits, StructureFile, StructureRule } from "../formats/config.js";
 import { scanFences } from "../formats/markdown.js";
 import type { Plan, WorkItem } from "../model/documents.js";
-import type { RunItem, RunRecord } from "../model/records.js";
+import { checksPassed, type RunItem, type RunRecord } from "../model/records.js";
+import type { Role } from "../model/roles.js";
 import { rulesTouching } from "../scheduler/footprint.js";
 import { limitsText } from "./budget.js";
 import { branchOf } from "./cache.js";
+import type { Pairing } from "./record.js";
 
 const RULES = {
   serial: "Items that change it run one after another.",
@@ -38,16 +40,30 @@ export function planSection(planText: string, item: WorkItem): string {
     .trim();
 }
 
+/**
+ * The files of extra structure a session is pointed at: those of the rules that name its role, its
+ * tool and, when the rule names one, its model. A session Hum knows nothing of gets none.
+ */
+export function structureFor(rules: readonly StructureRule[], role: Role, pairing: Pairing): StructureFile[] {
+  const files = rules
+    .filter((rule) => rule.role === role && rule.tool === pairing.tool)
+    .filter((rule) => rule.model === undefined || rule.model === pairing.model)
+    .flatMap((rule) => rule.files);
+  return [...new Set(files)];
+}
+
 export interface BriefInput {
   feature: string;
   plan: Plan;
   planText: string;
   item: WorkItem;
   limits: Limits;
+  /** The files under the build skill's `references/` this session is to read, by name. */
+  structure: readonly StructureFile[];
 }
 
 export function renderBrief(input: BriefInput): string {
-  const { feature, plan, planText, item, limits } = input;
+  const { feature, plan, planText, item, limits, structure } = input;
   const rules = rulesTouching(item.footprint, plan.sharedFiles);
   const kind = item.type === "spike" ? "A spike" : "A build item";
   return [
@@ -74,6 +90,24 @@ export function renderBrief(input: BriefInput): string {
     `    hum item block ${item.id} --reason "<why>" --question "<what to ask>"`,
     "  To file work you find outside this item, or a problem with Hum itself: hum report",
     "",
+    ...(item.type === "spike"
+      ? []
+      : [
+          "Checks and pull request",
+          "  On a commit, to run the project's checks, the guard on tests and the comment check:",
+          `    hum item check ${item.id}`,
+          "  Once they pass, to push it, open or update the draft pull request and wait for CI:",
+          `    hum item push ${item.id} --evidence <file>`,
+          "",
+        ]),
+    ...(structure.length === 0
+      ? []
+      : [
+          "Extra structure for this session",
+          "  Read these files in the build skill's folder before you start:",
+          ...structure.map((file) => `    references/${file}.md`),
+          "",
+        ]),
   ].join("\n");
 }
 
@@ -84,12 +118,14 @@ const PULL_WORDS: Record<PullRequestState, string> = {
   closed: "closed without being merged",
 };
 
+const CI_WORDS = { passing: "passed", failing: "failed", absent: "none reported" } as const;
+
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export interface StandingInput {
   run: RunRecord;
   item: RunItem;
-  pullRequest: { number: number; state: PullRequestState } | undefined;
+  pullRequest: { number: number; state: PullRequestState; description?: string } | undefined;
   /** The questions asked on the item, with the answers trusted people gave. */
   questions: readonly AskedEscalation[];
 }
@@ -118,7 +154,14 @@ export function renderStanding(input: StandingInput): string {
     pullRequest === undefined
       ? "  Pull request: none yet."
       : `  Pull request: #${pullRequest.number}, ${PULL_WORDS[pullRequest.state]}.`,
+    ...(item.checks === undefined
+      ? []
+      : [`  Checks: ${checksPassed(item.checks) ? "passed" : "failed"} on ${item.checks.commit.slice(0, 9)}.`]),
+    ...(item.ci === undefined ? [] : [`  CI: ${CI_WORDS[item.ci.result]} on ${item.ci.commit.slice(0, 9)}.`]),
     ...(item.outcome === "blocked" ? [`  Blocked: ${item.blockedReason ?? ""}`] : []),
+    ...(pullRequest?.description === undefined || pullRequest.description.trim() === ""
+      ? []
+      : ["  Its evidence, as the pull request holds it", indent(pullRequest.description.trim(), "    ")]),
     ...(asked.length === 0 ? [] : ["  Questions and answers", ...asked]),
     "",
   ].join("\n");

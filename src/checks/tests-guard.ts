@@ -1,0 +1,253 @@
+// The guard on tests (M2/TD-13): a test that is deleted, skipped or left with fewer assertions can
+// make a failing build pass. The guard compares an item's branch with its base and reports each of
+// these. It reads tests by their shape, language by language, and judges none of them: what it
+// reports stands when the evidence explains it, and the final review rules on the explanation.
+
+import type { ChangeKind, Comparison } from "./comparison.js";
+import type { Finding } from "./findings.js";
+import type { PathMatcher } from "./glob.js";
+import { scan, syntaxOf } from "./source.js";
+
+interface Declaration {
+  /** Matches where a test case is declared, with its name in the group `name`. */
+  pattern: RegExp;
+  /** Matches the start of a declaration that skips its own case, such as `it.skip(`. */
+  skips?: RegExp;
+}
+
+interface TestLanguage {
+  declarations: readonly Declaration[];
+  /** A decorator, an annotation or an attribute that skips the case declared around it or after it. */
+  skipAbove?: RegExp;
+  /** Skips a whole suite, or the case it is called in. */
+  skipInside?: RegExp;
+  assertion: RegExp;
+}
+
+const NAME = /(?<quote>["'`])(?<name>(?:\\.|(?!\k<quote>)[^\\])*)\k<quote>/.source;
+const BALANCED = /\((?:[^()"]|"(?:\\.|[^"\\])*")*\)/.source;
+
+const JAVASCRIPT: TestLanguage = {
+  declarations: [
+    {
+      // Between the function and its name, `it.each` takes a table: in brackets, or as a template.
+      pattern: new RegExp(
+        `(?<![.\\w$])x?(?:it|test|specify)(?:\\.(?!describe\\b)\\w+)*(?:\\s*\\((?:[^()]|\\([^()]*\\))*\\)|\\s*\`[^\`]*\`)?\\s*\\(\\s*${NAME}`,
+        "g",
+      ),
+      skips: /^(?:x|\w+(?:\.\w+)*\.(?:skip|todo|fixme|fails|failing)\b)/,
+    },
+  ],
+  skipInside:
+    /(?<![.\w$])(?:x(?:describe|context)|(?:describe|context|suite|test\.describe)(?:\.\w+)*\.(?:skip|todo))\s*\(|(?<![.\w$])(?:it|test)\.skip\s*\(\s*\)|\bthis\.skip\s*\(/g,
+  assertion: /(?<![.\w$])(?:expect|assert|expectTypeOf|assertType)(?:\.\w+)*\s*[(<]|\.should\b/g,
+};
+
+const PYTHON: TestLanguage = {
+  declarations: [{ pattern: /^[ \t]*(?:async[ \t]+)?def[ \t]+(?<name>test\w*)[ \t]*\(/gm }],
+  skipAbove:
+    /^[ \t]*@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.(?:skip|skipIf|skipUnless|expectedFailure)|skip(?:If|Unless)?|expectedFailure)\b/gm,
+  skipInside: /\b(?:pytest\.(?:skip|xfail)|self\.skipTest)\s*\(/g,
+  assertion: /^[ \t]*assert\b|\bself\.assert\w+\s*\(|\bpytest\.(?:raises|warns)\s*\(/gm,
+};
+
+const GO: TestLanguage = {
+  declarations: [
+    { pattern: /^func\s+(?<name>(?:Test|Benchmark|Fuzz)\w*)\s*\(/gm },
+    { pattern: /\b[tb]\.Run\(\s*"(?<name>(?:\\.|[^"\\])*)"/g },
+  ],
+  skipInside: /\b[tbf]\.Skip(?:f|Now)?\s*\(/g,
+  assertion: /\b[tbf]\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\s*\(|\b(?:assert|require)\.\w+\s*\(/g,
+};
+
+const RUBY: TestLanguage = {
+  declarations: [
+    {
+      pattern: new RegExp(`^[ \\t]*x?(?:it|specify|scenario|example|test)[ \\t]*\\(?[ \\t]*${NAME}`, "gm"),
+      skips: /^\s*x/,
+    },
+    { pattern: /^[ \t]*def[ \t]+(?<name>test_\w+)/gm },
+  ],
+  skipInside: /^[ \t]*(?:skip|pending)\b|^[ \t]*x(?:describe|context|feature)\b/gm,
+  assertion: /\bexpect\s*[({]|\b(?:assert|refute)\w*\b|\.should(?:_not)?\b|\.must_\w+/g,
+};
+
+const JVM: TestLanguage = {
+  declarations: [
+    {
+      // The annotation, any others after it, then the method: its name is the last word before `(`.
+      pattern: new RegExp(
+        `@(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\\b(?:\\s*${BALANCED})?(?:\\s*@\\w+(?:\\.\\w+)*(?:\\s*${BALANCED})?)*[^;{}()@]*?(?<name>\`[^\`\\n]+\`|\\w+)\\s*\\(`,
+        "g",
+      ),
+    },
+  ],
+  skipAbove: /@(?:Disabled|Ignore)\b/g,
+  assertion: /\b(?:assert\w*|verify|expect\w*|fail)\s*\(|\bAssert(?:ions)?\.\w+\s*\(|\bshould\w*\b/g,
+};
+
+const RUST: TestLanguage = {
+  declarations: [
+    {
+      pattern:
+        /#\[(?:\w+::)*test\b[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(?<name>\w+)/g,
+    },
+  ],
+  skipAbove: /#\[ignore\b[^\]]*\]/g,
+  assertion: /\b(?:debug_)?assert(?:_eq|_ne|_matches)?!/g,
+};
+
+const LANGUAGES: Readonly<Record<string, TestLanguage>> = {
+  ...Object.fromEntries(["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"].map((name) => [name, JAVASCRIPT])),
+  py: PYTHON,
+  go: GO,
+  rb: RUBY,
+  java: JVM,
+  kt: JVM,
+  kts: JVM,
+  rs: RUST,
+};
+
+function languageOf(path: string): TestLanguage | undefined {
+  const dot = path.lastIndexOf(".");
+  return dot === -1 ? undefined : LANGUAGES[path.slice(dot + 1).toLowerCase()];
+}
+
+interface Case {
+  name: string;
+  skipped: boolean;
+  assertions: number;
+}
+
+/** What a test file holds, as far as the guard reads it. */
+interface Tests {
+  cases: Case[];
+  /** Assertions above the first case: in what the cases share. */
+  shared: number;
+  /** Skips that sit on no case, as they are written. */
+  skips: string[];
+}
+
+const NO_TESTS: Tests = { cases: [], shared: 0, skips: [] };
+
+function readTests(text: string, path: string): Tests | undefined {
+  const language = languageOf(path);
+  const syntax = syntaxOf(path);
+  if (!language || !syntax) return undefined;
+  const code = scan(text, syntax)
+    .map((line) => line.code)
+    .join("\n");
+
+  const spans = new Map<number, { end: number; found: Case }>();
+  for (const { pattern, skips } of language.declarations) {
+    for (const match of code.matchAll(pattern)) {
+      const name = match.groups?.name ?? "";
+      const found = { name, skipped: skips?.test(match[0].trimStart()) ?? false, assertions: 0 };
+      if (!spans.has(match.index)) spans.set(match.index, { end: match.index + match[0].length, found });
+    }
+  }
+  const declared = [...spans.entries()].sort(([a], [b]) => a - b).map(([start, span]) => ({ start, ...span }));
+  const tests: Tests = { cases: declared.map((each) => each.found), shared: 0, skips: [] };
+  const label = (match: RegExpMatchArray) => match[0].trim().replace(/\s+/g, " ");
+
+  for (const match of language.skipAbove ? code.matchAll(language.skipAbove) : []) {
+    const target = declared.find((each) => each.end > match.index);
+    if (target) target.found.skipped = true;
+    else tests.skips.push(label(match));
+  }
+  for (const match of language.skipInside ? code.matchAll(language.skipInside) : []) tests.skips.push(label(match));
+  for (const match of code.matchAll(language.assertion)) {
+    const inside = declared.findLast((each) => each.start <= match.index);
+    if (inside) inside.found.assertions++;
+    else tests.shared++;
+  }
+  return tests;
+}
+
+function tally<T>(values: readonly T[]): Map<T, number> {
+  const counts = new Map<T, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return counts;
+}
+
+/** The values `before` holds more often than `after`, each once. */
+function lost<T>(before: readonly T[], after: readonly T[]): T[] {
+  const now = tally(after);
+  return [...tally(before)].filter(([value, count]) => count > (now.get(value) ?? 0)).map(([value]) => value);
+}
+
+const sum = (cases: readonly Case[], name: string, of: (found: Case) => number) =>
+  cases.filter((found) => found.name === name).reduce((total, found) => total + of(found), 0);
+
+interface Compared {
+  path: string;
+  kind: ChangeKind;
+  before: Tests | undefined;
+  after: Tests | undefined;
+}
+
+export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding[] {
+  const compared: Compared[] = [];
+  for (const change of comparison.changes) {
+    const from = change.from ?? change.path;
+    if (!isTest(change.path) && !isTest(from)) continue;
+    const beforeText = change.kind === "added" ? undefined : comparison.before(from);
+    const afterText = change.kind === "deleted" ? undefined : comparison.after(change.path);
+    compared.push({
+      path: change.path,
+      kind: change.kind,
+      before: change.kind === "added" ? NO_TESTS : beforeText === undefined ? undefined : readTests(beforeText, from),
+      after:
+        change.kind === "deleted" ? NO_TESTS : afterText === undefined ? undefined : readTests(afterText, change.path),
+    });
+  }
+
+  // A test that left one file for another moved. Each name gained somewhere pays for one lost elsewhere.
+  const gained = tally(
+    compared.flatMap(({ before, after }) =>
+      lost(after?.cases.map((found) => found.name) ?? [], before?.cases.map((found) => found.name) ?? []),
+    ),
+  );
+  const moved = (name: string): boolean => {
+    const left = gained.get(name) ?? 0;
+    if (left > 0) gained.set(name, left - 1);
+    return left > 0;
+  };
+
+  const findings: Finding[] = [];
+  const report = (path: string, message: string, subject?: string) =>
+    findings.push({ check: "tests", path, message, ...(subject === undefined ? {} : { subject }) });
+
+  for (const { path, kind, before, after } of compared) {
+    // A new file has nothing to lose. Its tests only count as where others may have moved to.
+    if (kind === "added") continue;
+    if (kind === "deleted") {
+      // A file Hum can read and finds no test in is a helper: deleting it weakens nothing by itself.
+      const empty = before !== undefined && before.cases.length === 0 && before.shared === 0;
+      const kept = before?.cases.every((found) => moved(found.name)) ?? false;
+      if (!empty && !(kept && (before?.cases.length ?? 0) > 0)) report(path, "the test file was deleted");
+      continue;
+    }
+    if (!before || !after) continue;
+    const names = (tests: Tests) => tests.cases.map((found) => found.name);
+    for (const name of lost(names(before), names(after))) {
+      if (!moved(name)) report(path, `the test "${name}" is gone`, name);
+    }
+    for (const name of new Set(names(after))) {
+      if (!names(before).includes(name)) continue;
+      const skippedBefore = sum(before.cases, name, (found) => Number(found.skipped));
+      const had = sum(before.cases, name, (found) => found.assertions);
+      const has = sum(after.cases, name, (found) => found.assertions);
+      if (sum(after.cases, name, (found) => Number(found.skipped)) > skippedBefore) {
+        report(path, `the test "${name}" is now skipped`, name);
+      } else if (has < had) {
+        report(path, `the test "${name}" has fewer assertions: ${had} before, ${has} now`, name);
+      }
+    }
+    for (const skip of lost(after.skips, before.skips)) report(path, `a new skip: \`${skip}\``);
+    if (after.shared < before.shared) {
+      report(path, `fewer assertions outside its tests: ${before.shared} before, ${after.shared} now`);
+    }
+  }
+  return findings;
+}

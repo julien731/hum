@@ -47,6 +47,10 @@ describe("npm package contents", () => {
     expect(files).toContain("opencode/server.js");
     expect(files).toContain("skills/doctor/SKILL.md");
     expect(files).toContain("skills/next/SKILL.md");
+    expect(files).toContain("skills/build/SKILL.md");
+    expect(files).toContain("skills/build/references/plan-template.md");
+    expect(files).toContain("skills/build/references/step-list.md");
+    expect(files).toContain("skills/build/references/reasoning.md");
   });
 
   it("the built CLI runs and prints its version", () => {

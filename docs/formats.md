@@ -29,6 +29,8 @@ The spec's frontmatter holds:
 
 Business rules (`BR-n`), acceptance criteria (`AC-n`) and open questions (`OQ-n`) are list items whose ID is in bold at the start, optionally followed by a short title. A spec needs at least one acceptance criterion. An open question counts as answered once its text starts with "Answered".
 
+These IDs are numbered inside one spec, and a plan's technical decisions (`TD-n`) inside one plan, so `BR-2` alone names a different rule in every feature. Outside its own spec and plan, a rule, a decision or a question is cited with the spec's key in front: `SL/BR-2`, `SL/TD-1`, `SL/OQ-2`. That is the only way code comments cite one: see [the comment check](#checks).
+
 <!-- example: test/fixtures/valid/hum/specs/shopping-list/spec.md -->
 ```markdown
 ---
@@ -152,6 +154,9 @@ A spec or plan counts as approved only when `status: approved` reached the defau
 - `trust.allow`: people trusted on top of the repository owner and the collaborators with write access.
 - `roles`: the model each agent tool uses for a role. Skills name the kind of model they need, never a model, so a project can change models in one place. The roles are `strong-reasoning`, `fast-cheap` and `different-family`; the tools are `claude-code`, `codex` and `opencode`. A step fails with a clear message when its role has no model for the tool it runs in.
 - `evidence.ai_disclosure`: whether pull requests include the [AI disclosure](#evidence). It's on unless set to `false`. Run records name the models either way.
+- `checks`: the commands that check the project, which files are its tests, and whether Hum checks the comments an item adds. See [Checks](#checks).
+- `structure`: which sessions get extra structure on top of a skill's main text. See [Extra structure](#extra-structure).
+- `review.sensitive_paths`: the paths whose changes a pull request always names for its reviewer, as [patterns](#path-patterns). Without it, Hum uses a list of its own that covers authentication, payments, migrations and secrets. See [Evidence](#evidence).
 - `limits`: how far one item's run may go before it stops and asks a person. See [Limits](#limits).
 
 <!-- example: test/fixtures/valid/hum/config.yaml -->
@@ -169,6 +174,20 @@ roles:
   fast-cheap:
     claude-code: haiku
     codex: gpt-5.5-mini
+checks:
+  commands:
+    - name: Tests
+      run: npm test
+    - name: Lint
+      run: npm run lint
+  tests: ["src/**/*.test.ts", "e2e/**"]
+structure:
+  - role: strong-reasoning
+    tool: opencode
+    model: ollama/qwen3-coder:30b
+    files: [plan-template, step-list]
+review:
+  sensitive_paths: ["src/auth/", "src/payments/", "db/migrations/"]
 limits:
   review_cycles: 2
   hours: 4
@@ -181,6 +200,38 @@ A skill declares its role in its frontmatter:
 metadata:
   hum-role: strong-reasoning
 ```
+
+### Checks
+
+`hum item check <ID>` runs on the last commit of an item's branch, and `hum item push` refuses a commit it hasn't passed. See [building an item](build.md).
+
+- `checks.commands`: the project's own checks, each with a `name` and the shell command to `run`. They run from the project's root, in the order written, and every one runs even when an earlier one failed. A command passes when it exits with code 0. Names are unique. Without any, only Hum's two checks below run.
+- `checks.tests`: which files are tests, as [patterns](#path-patterns). Without it, Hum knows the common layouts: `*.test.*`, `*.spec.*`, `*_test.*`, `*_spec.*`, `test_*.*`, `*Test.*` and `*Tests.*` anywhere, and everything under `__tests__/`, `src/test/`, `test/`, `tests/` and `spec/`.
+- `checks.comments`: set it to `false` to turn the comment check off, for a project whose own conventions differ.
+
+**The guard on tests** compares the test files of the branch with the default branch. It fails for a test file that was deleted, a test that is gone or newly skipped, and a test left with fewer assertions. It reads tests by their shape in JavaScript and TypeScript, Python, Go, Ruby, Java, Kotlin and Rust; in another language it only sees a deleted file. A test that moved to another file isn't gone.
+
+**The comment check** reads the comment lines the branch added, and fails for one that cites:
+
+- a work item of the project, such as `SL-2`;
+- an acceptance criterion, such as `AC-3`;
+- a pull request, as `#41` or as a link;
+- a path under `hum/specs/`;
+- a rule, a decision or a question without its spec's key: `BR-2`, `TD-7`, `OQ-1`.
+
+`SL/BR-2` passes. Text outside comments, lines the branch didn't add, and files of a kind Hum doesn't know are left alone. Comments are recognised by the file's extension.
+
+Either check lets a finding stand when the item's evidence explains it: an entry under [Deviations](#evidence) that names the file and, when there is one, the test or what the comment cites. The final review rules on the reason.
+
+#### Path patterns
+
+`checks.tests` and `review.sensitive_paths` take patterns written from the project's root, with `/` between folders. `*` matches inside one folder, `**` across folders, `?` one character, and a pattern that ends in `/` takes everything in that folder. Test patterns mind upper and lower case; sensitive paths don't.
+
+### Extra structure
+
+A skill's main text gives the goal and what "done" means, and leaves the order of work to the agent. Some models do better with more: a template to fill, a list of steps, a way to reason a problem through. A skill keeps these in its `references/` folder, and `structure` says which sessions are pointed at them. Each entry names a `role`, a `tool`, optionally a `model`, and the `files`: any of `plan-template`, `step-list` and `reasoning`. Without `model`, the entry holds for every model of the tool.
+
+`hum item start` names the files in the brief of a session whose role, tool and model match an entry, and names none otherwise. The model is the one the session's hooks reported.
 
 ### Limits
 
@@ -207,6 +258,8 @@ For the item it builds, the record holds:
 - `outcome`, once there is one: `built`, `blocked` (with a `blockedReason`), `failed` or `skipped`. A blocked item goes on once a trusted person has answered, and the outcome is then cleared.
 - `localFixRounds`, `ciFixRounds` and `reviewCycles`: what the item has used of its [limits](#limits).
 - `pullRequest`: the number of its pull request, once it has one.
+- `checks`: the last run of `hum item check`: the `commit` it ran on, when (`at`), and each check's `name` with whether it `passed`. `hum item push` pushes a commit only when every check passed on it.
+- `ci`: what CI last answered and for which `commit`: `passing`, `failing`, or `absent` for a project without CI. It is kept so that one failure isn't counted as two fix rounds. Where CI stands is asked of the code host each time.
 - `steps`: each stretch of work by one agent tool and model, such as building, a review cycle or a QA pass. A step has its name, the `role` it asked for, its `startedAt` and `endedAt`, and the `tool` and `model` that did it. `model` is left out when the tool's hooks didn't report it, and `tool` when the step ran outside an agent tool. `tokens` and `costUsd` are there only when the tool reported them, exactly as it did. Steps are kept whether or not pull requests show the AI disclosure, so results can be compared across models.
 - `blocks`: each time the item waited on a person, with `from`, `to` once the wait is over, the `reason`, and the `limit` that was reached when that is why: `local-fix-rounds`, `ci-fix-rounds`, `review-cycles`, `time` or `spending`. Time spent blocked doesn't count against `limits.hours`.
 
@@ -226,6 +279,21 @@ For the item it builds, the record holds:
       "reviewCycles": 1,
       "pullRequest": 14,
       "blockedReason": "It reached its limit of 2 local fix rounds.",
+      "checks": {
+        "commit": "3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c",
+        "at": "2026-12-01T10:12:00Z",
+        "results": [
+          { "name": "Tests", "passed": false },
+          { "name": "Lint", "passed": true },
+          { "name": "The guard on tests", "passed": true },
+          { "name": "The comment check", "passed": true }
+        ]
+      },
+      "ci": {
+        "commit": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+        "at": "2026-12-01T10:01:00Z",
+        "result": "passing"
+      },
       "steps": [
         {
           "step": "build",
@@ -299,15 +367,20 @@ For the item it builds, the record holds:
 
 ## Evidence
 
-Evidence is what every item's pull request must show a reviewer. Hum writes it into the pull request's description, people may edit it, and Hum reads it back. It starts with a marker naming the item, followed by these sections:
+Evidence is what every item's pull request must show a reviewer. It is the pull request's description: `hum item push` writes it, people may edit it, and Hum reads it back. It starts with a marker naming the item, followed by these sections:
 
 - **Intent**: what the change does and why.
-- **Proof**: tests run and their results, screenshots, logs.
-- **Risk**: starts with `**Level:** low`, `medium` or `high`, then any notes.
-- **AI disclosure**: which agents and models wrote and reviewed the change. It tells a reviewer what to watch for, for example when models of the same family both wrote and reviewed it, and meets the disclosure rules many projects have. A project can leave it out with `evidence.ai_disclosure: false`.
+- **Proof**: starts with `**Commit:**` and the commit the proof is for. Then, for each acceptance criterion by its ID, what shows it is met: tests run and their results, screenshots, logs. It ends with **Checks**, the checks Hum ran on that commit and what each answered.
+- **Deviations**: where the work departs from its plan and why, and why a test or a comment that [the checks](#checks) would refuse stands. `None.` when there is nothing to say.
+- **Risk**: starts with `**Level:** low`, `medium` or `high`, then any notes. It ends with **Always shown**, the changes a reviewer is shown whatever the level: a new dependency, a migration, and a path under `review.sensitive_paths`. The section is left out when the branch has none.
+- **AI disclosure**: which agent tools and models built the change. It tells a reviewer what to watch for, and meets the disclosure rules many projects have. A project can leave it out with `evidence.ai_disclosure: false`.
 - **Where to look**: where a reviewer's attention matters most.
 
-Headings match whatever their case, text a person adds inside a section is read with it, and sections Hum doesn't know are ignored, so a person can add screenshots or notes freely.
+The builder writes Intent, Proof, Deviations, Risk and Where to look. Hum writes the commit, **Checks**, **Always shown** and the AI disclosure from what it ran and recorded itself, and writes them again at every push, so an edit to those parts doesn't last.
+
+A new dependency is named when a `package.json` lists a package it didn't. For the other files that list dependencies, such as `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml` or a `Gemfile`, Hum says the file gained lines and may add one.
+
+Headings match whatever their case, text a person adds inside a section is read with it, and sections Hum doesn't know are kept as they are at each push, so a person can add screenshots or notes freely. A description written before the commit and the Deviations section existed is still read.
 
 <!-- example: test/fixtures/evidence.md -->
 ```markdown
@@ -316,16 +389,42 @@ Headings match whatever their case, text a person adds inside a section is read 
 ## Intent
 
 Lets a cook tick items off the list while shopping. Ticked items stay on the list, crossed out,
-until the list is cleared (spec AC-2).
+until the list is cleared.
 
 ## Proof
 
-- `npm test`: 48 passed, 0 failed.
-- End to end: tick, untick and clear on a list built from two recipes.
+**Commit:** 3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c
+
+- AC-1: `src/lists/tick.test.ts` ticks and unticks an item, and checks that it stays on the list.
+- AC-2: the end-to-end test clears a list built from two recipes, and only the ticked items go.
+
+### Checks
+
+- Tests: passed
+- Lint: passed
+- The guard on tests: passed
+- The comment check: passed
+
+## Deviations
+
+- `src/lists/list.test.ts`: the test "sorts by aisle" is gone. Sorting by aisle left this item when
+  the plan was approved, and the code it tested with it.
 
 ## Risk
 
 **Level:** low
 
 Touches only the list screen and one new column.
+
+### Always shown
+
+- Migration: `db/migrations/004_ticked.sql`.
+
+## AI disclosure
+
+Built by Claude Code with opus (strong-reasoning role).
+
+## Where to look
+
+`src/lists/clear.ts`: clearing deletes ticked items only.
 ```

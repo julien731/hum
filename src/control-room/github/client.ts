@@ -70,6 +70,8 @@ export interface Pull {
   draft: boolean;
   /** The branch it is to be merged into. */
   base: string;
+  /** The branch it comes from. Written `owner:branch` when that branch is in another repository. */
+  head: string;
   /** ISO 8601, like the other times. */
   createdAt: string;
   /** When it was last marked ready for review. Null for one that was never a draft. */
@@ -77,6 +79,27 @@ export interface Pull {
   mergedAt: string | null;
   /** Null until it is merged. Empty when the account no longer exists. */
   mergedBy: string | null;
+}
+
+/** A check run or a commit status on a commit, in GitHub's own words. */
+export interface CommitCheck {
+  name: string;
+  /** False while it is queued or running. */
+  completed: boolean;
+  /** How it ended, in lower case: `success`, `failure`, `cancelled`, `skipped`… Null until it has. */
+  conclusion: string | null;
+  url: string | null;
+  /** What the check says of its result in a line, when it says anything. */
+  summary: string | null;
+}
+
+export interface NewPull {
+  /** A branch of the repository. */
+  head: string;
+  base: string;
+  title: string;
+  body: string;
+  draft: boolean;
 }
 
 export interface IssueChanges {
@@ -109,6 +132,10 @@ export interface GitHubClient {
   listPulls(): Promise<Pull[]>;
   /** The paths a pull request changes, from the repository's root. A renamed file counts under both names. */
   listPullFiles(number: number): Promise<string[]>;
+  createPull(pull: NewPull): Promise<Pull>;
+  updatePull(number: number, changes: { body: string }): Promise<void>;
+  /** Every check run and commit status of a commit. Empty when it has none, or GitHub doesn't hold the commit. */
+  listChecks(commit: string): Promise<CommitCheck[]>;
 
   /** Every issue, open or closed, oldest first. Pull requests are left out. */
   listIssues(): Promise<Issue[]>;
@@ -154,6 +181,8 @@ export const WRITES = [
   "removeSubIssue",
   "addBlockedBy",
   "removeBlockedBy",
+  "createPull",
+  "updatePull",
 ] as const satisfies ReadonlyArray<keyof GitHubClient>;
 
 /** GitHub refused a request, or couldn't be reached. */

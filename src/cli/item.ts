@@ -2,8 +2,10 @@
 // the item stands, does its part, records it and ends with the budget line.
 
 import { openProject, type Project } from "../project/project.js";
+import { checkItem, readGiven } from "../runs/check.js";
 import { localRunEnv, type RunEnv } from "../runs/env.js";
 import { blockItem, missingHooks, type StepResult, startItem } from "../runs/item.js";
+import { DEFAULT_WAIT_MS, pushItem } from "../runs/push.js";
 import type { Command } from "./io.js";
 import { EXIT_USAGE } from "./main.js";
 import { isItemId, readOptions } from "./options.js";
@@ -18,6 +20,8 @@ interface Step {
   prepare(args: string[]): Run | undefined;
 }
 
+const unreadable = (message: string): StepResult => ({ ok: false, out: "", err: `${message}\n`, budget: undefined });
+
 const STEPS: readonly Step[] = [
   {
     name: "start",
@@ -27,6 +31,40 @@ const STEPS: readonly Step[] = [
       const [id, ...more] = args;
       if (!isItemId(id) || more.length > 0) return undefined;
       return (project, env) => startItem(project, env, id);
+    },
+  },
+  {
+    name: "check",
+    usage: "hum item check <ID> [--evidence <file>]",
+    summary: "Run the project's checks, the guard on tests and the comment check on the last commit",
+    prepare(args) {
+      const options = readOptions(args, ["evidence"]);
+      const [id, ...more] = options?.positionals ?? [];
+      if (!options || !isItemId(id) || more.length > 0) return undefined;
+      return async (project, env) => {
+        const given = readGiven(env, options.values.evidence);
+        if (given !== undefined && "unreadable" in given) return unreadable(given.unreadable);
+        return checkItem(project, env, id, given);
+      };
+    },
+  },
+  {
+    name: "push",
+    usage: "hum item push <ID> [--evidence <file>] [--wait <minutes>]",
+    summary: "Push a commit whose checks passed, open or update the draft pull request, wait for CI",
+    prepare(args) {
+      const options = readOptions(args, ["evidence", "wait"]);
+      const [id, ...more] = options?.positionals ?? [];
+      const wait = options?.values.wait;
+      const minutes = wait === undefined ? undefined : Number(wait);
+      if (!options || !isItemId(id) || more.length > 0) return undefined;
+      if (minutes !== undefined && !(wait?.trim() !== "" && Number.isFinite(minutes) && minutes >= 0)) return undefined;
+      return async (project, env) => {
+        const given = readGiven(env, options.values.evidence);
+        if (given !== undefined && "unreadable" in given) return unreadable(given.unreadable);
+        const waitMs = minutes === undefined ? DEFAULT_WAIT_MS : minutes * 60_000;
+        return pushItem(project, env, id, { evidence: given, waitMs });
+      };
     },
   },
   {
@@ -50,7 +88,7 @@ const USAGE = ["Usage:", ...STEPS.map((step) => `  ${step.usage.padEnd(width)}  
 export function makeItemCommand(env: RunEnv): Command {
   return {
     name: "item",
-    summary: "Run a step of a work item: start, block",
+    summary: "Run a step of a work item: start, check, push, block",
     async run(args, io) {
       const [name, ...rest] = args;
       const step = STEPS.find((candidate) => candidate.name === name);

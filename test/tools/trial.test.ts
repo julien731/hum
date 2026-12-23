@@ -1,0 +1,137 @@
+// What `npm run test:tools` does before it reaches GitHub: finding the sandbox it was asked for, and
+// giving each build a copy of the trial project that shares nothing with any other run.
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { parseConfig } from "../../src/formats/config.js";
+import { parsePlan } from "../../src/formats/plan.js";
+import { validatePath } from "../../src/formats/project.js";
+import { SpecFrontmatterSchema } from "../../src/formats/spec.js";
+import { FEATURE_NAME } from "../../src/model/documents.js";
+import { repoRoot } from "../helpers.js";
+import { namespaced, planTrials, readSandbox, trialFiles } from "./trial.mjs";
+
+const temps: string[] = [];
+afterEach(() => {
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function folder(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "hum-trial-"));
+  temps.push(root);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return root;
+}
+
+describe("a trial's namespace", () => {
+  const original = trialFiles(repoRoot);
+  const namespace = { key: "T4FA9C10", feature: "pantry-4fa9c1-0", repository: "sandbox-owner/sandbox" };
+  const files = namespaced(original, namespace);
+
+  it("is a valid Hum project with one item of its own", () => {
+    const root = folder(files);
+    const planFile = "hum/specs/pantry-4fa9c1-0/plan.md";
+
+    expect(validatePath("hum", root).diagnostics).toEqual([]);
+    expect(parsePlan(files[planFile] ?? "", planFile, namespace.feature).value?.items).toMatchObject([
+      { id: "T4FA9C10-1", type: "build", dependsOn: [] },
+    ]);
+    expect(files["hum/specs/pantry-4fa9c1-0/spec.md"]).toContain("key: T4FA9C10\n");
+  });
+
+  it("names the sandbox as its control room and keeps the project's checks", () => {
+    const config = parseConfig(files["hum/config.yaml"] ?? "", "hum/config.yaml").value;
+
+    expect(config?.controlRoom?.repository).toBe("sandbox-owner/sandbox");
+    expect(config?.checks.commands).toEqual([{ name: "Tests", run: "npm test" }]);
+  });
+
+  it("leaves nothing of the original's key, feature or repository under hum/", () => {
+    const hum = Object.entries(files).filter(([path]) => path.startsWith("hum/"));
+
+    expect(hum.map(([path]) => path).sort()).toEqual([
+      "hum/config.yaml",
+      "hum/specs/pantry-4fa9c1-0/plan.md",
+      "hum/specs/pantry-4fa9c1-0/spec.md",
+    ]);
+    for (const [, text] of hum) {
+      expect(text).not.toMatch(/\bPT\b/);
+      expect(text).not.toContain("pantry-totals");
+      expect(text).not.toContain("example-org");
+    }
+  });
+
+  it("doesn't touch the code", () => {
+    const code = (all: Record<string, string>) =>
+      Object.fromEntries(Object.entries(all).filter(([path]) => !path.startsWith("hum/")));
+
+    expect(code(files)).toEqual(code(original));
+    expect(Object.keys(code(files)).sort()).toEqual(["README.md", "package.json", "src/units.js", "test/units.js"]);
+  });
+});
+
+describe("the trials of a run", () => {
+  it("gives each tool a project, and one more that changes hands from the first tool to the last", () => {
+    const { run, builds, handover } = planTrials(["claude", "codex", "opencode"]);
+
+    expect(run).toMatch(/^\d{14}-[0-9a-f]{6}$/);
+    expect(builds.map((trial) => [trial.tool, trial.name])).toEqual([
+      ["claude", "claude"],
+      ["codex", "codex"],
+      ["opencode", "opencode"],
+    ]);
+    expect(handover).toMatchObject({ name: "handover", from: "claude", to: "opencode" });
+  });
+
+  it("gives every project a key, a feature name and a branch nobody else has", () => {
+    const { builds, handover } = planTrials(["claude", "codex", "opencode"]);
+    const trials = [...builds, ...(handover ? [handover] : [])];
+
+    for (const trial of trials) {
+      expect(SpecFrontmatterSchema.shape.key.safeParse(trial.key).success).toBe(true);
+      expect(trial.feature).toMatch(FEATURE_NAME);
+      expect(trial.item).toBe(`${trial.key}-1`);
+      expect(trial.branch).toBe(`hum/${trial.item}`);
+    }
+    for (const field of ["name", "key", "feature", "branch"] as const) {
+      expect(new Set(trials.map((trial) => trial[field])).size).toBe(4);
+    }
+    expect(planTrials(["claude"]).builds[0]?.key).not.toBe(builds[0]?.key);
+  });
+
+  it("has no handover with one tool", () => {
+    expect(planTrials(["codex"])).toMatchObject({ builds: [{ tool: "codex" }], handover: undefined });
+  });
+});
+
+describe("the sandbox a run is asked to use", () => {
+  const config = "control_room:\n  adapter: github\n  repository: example-org/real-work\n";
+  const asked = "HUM_TEST_GITHUB_REPO=sandbox-owner/sandbox\nHUM_TEST_GITHUB_TOKEN=made-up-token\n";
+
+  it("is the one .env names", () => {
+    const root = folder({ "hum/config.yaml": config, ".env": asked });
+
+    expect(readSandbox(root)).toEqual({ repository: "sandbox-owner/sandbox", token: "made-up-token" });
+  });
+
+  it("is none without a .env, or without a token in it", () => {
+    expect(readSandbox(folder({ "hum/config.yaml": config }))).toBeUndefined();
+    expect(
+      readSandbox(folder({ "hum/config.yaml": config, ".env": "HUM_TEST_GITHUB_REPO=sandbox-owner/sandbox\n" })),
+    ).toBeUndefined();
+  });
+
+  it("is never the project's own control room", () => {
+    const root = folder({
+      "hum/config.yaml": config,
+      ".env": asked.replace("sandbox-owner/sandbox", "Example-Org/Real-Work"),
+    });
+
+    expect(() => readSandbox(root)).toThrow("this project's own control room");
+  });
+});

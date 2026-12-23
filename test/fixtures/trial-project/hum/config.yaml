@@ -1,0 +1,9 @@
+# A made-up project. The trial puts its own sandbox repository here before it runs.
+control_room:
+  adapter: github
+  repository: example-org/pantry
+checks:
+  commands:
+    - name: Tests
+      run: npm test
+  tests: ["test/**"]

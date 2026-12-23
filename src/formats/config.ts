@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AGENT_TOOLS, ROLES, type RoleMap } from "../model/roles.js";
+import { AGENT_TOOLS, type AgentTool, ROLES, type Role, type RoleMap } from "../model/roles.js";
 import type { Parsed } from "./spec.js";
 import { checkSchema, parseLocatedYaml } from "./yaml.js";
 
@@ -44,6 +44,71 @@ export const DEFAULT_LIMITS: Limits = {
   spendUsd: undefined,
 };
 
+/** One of the project's own checks, such as its linter or its tests. */
+export interface CheckCommand {
+  name: string;
+  /** A shell command, run from the project's root. It passes when it exits with code 0. */
+  run: string;
+}
+
+export interface Checks {
+  commands: CheckCommand[];
+  /** Which files are tests, as patterns from the project's root. */
+  tests: string[];
+  /** Whether the comments an item adds are checked for what they cite (M2/TD-18). */
+  comments: boolean;
+}
+
+/** Layouts most projects use. A project with another one lists its own under `checks.tests`. */
+export const DEFAULT_TEST_FILES = [
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/*_test.*",
+  "**/*_spec.*",
+  "**/test_*.*",
+  "**/*Test.*",
+  "**/*Tests.*",
+  "**/__tests__/**",
+  "**/src/test/**",
+  "test/**",
+  "tests/**",
+  "spec/**",
+];
+
+/** Authentication, payments, migrations and secrets (M2/TD-12). */
+export const DEFAULT_SENSITIVE_PATHS = [
+  "**/auth/**",
+  "**/*auth.*",
+  "**/*authentication*",
+  "**/*login*",
+  "**/*password*",
+  "**/*session*",
+  "**/payment*/**",
+  "**/*payment*",
+  "**/billing/**",
+  "**/*billing*",
+  "**/*checkout*",
+  "**/migrations/**",
+  "**/migrate/**",
+  "**/*secret*",
+  "**/*credential*",
+  "**/.env*",
+  "**/*.pem",
+  "**/*.key",
+];
+
+/** The files of extra structure a skill keeps under `references/`, by name. */
+export const STRUCTURE_FILES = ["plan-template", "step-list", "reasoning"] as const;
+export type StructureFile = (typeof STRUCTURE_FILES)[number];
+
+/** Gives one pairing of role, tool and model extra structure. Without `model`, every model of the tool. */
+export interface StructureRule {
+  role: Role;
+  tool: AgentTool;
+  model: string | undefined;
+  files: StructureFile[];
+}
+
 /** hum/config.yaml: the project's settings. Every section is optional. */
 export const ConfigSchema = z.strictObject({
   control_room: ControlRoomSchema.optional(),
@@ -69,6 +134,35 @@ export const ConfigSchema = z.strictObject({
       spend_usd: z.number().positive().optional(),
     })
     .optional(),
+  checks: z
+    .strictObject({
+      commands: z
+        .array(z.strictObject({ name: z.string().min(1), run: z.string().min(1) }))
+        .default([])
+        .refine((commands) => new Set(commands.map((command) => command.name)).size === commands.length, {
+          error: "two checks have the same name",
+        }),
+      tests: z.array(z.string().min(1)).optional(),
+      comments: z.boolean().default(true),
+    })
+    .optional(),
+  structure: z
+    .array(
+      z.strictObject({
+        role: z.enum(ROLES, { error: `expected one of ${ROLES.join(", ")}` }),
+        tool: z.enum(AGENT_TOOLS, { error: `expected one of ${AGENT_TOOLS.join(", ")}` }),
+        model: z.string().min(1).optional(),
+        files: z
+          .array(z.enum(STRUCTURE_FILES, { error: `expected one of ${STRUCTURE_FILES.join(", ")}` }))
+          .min(1, { error: "expected at least one file" }),
+      }),
+    )
+    .optional(),
+  review: z
+    .strictObject({
+      sensitive_paths: z.array(z.string().min(1)).optional(),
+    })
+    .optional(),
 });
 
 export interface Config {
@@ -79,6 +173,10 @@ export interface Config {
   /** Pull requests include the AI disclosure section. Run records name the models either way. */
   aiDisclosure: boolean;
   limits: Limits;
+  checks: Checks;
+  structure: StructureRule[];
+  /** Paths whose changes are always shown to a person (M2/BR-15). */
+  sensitivePaths: string[];
 }
 
 export function parseConfig(text: string, file: string): Parsed<Config> {
@@ -101,6 +199,13 @@ export function parseConfig(text: string, file: string): Parsed<Config> {
             spendUsd: value.limits.spend_usd,
           }
         : DEFAULT_LIMITS,
+      checks: {
+        commands: value.checks?.commands ?? [],
+        tests: value.checks?.tests ?? DEFAULT_TEST_FILES,
+        comments: value.checks?.comments ?? true,
+      },
+      structure: (value.structure ?? []).map(({ role, tool, model, files }) => ({ role, tool, model, files })),
+      sensitivePaths: value.review?.sensitive_paths ?? DEFAULT_SENSITIVE_PATHS,
     },
     diagnostics,
   };

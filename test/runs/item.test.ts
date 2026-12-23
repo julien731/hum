@@ -312,6 +312,11 @@ describe("resuming an item", () => {
     build: strong-reasoning, opencode, openrouter/z-ai/glm-5.3-flash, since 2026-12-01T09:45:00Z
   Counted: 1 local fix round, 0 CI fix rounds, 0 review cycles.
   Pull request: #${pull}, a draft.
+  Its evidence, as the pull request holds it
+    <!-- hum:evidence item=SL-1 -->
+    ## Intent
+
+    Delivers SL-1.
 
 Switched to the branch hum/SL-1.
 `);

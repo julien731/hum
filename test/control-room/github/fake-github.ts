@@ -8,9 +8,12 @@
 // - editing someone else's issue, and creating a label in the repository, take write access;
 // - editing someone else's comment takes write access;
 // - only people with write access may ask what someone's permission is;
-// - putting a label on an issue that already has it does nothing, and leaves no event.
+// - putting a label on an issue that already has it does nothing, and leaves no event;
+// - a pull request is opened from a branch someone pushed, one open pull request per branch, and its
+//   description is edited by who opened it or by someone with write access.
 
 import {
+  type CommitCheck,
   type GitHubClient,
   GitHubError,
   type Issue,
@@ -55,6 +58,8 @@ export interface OpenedPull {
   files?: string[];
   /** Default `main`. */
   base?: string;
+  /** Default `patch-<number>`. */
+  head?: string;
 }
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -71,6 +76,8 @@ export class FakeGitHub {
   private readonly issues: StoredIssue[] = [];
   private readonly files = new Map<string, PublishedDocument>();
   private readonly pulls: StoredPull[] = [];
+  private readonly branches = new Map<string, string>();
+  private readonly checks = new Map<string, CommitCheck[]>();
   private minutes = 0;
   private commentIds = 9000;
 
@@ -111,6 +118,7 @@ export class FakeGitHub {
       state: "open",
       draft,
       base,
+      head: opened.head ?? `patch-${number}`,
       createdAt: this.tick(),
       readyAt: null,
       mergedAt: null,
@@ -142,6 +150,28 @@ export class FakeGitHub {
 
   closePullRequest(number: number): void {
     this.pull(number).state = "closed";
+  }
+
+  /** A branch as git pushed it, which is no request to the API. */
+  push(branch: string, commit: string): void {
+    this.branches.set(branch, commit);
+  }
+
+  /** The commit a pushed branch is on. */
+  branch(name: string): string | undefined {
+    return this.branches.get(name);
+  }
+
+  /** What CI says of a commit from now on. A check is completed and successful unless it says otherwise. */
+  report(commit: string, checks: Array<Partial<CommitCheck> & { name: string }>): void {
+    this.checks.set(
+      commit,
+      checks.map((check) => {
+        const completed = check.completed ?? true;
+        const conclusion = completed ? (check.conclusion ?? "success") : null;
+        return { name: check.name, completed, conclusion, url: check.url ?? null, summary: check.summary ?? null };
+      }),
+    );
   }
 
   /** Each thing that happens to a pull request happens a minute after the one before. */
@@ -246,6 +276,27 @@ export class FakeGitHub {
       defaultBranch: read("defaultBranch", () => "main"),
       listPulls: read("listPulls", () => this.pulls.map(({ files: _, ...pull }) => ({ ...pull }))),
       listPullFiles: read("listPullFiles", (number) => [...this.pull(number).files]),
+
+      createPull: write("createPull", ({ head, base, body, draft }) => {
+        if (!this.branches.has(head)) {
+          throw new GitHubError(422, "GitHub answered 422: Validation Failed: head is invalid");
+        }
+        if (this.pulls.some((pull) => pull.state === "open" && pull.head === head)) {
+          throw new GitHubError(422, `GitHub answered 422: A pull request already exists for ${head}.`);
+        }
+        const number = this.openPullRequest({ author: login, body, draft, base, head });
+        const { files: _, ...pull } = this.pull(number);
+        return { ...pull };
+      }),
+
+      updatePull: write("updatePull", (number, changes) => {
+        const pull = this.pull(number);
+        if (!sameName(pull.author, login)) need("write", "edit someone else's pull request");
+        pull.body = changes.body;
+        this.issue(number).body = changes.body;
+      }),
+
+      listChecks: read("listChecks", (commit) => (this.checks.get(commit) ?? []).map((check) => ({ ...check }))),
 
       listIssues: read("listIssues", () =>
         this.issues.filter((issue) => !issue.pullRequest).map((issue) => this.public(issue)),

@@ -12,6 +12,20 @@ roles:
   fast-cheap:
     claude-code: haiku
     codex: gpt-5.5-mini
+checks:
+  commands:
+    - name: Tests
+      run: npm test
+    - name: Lint
+      run: npm run lint
+  tests: ["src/**/*.test.ts", "e2e/**"]
+structure:
+  - role: strong-reasoning
+    tool: opencode
+    model: ollama/qwen3-coder:30b
+    files: [plan-template, step-list]
+review:
+  sensitive_paths: ["src/auth/", "src/payments/", "db/migrations/"]
 limits:
   review_cycles: 2
   hours: 4

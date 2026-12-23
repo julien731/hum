@@ -1,8 +1,8 @@
-// Against real git, in scratch repositories: what `hum item start` relies on to put a checkout on an
-// item's branch, and where the cache goes.
+// Against real git, in scratch repositories: what the steps of an item rely on to put a checkout on
+// its branch, compare it with the default branch, run the project's checks and push.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -132,5 +132,266 @@ describe("the checkout an item is built in", () => {
 
     expect(() => workspace(folder).switchTo("hum/SL-2")).toThrow(/README\.md/);
     expect(workspace(folder).branch()).toBe("main");
+  });
+});
+
+/** A clone of a repository whose `main` holds a few files, on the branch `hum/SL-1`. */
+function cloned(files: Record<string, string | Buffer> = {}): { origin: string; folder: string } {
+  const origin = repository();
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(origin, path, ".."), { recursive: true });
+    writeFileSync(join(origin, path), text);
+  }
+  git(origin, "add", ".");
+  git(origin, "commit", "--quiet", "--allow-empty", "--message", "Files");
+  const folder = scratch();
+  git(folder, "clone", "--quiet", origin, ".");
+  git(folder, "switch", "--quiet", "--create", "hum/SL-1");
+  return { origin, folder };
+}
+
+function commit(folder: string, message = "Work"): string {
+  git(folder, "add", "--all");
+  git(folder, "commit", "--quiet", "--message", message);
+  return git(folder, "rev-parse", "HEAD");
+}
+
+describe("the commit a checkout is on", () => {
+  it("is known in a repository with one, and nowhere else", () => {
+    const folder = repository();
+    const empty = scratch();
+    git(empty, "init", "--quiet");
+
+    expect(workspace(folder).head()).toBe(git(folder, "rev-parse", "HEAD"));
+    expect(workspace(empty).head()).toBeUndefined();
+    expect(workspace(scratch()).head()).toBeUndefined();
+  });
+});
+
+describe("the changes that aren't committed", () => {
+  it("are none in a clean checkout", () => {
+    expect(workspace(repository()).uncommitted()).toEqual([]);
+  });
+
+  it("are the files changed, staged, moved and new, whatever their names", () => {
+    const { folder } = cloned({ "src/list.ts": "a\n", "src/old name.ts": "b\n", "src/gone.ts": "c\n" });
+    writeFileSync(join(folder, "src/list.ts"), "changed\n");
+    writeFileSync(join(folder, "src/staged.ts"), "new\n");
+    git(folder, "add", "src/staged.ts");
+    git(folder, "mv", "src/old name.ts", "src/new name.ts");
+    rmSync(join(folder, "src/gone.ts"));
+    mkdirSync(join(folder, "notes/deep"), { recursive: true });
+    writeFileSync(join(folder, "notes/deep/été.md"), "todo\n");
+
+    expect(workspace(folder).uncommitted().sort()).toEqual([
+      "notes/deep/été.md",
+      "src/gone.ts",
+      "src/list.ts",
+      "src/new name.ts",
+      "src/staged.ts",
+    ]);
+  });
+
+  it("are only the project's, from its root, when the project is a folder of the repository", () => {
+    const { folder } = cloned({ "apps/web/src/list.ts": "a\n", "README.md": "# Box\n" });
+    writeFileSync(join(folder, "apps/web/src/list.ts"), "changed\n");
+    writeFileSync(join(folder, "apps/web/new.ts"), "new\n");
+    writeFileSync(join(folder, "README.md"), "# Changed\n");
+
+    expect(workspace(join(folder, "apps/web")).uncommitted().sort()).toEqual(["new.ts", "src/list.ts"]);
+  });
+
+  it("leave out what the project tells git to ignore", () => {
+    const { folder } = cloned({ ".gitignore": "coverage/\n" });
+    mkdirSync(join(folder, "coverage"));
+    writeFileSync(join(folder, "coverage/index.html"), "<p>98%</p>\n");
+
+    expect(workspace(folder).uncommitted()).toEqual([]);
+  });
+});
+
+describe("an item's branch against the default branch", () => {
+  const base = {
+    "src/list.ts": "export const one = 1;\nexport const two = 2;\n",
+    "src/old.ts": "export const old = true;\n",
+    "src/moved.ts": "export const moved = 1;\nexport const kept = 2;\nexport const also = 3;\n",
+    "logo.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]),
+  };
+
+  it("lists what the branch changes, with each file before and after and the lines it added", () => {
+    const { folder } = cloned(base);
+    writeFileSync(
+      join(folder, "src/list.ts"),
+      "export const one = 1;\n// Adds.\nexport const two = 2;\nexport const three = 3;\n",
+    );
+    rmSync(join(folder, "src/old.ts"));
+    renameSync(join(folder, "src/moved.ts"), join(folder, "src/renamed.ts"));
+    writeFileSync(join(folder, "src/café.ts"), "export const coffee = true;\n");
+    writeFileSync(join(folder, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x09]));
+    commit(folder);
+
+    const comparison = workspace(folder).compare("main");
+
+    expect(comparison.base).toBe(git(folder, "rev-parse", "origin/main"));
+    expect([...comparison.changes].sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: "logo.png", kind: "modified" },
+      { path: "src/café.ts", kind: "added" },
+      { path: "src/list.ts", kind: "modified" },
+      { path: "src/old.ts", kind: "deleted" },
+      { path: "src/renamed.ts", kind: "modified", from: "src/moved.ts" },
+    ]);
+    expect(comparison.before("src/list.ts")).toBe(base["src/list.ts"]);
+    expect(comparison.after("src/list.ts")).toContain("// Adds.\n");
+    expect(comparison.before("src/old.ts")).toBe(base["src/old.ts"]);
+    expect(comparison.after("src/old.ts")).toBeUndefined();
+    expect(comparison.before("src/café.ts")).toBeUndefined();
+    expect(comparison.after("src/café.ts")).toBe("export const coffee = true;\n");
+    expect(comparison.before("logo.png")).toBeUndefined();
+    expect(comparison.after("logo.png")).toBeUndefined();
+    expect(comparison.addedLines("src/list.ts")).toEqual([2, 4]);
+    expect(comparison.addedLines("src/café.ts")).toEqual([1]);
+    expect(comparison.addedLines("src/renamed.ts")).toEqual([]);
+    expect(comparison.addedLines("src/old.ts")).toEqual([]);
+  });
+
+  it("reads the commit, not the files on disk", () => {
+    const { folder } = cloned(base);
+    writeFileSync(join(folder, "src/list.ts"), "committed\n");
+    commit(folder);
+    writeFileSync(join(folder, "src/list.ts"), "not committed\n");
+    writeFileSync(join(folder, "src/loose.ts"), "new\n");
+
+    const comparison = workspace(folder).compare("main");
+
+    expect(comparison.changes).toEqual([{ path: "src/list.ts", kind: "modified" }]);
+    expect(comparison.after("src/list.ts")).toBe("committed\n");
+  });
+
+  it("starts from where the branch left the default branch, however far that one has gone since", () => {
+    const { origin, folder } = cloned(base);
+    const left = git(folder, "rev-parse", "HEAD");
+    writeFileSync(join(folder, "src/new.ts"), "export {};\n");
+    commit(folder);
+    writeFileSync(join(origin, "src/elsewhere.ts"), "export {};\n");
+    commit(origin, "Someone else's work");
+
+    const comparison = workspace(folder).compare("main");
+
+    expect(comparison.base).toBe(left);
+    expect(comparison.changes).toEqual([{ path: "src/new.ts", kind: "added" }]);
+    // The fetch brought the default branch up to date on the way.
+    expect(git(folder, "rev-parse", "origin/main")).toBe(git(origin, "rev-parse", "main"));
+  });
+
+  it("names files from the project's root and leaves out the rest of the repository", () => {
+    const { folder } = cloned({ "apps/web/src/list.ts": "a\n", "README.md": "# Box\n" });
+    writeFileSync(join(folder, "apps/web/src/list.ts"), "a\nb\n");
+    writeFileSync(join(folder, "README.md"), "# Changed\n");
+    commit(folder);
+
+    const comparison = workspace(join(folder, "apps/web")).compare("main");
+
+    expect(comparison.changes).toEqual([{ path: "src/list.ts", kind: "modified" }]);
+    expect(comparison.before("src/list.ts")).toBe("a\n");
+    expect(comparison.after("src/list.ts")).toBe("a\nb\n");
+    expect(comparison.addedLines("src/list.ts")).toEqual([2]);
+  });
+
+  it("holds whatever the person's own git settings are", () => {
+    const { folder } = cloned(base);
+    git(folder, "config", "diff.noprefix", "true");
+    git(folder, "config", "diff.mnemonicPrefix", "true");
+    git(folder, "config", "color.ui", "always");
+    writeFileSync(join(folder, "src/list.ts"), `${base["src/list.ts"]}export const three = 3;\n`);
+    commit(folder);
+
+    expect(workspace(folder).compare("main").addedLines("src/list.ts")).toEqual([3]);
+  });
+
+  it("falls back on the local branch without a remote, and says so when there is none to compare with", () => {
+    const folder = repository();
+    git(folder, "switch", "--quiet", "--create", "hum/SL-1");
+    writeFileSync(join(folder, "list.txt"), "flour\n");
+    commit(folder);
+
+    expect(workspace(folder).compare("main").changes).toEqual([{ path: "list.txt", kind: "added" }]);
+    expect(() => workspace(folder).compare("trunk")).toThrow("git knows no branch trunk to compare this one with.");
+  });
+});
+
+describe("one of the project's check commands", () => {
+  const node = (script: string) => `node -e ${JSON.stringify(script)}`;
+
+  it("passes when it exits with 0, and fails otherwise, with what it printed to both streams in order", () => {
+    const here = workspace(repository());
+
+    const passed = here.run(node("console.log('one'); console.error('two'); console.log('three')"), 30_000);
+    const failed = here.run(node("console.error('boom'); process.exit(3)"), 30_000);
+
+    expect(passed).toEqual({ passed: true, output: "one\ntwo\nthree\n", timedOut: false });
+    expect(failed).toEqual({ passed: false, output: "boom\n", timedOut: false });
+  });
+
+  it("runs in a shell, from the project's root, with nothing to read", () => {
+    const folder = repository();
+    mkdirSync(join(folder, "apps/web"), { recursive: true });
+    const here = workspace(join(folder, "apps/web"));
+
+    const where = here.run(`${node("console.log(process.cwd())")} && echo done`, 30_000);
+    const input = here.run(node("console.log(JSON.stringify(require('fs').readFileSync(0, 'utf8')))"), 30_000);
+
+    expect(where.output).toBe(`${join(folder, "apps/web")}\ndone\n`);
+    expect(input).toMatchObject({ passed: true, output: '""\n' });
+  });
+
+  it("fails a command that doesn't exist", () => {
+    const result = workspace(repository()).run("hum-no-such-command --now", 30_000);
+
+    expect(result.passed).toBe(false);
+    expect(result.timedOut).toBe(false);
+  });
+
+  it("is stopped when it takes longer than it is given", () => {
+    const result = workspace(repository()).run(node("console.log('started'); setTimeout(() => {}, 60000)"), 1500);
+
+    expect(result).toMatchObject({ passed: false, timedOut: true });
+    expect(result.output).toContain("started\n");
+  });
+});
+
+describe("pushing an item's branch", () => {
+  it("sends it to origin and follows it there", () => {
+    const { origin, folder } = cloned();
+    writeFileSync(join(folder, "list.txt"), "flour\n");
+    const head = commit(folder);
+
+    workspace(folder).push("hum/SL-1");
+
+    expect(git(origin, "rev-parse", "hum/SL-1")).toBe(head);
+    expect(git(folder, "rev-parse", "--abbrev-ref", "hum/SL-1@{upstream}")).toBe("origin/hum/SL-1");
+    // Nothing new to send is no failure.
+    expect(() => workspace(folder).push("hum/SL-1")).not.toThrow();
+  });
+
+  it("refuses with git's own words when origin holds commits this checkout lacks, and overwrites nothing", () => {
+    const { origin, folder } = cloned();
+    const other = scratch();
+    git(other, "clone", "--quiet", origin, ".");
+    git(other, "switch", "--quiet", "--create", "hum/SL-1");
+    writeFileSync(join(other, "theirs.txt"), "theirs\n");
+    const theirs = commit(other);
+    git(other, "push", "--quiet", "origin", "hum/SL-1");
+    writeFileSync(join(folder, "mine.txt"), "mine\n");
+    commit(folder);
+
+    expect(() => workspace(folder).push("hum/SL-1")).toThrow(/rejected/);
+    expect(git(origin, "rev-parse", "hum/SL-1")).toBe(theirs);
+  });
+
+  it("refuses without an origin", () => {
+    const folder = repository();
+    git(folder, "switch", "--quiet", "--create", "hum/SL-1");
+
+    expect(() => workspace(folder).push("hum/SL-1")).toThrow(/origin/);
   });
 });
