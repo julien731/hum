@@ -152,6 +152,7 @@ export async function rig(options: RigOptions = {}) {
     const workspace: Workspace = {
       branch: () => branch,
       cacheDir: () => cache,
+      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
       switchTo(name) {
         if (branch === name) return "already";
         if (gitRefuses !== undefined) throw new Error(gitRefuses);

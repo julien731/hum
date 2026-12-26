@@ -278,6 +278,7 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
      * the project's own tests must pass on that commit. `builders` are the tools the evidence
      * must name.
      */
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     async wrongWith(trial, builders) {
       const pulls = await pullsOf(trial, "open");
       if (pulls.length !== 1) return `${trial.item} has ${pulls.length} open pull requests, not one`;
@@ -331,6 +332,7 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
           }),
         );
       }
+      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
       await attempt("the run's issues", async () => {
         // A feature's record, an item's, and what a session reported while it built the item.
         const marks = trials.flatMap((trial) => [

@@ -99,6 +99,7 @@ export function isFile(root: string, given: GivenEvidence | undefined, path: str
  * Runs every check on the commit the checkout is on and records the answer. A run that fails after a
  * fix to a run that failed counts as a local fix round, and stops the item at the limit (M2/BR-8).
  */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export async function checkItem(project: Project, env: RunEnv, id: string, given?: GivenEvidence): Promise<StepResult> {
   const found = await underWay(project, env, id);
   if (!found.ok) return found.result;

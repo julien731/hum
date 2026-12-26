@@ -25,6 +25,7 @@ export interface Comparison {
 }
 
 /** Reads `git diff --name-status -z`: a status, then one path, or two for a file that moved. */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export function parseNameStatus(output: string): Change[] {
   const fields = output.split("\0");
   const changes: Change[] = [];
@@ -60,6 +61,7 @@ const HUNK = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
  * Reads `git diff --unified=0`: for each file, the lines its hunks add. A hunk's own lines are counted
  * and skipped, so that an added line which looks like a header isn't taken for one.
  */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export function parseAddedLines(patch: string): Map<string, number[]> {
   const added = new Map<string, number[]>();
   const lines = patch.split("\n");

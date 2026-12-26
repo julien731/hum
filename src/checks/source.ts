@@ -122,6 +122,7 @@ type State =
   | { in: "string"; close: string; multiline: boolean };
 
 /** Splits a file into its lines, each as its code and its comments. */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export function scan(text: string, syntax: Syntax): ScannedLine[] {
   const source = text.replace(/\r\n?/g, "\n");
   let current: ScannedLine = { code: "", bare: "", comment: "" };

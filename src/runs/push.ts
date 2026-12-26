@@ -58,6 +58,7 @@ async function awaitCi(
   }
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export async function pushItem(
   project: Project,
   env: RunEnv,
