@@ -12,6 +12,11 @@ export function oneLine(text: string): string {
   return first.length > 160 ? `${first.slice(0, 159)}…` : first;
 }
 
+/** The reason of a block, if it says anything: an issue edited by hand can hold an empty one. */
+export function givenReason(reason: string | undefined): string | undefined {
+  return reason?.trim() ? reason : undefined;
+}
+
 // A collision is only with work that has started. Ready or approved, its run stopped and can go on.
 const STATE_WORDS: Partial<Record<ItemState, string>> = {
   "in-review": "in review",
@@ -25,8 +30,8 @@ export function reasonText(reason: BlockedReason): string {
     case "dependency":
       return `waits on ${list(reason.items)}: ${reason.items.length === 1 ? "its pull request isn't" : "their pull requests aren't"} merged`;
     case "blocked": {
-      const why = oneLine(reason.reason ?? "");
-      return `blocked by ${reason.by}${why === "" ? ", with no reason given" : `: ${why}`}`;
+      const given = givenReason(reason.reason);
+      return `blocked by ${reason.by}${given === undefined ? ", with no reason given" : `: ${oneLine(given)}`}`;
     }
     case "hold":
       return `held by ${reason.by}${reason.on === "feature" ? ", with its whole feature" : ""}`;

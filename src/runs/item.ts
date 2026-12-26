@@ -20,7 +20,7 @@ import type { ApprovedPlan } from "../project/plans.js";
 import type { Project } from "../project/project.js";
 import { readWork, type Work } from "../scheduler/read.js";
 import type { ScheduledItem } from "../scheduler/schedule.js";
-import { reasonText } from "../scheduler/words.js";
+import { givenReason, reasonText } from "../scheduler/words.js";
 import { renderBrief, renderStanding } from "./brief.js";
 import { allowanceOf, budgetLine, type CountedLimit, exhausted, leftOf, limitWords, usageOf } from "./budget.js";
 import { branchOf, dropCachedItem, readMark, writeCachedItem } from "./cache.js";
@@ -250,40 +250,74 @@ async function begin(open: OpenItem, now: Date): Promise<StepResult> {
   };
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
+type Status = ReturnType<typeof statusOf>;
+
+const standingOf = (open: OpenItem, run: RunRecord, item: RunItem) =>
+  renderStanding({
+    run,
+    item,
+    pullRequest: open.work.pullRequests.get(open.item.id),
+    questions: escalationsOf(open.record),
+  });
+
+/** The questions on the item's record that nobody has closed, answered or not. */
+const openQuestions = (open: OpenItem) => escalationsOf(open.record).filter((question) => !question.closed);
+
+/** Shows a blocked item to a session that can't go on with it, and what it waits on. */
+function stillBlocked(
+  open: OpenItem,
+  run: RunRecord,
+  item: RunItem,
+  status: NonNullable<Status>,
+  now: Date,
+): StepResult {
+  const { id } = open.item;
+  const given = givenReason(status.reason);
+  const why =
+    given === undefined ? `${id} is blocked by ${status.by}, with no reason given.` : `${id} is blocked: ${given}`;
+  const waits =
+    openQuestions(open).length > 0
+      ? "It waits on an answer to the question on its record, from someone this project trusts."
+      : "No question is open on its record: whoever blocked it lifts the block in the control room.";
+  remember(open, run, item);
+  return {
+    ok: false,
+    out: [brief(open), standingOf(open, run, item)].join("\n"),
+    err: `${why} ${waits}\n`,
+    budget: budgetOf(open, item, now),
+  };
+}
+
+/** Closes what was asked, and says how the block was lifted. */
+async function closeQuestions(open: OpenItem, status: Status): Promise<string> {
+  for (const question of openQuestions(open)) {
+    await open.project.room.closeEscalation(open.record.ref, question.ref);
+  }
+  return status?.status === "blocked"
+    ? "The block is lifted: the question on its record is answered."
+    : "The block was lifted in the control room.";
+}
+
+/** Shows the item under way in the control room, and records the run when something in it changed. */
+async function saveResumed(open: OpenItem, report: RunReport, item: RunItem, status: Status): Promise<void> {
+  const pull = open.work.pullRequests.get(open.item.id);
+  const wanted: StoredStatus = { status: pull?.state === "ready" ? "in-review" : "in-progress" };
+  if (status?.status !== wanted.status) await open.project.room.setStatus(open.record.ref, wanted);
+  if (item === itemOf(report.run, open.item.id)) remember(open, report.run, item);
+  else await save(open, report.run, item);
+}
+
 async function resume(open: OpenItem, report: RunReport, now: Date): Promise<StepResult> {
-  const { project, env, record } = open;
-  const { room } = project;
   const { id } = open.item;
   const { run } = report;
   const recorded = itemOf(run, id);
-  const pull = open.work.pullRequests.get(id);
-  const status = statusOf(record);
-  const questions = escalationsOf(record);
-  const asked = questions.filter((question) => !question.closed);
-  const standing = (item: RunItem) => renderStanding({ run, item, pullRequest: pull, questions });
-
-  if (status?.status === "blocked" && !asked.some((question) => question.answers.length > 0)) {
-    const why =
-      status.reason === undefined
-        ? `${id} is blocked by ${status.by}, with no reason given.`
-        : `${id} is blocked: ${status.reason}`;
-    const waits =
-      asked.length > 0
-        ? "It waits on an answer to the question on its record, from someone this project trusts."
-        : "No question is open on its record: whoever blocked it lifts the block in the control room.";
-    remember(open, run, recorded);
-    return {
-      ok: false,
-      out: [brief(open), standing(recorded)].join("\n"),
-      err: `${why} ${waits}\n`,
-      budget: budgetOf(open, recorded, now),
-    };
-  }
+  const status = statusOf(open.record);
+  const answered = openQuestions(open).some((question) => question.answers.length > 0);
+  if (status?.status === "blocked" && !answered) return stillBlocked(open, run, recorded, status, now);
 
   const lifted = status?.status === "blocked" || openBlock(recorded) !== undefined;
-  let item = lifted ? unblock(recorded, now) : recorded;
-  const limit = exhausted(usageOf(item, now), allowanceOf(item, project.config.limits));
+  const unblocked = lifted ? unblock(recorded, now) : recorded;
+  const limit = exhausted(usageOf(unblocked, now), allowanceOf(unblocked, open.project.config.limits));
 
   // The switch comes before any write: were the question closed and the switch then refused, the
   // block would stay on with nothing left to answer.
@@ -299,26 +333,15 @@ async function resume(open: OpenItem, report: RunReport, now: Date): Promise<Ste
     }
   }
 
-  const notes: string[] = [];
-  if (lifted) {
-    for (const question of asked) await room.closeEscalation(record.ref, question.ref);
-    notes.push(
-      status?.status === "blocked"
-        ? "The block is lifted: the question on its record is answered."
-        : "The block was lifted in the control room.",
-    );
-  }
-  if (limit) return stopOnLimit(open, run, item, limit, now);
+  const notes = lifted ? [await closeQuestions(open, status)] : [];
+  if (limit) return stopOnLimit(open, run, unblocked, limit, now);
   notes.push(...moved);
 
-  item = resumeBuild(item, pairingOf(env), now);
-  const wanted: StoredStatus = { status: pull?.state === "ready" ? "in-review" : "in-progress" };
-  if (status?.status !== wanted.status) await room.setStatus(record.ref, wanted);
-  if (item === recorded) remember(open, run, item);
-  else await save(open, run, item);
+  const item = resumeBuild(unblocked, pairingOf(open.env), now);
+  await saveResumed(open, report, item, status);
   return {
     ok: true,
-    out: [brief(open), standing(item), ...notes, ...(notes.length > 0 ? [""] : [])].join("\n"),
+    out: [brief(open), standingOf(open, run, item), ...notes, ...(notes.length > 0 ? [""] : [])].join("\n"),
     err: "",
     budget: budgetOf(open, item, now),
   };
