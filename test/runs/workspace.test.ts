@@ -219,6 +219,34 @@ describe("the changes that aren't committed", () => {
   });
 });
 
+describe("what the commit a checkout is on holds", () => {
+  it("is a file that was committed, changed since or not, and no file that is only new or staged", () => {
+    const { folder } = cloned({ "package.json": "{}\n", "src/list.ts": "a\n" });
+    writeFileSync(join(folder, "package.json"), '{ "private": true }\n');
+    writeFileSync(join(folder, "evidence.md"), "## Intent\n");
+    writeFileSync(join(folder, "src/staged.ts"), "new\n");
+    git(folder, "add", "src/staged.ts");
+    const checkout = workspace(folder);
+
+    expect(checkout.committed("package.json")).toBe(true);
+    expect(checkout.committed("src/list.ts")).toBe(true);
+    expect(checkout.committed("evidence.md")).toBe(false);
+    expect(checkout.committed("src/staged.ts")).toBe(false);
+  });
+
+  it("is read from the project's root when the project is a folder of the repository", () => {
+    const { folder } = cloned({ "apps/web/package.json": "{}\n", "README.md": "# Box\n" });
+    const checkout = workspace(join(folder, "apps/web"));
+
+    expect(checkout.committed("package.json")).toBe(true);
+    expect(checkout.committed("README.md")).toBe(false);
+  });
+
+  it("is nothing outside a repository", () => {
+    expect(workspace(scratch()).committed("package.json")).toBe(false);
+  });
+});
+
 describe("an item's branch against the default branch", () => {
   const base = {
     "src/list.ts": "export const one = 1;\nexport const two = 2;\n",

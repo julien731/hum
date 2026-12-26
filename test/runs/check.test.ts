@@ -190,7 +190,7 @@ Every check passed. \`hum item push SL-1\` pushes this commit.
 
     expect(dirty.ok).toBe(false);
     expect(dirty.err).toBe(
-      "These files have changes that aren't committed:\n  src/lists/list.ts\n  notes.txt\nCommit them first, or remove them: the checks run on what a push would send. The evidence file is left out when it is passed with --evidence.\n",
+      "These files have changes that aren't committed:\n  src/lists/list.ts\n  notes.txt\nCommit them first, or remove them: the checks run on what a push would send. The evidence file passed with --evidence is left out, unless the commit holds a file at its path.\n",
     );
     expect(dirty.budget).toContain("Budget for SL-1");
 
@@ -202,6 +202,41 @@ Every check passed. \`hum item push SL-1\` pushes this commit.
       "This checkout is on the branch main, and SL-1 is built on hum/SL-1. `hum item start SL-1` switches to it.\n",
     );
     expect(clone.ran).toEqual([]);
+    expect((await r.run()).item.checks).toBeUndefined();
+  });
+
+  it("leaves out the evidence file it is given, but not a file the commit holds that is passed as evidence", async () => {
+    const { r, clone } = await started();
+    clone.commit({ "package.json": '{ "scripts": { "test": "vitest run" } }\n' });
+    clone.loose.push("package.json");
+
+    const tracked = await clone.check("SL-1", written(["AC-1", "AC-2"]), "package.json");
+
+    expect(tracked.ok).toBe(false);
+    expect(tracked.err).toContain("These files have changes that aren't committed:\n  package.json\n");
+    expect(clone.ran).toEqual([]);
+    expect((await r.run()).item.checks).toBeUndefined();
+
+    clone.loose.length = 0;
+    clone.loose.push("notes/evidence.md");
+    const spared = await clone.check("SL-1", written(["AC-1", "AC-2"]), "./notes/evidence.md");
+
+    expect(spared.ok).toBe(true);
+  });
+
+  it("records nothing when a passing command changed a committed file that is passed as evidence", async () => {
+    const { r, clone } = await started();
+    clone.commit({ "package.json": '{ "scripts": { "test": "vitest run" } }\n' });
+    clone.commands["npm test"] = () => {
+      clone.loose.push("package.json");
+      return {};
+    };
+
+    const result = await clone.check("SL-1", written(["AC-1", "AC-2"]), "package.json");
+
+    expect(result.ok).toBe(false);
+    expect(result.err).toContain("The check commands changed these files");
+    expect(result.err).toContain("\n  package.json\n");
     expect((await r.run()).item.checks).toBeUndefined();
   });
 

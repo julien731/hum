@@ -111,10 +111,18 @@ function movedBy(open: OpenItem, head: string, changed: readonly string[]): stri
   ].join("\n");
 }
 
-/** Whether the file a command was given is this one of the project's. */
-export function isFile(root: string, given: GivenEvidence | undefined, path: string): boolean {
-  if (given === undefined || given.file === "-") return false;
-  return relative(root, resolve(root, given.file)).split("\\").join("/") === path;
+/**
+ * The project's files with changes that aren't committed, less the evidence file a command was
+ * given. A file the commit holds is one the checks read, whatever it is passed as, so only a file
+ * the commit doesn't hold is left out.
+ */
+export function looseFiles(open: OpenItem, given: GivenEvidence | undefined): string[] {
+  const workspace = open.env.workspace();
+  const all = workspace.uncommitted();
+  if (given === undefined || given.file === "-") return all;
+  const { root } = open.project;
+  const evidence = relative(root, resolve(root, given.file)).split("\\").join("/");
+  return all.filter((path) => path !== evidence || workspace.committed(path));
 }
 
 /** What the checks answered, as it is recorded and as it is printed. */
@@ -164,7 +172,7 @@ async function ready(
     const message = [
       "These files have changes that aren't committed:",
       ...dirty,
-      "Commit them first, or remove them: the checks run on what a push would send. The evidence file is left out when it is passed with --evidence.",
+      "Commit them first, or remove them: the checks run on what a push would send. The evidence file passed with --evidence is left out, unless the commit holds a file at its path.",
     ].join("\n");
     return { ok: false, message };
   }
@@ -214,13 +222,7 @@ export async function checkItem(project: Project, env: RunEnv, id: string, given
   if (spent) return stopOnLimit(open, run, found.item, spent, started);
   const refused = (message: string) => refusal(message, budgetOf(open, found.item, started));
 
-  const loose = () =>
-    listed(
-      env
-        .workspace()
-        .uncommitted()
-        .filter((path) => !isFile(project.root, given, path)),
-    );
+  const loose = () => listed(looseFiles(open, given));
   const checkout = await ready(open, loose);
   if (!checkout.ok) return refused(checkout.message);
   const { head } = checkout;

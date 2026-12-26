@@ -87,8 +87,9 @@ export interface Clone {
   pushRefuses: string | undefined;
   /** What the command reads on its standard input. */
   stdin: string | undefined;
-  check(id: string, evidence?: string): Promise<StepResult>;
-  push(id: string, options?: { evidence?: string; waitMs?: number }): Promise<StepResult>;
+  /** `file` is where the evidence was read from, when it wasn't the standard input. */
+  check(id: string, evidence?: string, file?: string): Promise<StepResult>;
+  push(id: string, options?: { evidence?: string; file?: string; waitMs?: number }): Promise<StepResult>;
   start(id: string): Promise<StepResult>;
   block(id: string, why: { reason: string; question?: string }): Promise<StepResult>;
   count(id: string, kind: Parameters<typeof countAgainstLimit>[3]): Promise<StepResult>;
@@ -168,6 +169,7 @@ export async function rig(options: RigOptions = {}) {
       },
       head: () => tip().commit,
       uncommitted: () => [...state.loose],
+      committed: (path) => path in tip().files,
       compare(against) {
         if (against !== "main") throw new Error(`git knows no branch ${against} to compare this one with.`);
         return comparisonOf(base, tip().files);
@@ -206,7 +208,7 @@ export async function rig(options: RigOptions = {}) {
       if (!result.ok) throw new Error(result.message);
       return result.project;
     };
-    const passed = (text: string | undefined) => (text === undefined ? undefined : { file: "-", text });
+    const passed = (text: string | undefined, file = "-") => (text === undefined ? undefined : { file, text });
     return Object.assign(state, {
       env,
       cache,
@@ -226,9 +228,9 @@ export async function rig(options: RigOptions = {}) {
         return commit;
       },
       head: () => tip().commit,
-      check: async (id: string, text?: string) => checkItem(await opened(), env, id, passed(text)),
-      push: async (id: string, options: { evidence?: string; waitMs?: number } = {}) => {
-        const push: PushOptions = { evidence: passed(options.evidence), waitMs: options.waitMs };
+      check: async (id: string, text?: string, file?: string) => checkItem(await opened(), env, id, passed(text, file)),
+      push: async (id: string, options: { evidence?: string; file?: string; waitMs?: number } = {}) => {
+        const push: PushOptions = { evidence: passed(options.evidence, options.file), waitMs: options.waitMs };
         return pushItem(await opened(), env, id, push);
       },
       start: async (id: string) => startItem(await opened(), env, id),

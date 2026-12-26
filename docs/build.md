@@ -31,7 +31,7 @@ Each one ends with [the budget line](item.md#limits-and-the-budget).
 
 ## Checks
 
-`hum item check <ID>` runs on the commit the checkout is on, which must be on the item's branch, `hum/<ID>`, with nothing left uncommitted: what is checked is what a push would send. The evidence file passed with `--evidence` is the one file that may stay uncommitted.
+`hum item check <ID>` runs on the commit the checkout is on, which must be on the item's branch, `hum/<ID>`, with nothing left uncommitted: what is checked is what a push would send. The evidence file passed with `--evidence` is the one file that may stay uncommitted, as long as the commit holds no file at its path: a changed file of the project's counts, whatever it is passed as.
 
 It runs, in this order:
 

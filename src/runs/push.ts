@@ -9,7 +9,7 @@ import { checksPassed, type RunItem, type RunRecord } from "../model/records.js"
 import type { Project } from "../project/project.js";
 import { allowanceOf, exhausted, leftOf, usageOf } from "./budget.js";
 import { branchOf } from "./cache.js";
-import { compare, type GivenEvidence, headOf, isFile, ownSettings, short } from "./check.js";
+import { compare, type GivenEvidence, headOf, looseFiles, ownSettings, short } from "./check.js";
 import type { RunEnv } from "./env.js";
 import { checkLines, composeEvidence, disclosure, EVIDENCE_SHAPE, readBuilderEvidence } from "./evidence.js";
 import { budgetOf, type OpenItem, refusal, type StepResult, save, stopOnLimit, underWay } from "./item.js";
@@ -281,10 +281,7 @@ export async function pushItem(
   if (!described.ok) return refused(described.message);
 
   const notes: string[] = [];
-  const loose = env
-    .workspace()
-    .uncommitted()
-    .filter((path) => !isFile(project.root, options.evidence, path)).length;
+  const loose = looseFiles(open, options.evidence).length;
   if (loose > 0) {
     notes.push(`${plural(loose, "file has", "files have")} changes that aren't committed: they aren't pushed.`);
   }

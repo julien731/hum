@@ -29,6 +29,8 @@ export interface Workspace {
   head(): string | undefined;
   /** The project's files with changes that aren't committed, new files included, from the project's root. */
   uncommitted(): string[];
+  /** Whether the commit the checkout is on holds this path, given from the project's root. */
+  committed(path: string): boolean;
   /**
    * The commit the checkout is on against where it left `origin`'s branch `base`, which is fetched
    * first. Throws when git knows no such branch.
@@ -138,6 +140,7 @@ export function localWorkspace(cwd: () => string): Workspace {
       }
       return paths;
     },
+    committed: (path) => quiet(cwd(), ["cat-file", "-e", `HEAD:./${path}`]) !== undefined,
     compare(base) {
       const has = (ref: string) => quiet(cwd(), ["rev-parse", "--verify", "--quiet", ref]) !== undefined;
       // Without a network the copy the last fetch left decides.

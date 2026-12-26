@@ -552,6 +552,22 @@ SL-1's draft pull request #5 is ready for its review.
     expect(result.out).toMatch(/^1 file has changes that aren't committed: they aren't pushed\.\nPushed /);
   });
 
+  it("doesn't note the evidence file it is given, unless the commit holds a file at its path", async () => {
+    const { r, clone, commit } = await checked();
+    r.github.report(commit, [{ name: "test" }]);
+    clone.loose.push("evidence.md");
+
+    const spared = await clone.push("SL-1", { evidence: EVIDENCE, file: "evidence.md" });
+
+    expect(spared.out).toMatch(/^Pushed /);
+
+    clone.loose.length = 0;
+    clone.loose.push("src/lists/list.ts");
+    const tracked = await clone.push("SL-1", { evidence: EVIDENCE, file: "src/lists/list.ts" });
+
+    expect(tracked.out).toMatch(/^1 file has changes that aren't committed: they aren't pushed\.\n/);
+  });
+
   it("refuses an accepted item, and one whose time has run out", async () => {
     const { r, clone, commit } = await checked();
     r.github.report(commit, [{ name: "test" }]);
