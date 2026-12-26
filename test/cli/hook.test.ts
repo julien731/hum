@@ -1,11 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { type HookEnv, makeHookCommand } from "../../src/cli/hook.js";
 import { DEFAULT_LIMITS } from "../../src/formats/config.js";
 import { RunItemSchema } from "../../src/model/records.js";
-import { readMark, writeCachedItem } from "../../src/runs/cache.js";
+import { readMark, writeCachedItem, writeMark } from "../../src/runs/cache.js";
 import type { Variables } from "../../src/runs/session.js";
 import { bufferIo } from "../helpers.js";
 
@@ -323,6 +323,27 @@ describe("hum hook", () => {
     const at = checkout("main");
     await hook(at, { hook_event_name: "SessionStart", session_id: "0195-t", cwd: at.cwd, model: "gpt-5.5" }, CODEX);
     expect(readMark(at.cache, "0195-t")).toEqual({ tool: "codex", model: "gpt-5.5" });
+  });
+
+  it("removes the marks of old sessions when a session starts, and only then", async () => {
+    const at = checkout("main");
+    const session = (hook_event_name: string) => ({ hook_event_name, session_id: "s-2", cwd: at.cwd });
+    writeMark(at.cache, "s-1", { tool: "codex" });
+    const old = new Date("2026-10-01T00:00:00Z");
+    utimesSync(join(at.cache, "sessions", "s-1.json"), old, old);
+
+    await hook(at, session("UserPromptSubmit"));
+    expect(readMark(at.cache, "s-1")).toEqual({ tool: "codex" });
+    await hook(at, session("SessionStart"));
+    expect(readMark(at.cache, "s-1")).toBeUndefined();
+    expect(readMark(at.cache, "s-2")).toEqual({ tool: "claude-code" });
+  });
+
+  it("marks a session in a folder without hum/, once the checkout has a cache", async () => {
+    const at = checkout("hum/SL-2", { hum: false });
+    running(at);
+    await hook(at, { hook_event_name: "SessionStart", session_id: "s-1", cwd: at.cwd });
+    expect(readMark(at.cache, "s-1")).toEqual({ tool: "claude-code" });
   });
 
   it("leaves no mark for an event that names no session", async () => {

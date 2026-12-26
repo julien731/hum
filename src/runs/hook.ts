@@ -36,39 +36,64 @@ export function readHookEvent(text: string): HookEvent | undefined {
   }
 }
 
+/** A part of a shell command: what it adds to the word it is in, and where the next one starts. */
+interface Part {
+  text: string;
+  next: number;
+}
+
+/** One character, or the one a backslash escapes. Undefined where the shell would run another command. */
+function readCharacter(command: string, at: number): Part | undefined {
+  if (command.startsWith("`", at) || command.startsWith("$(", at)) return undefined;
+  const escapes = command.startsWith("\\", at) && at + 1 < command.length;
+  const from = escapes ? at + 1 : at;
+  return { text: command.charAt(from), next: from + 1 };
+}
+
+/** Undefined when the quote is never closed. */
+function readSingleQuoted(command: string, at: number): Part | undefined {
+  const end = command.indexOf("'", at + 1);
+  return end === -1 ? undefined : { text: command.slice(at + 1, end), next: end + 1 };
+}
+
+/** Undefined when the quote is never closed, or when it runs another command, which double quotes allow. */
+function readDoubleQuoted(command: string, at: number): Part | undefined {
+  let text = "";
+  let next = at + 1;
+  while (next < command.length && command[next] !== '"') {
+    const read = readCharacter(command, next);
+    if (!read) return undefined;
+    text += read.text;
+    next = read.next;
+  }
+  return next < command.length ? { text, next: next + 1 } : undefined;
+}
+
+function readPart(command: string, at: number): Part | undefined {
+  const char = command.charAt(at);
+  if (char === "'") return readSingleQuoted(command, at);
+  if (char === '"') return readDoubleQuoted(command, at);
+  if (/[;&|<>()\n\r]/.test(char)) return undefined;
+  return readCharacter(command, at);
+}
+
 /** The words of a shell command, or undefined when it does more than run one program. */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 function singleCommand(command: string): string[] | undefined {
   const words: string[] = [];
   let word: string | undefined;
-  let quote: '"' | "'" | undefined;
-  for (let at = 0; at < command.length; at++) {
-    const char = command[at] ?? "";
-    if (quote === "'") {
-      if (char === "'") quote = undefined;
-      else word = (word ?? "") + char;
-      continue;
-    }
-    // Inside double quotes too, these run another command.
-    if (char === "`" || (char === "$" && command[at + 1] === "(")) return undefined;
-    if (char === "\\" && at + 1 < command.length) {
-      word = (word ?? "") + command[++at];
-    } else if (quote === '"') {
-      if (char === '"') quote = undefined;
-      else word = (word ?? "") + char;
-    } else if (char === '"' || char === "'") {
-      quote = char;
-      word ??= "";
-    } else if (/[;&|<>()\n\r]/.test(char)) {
-      return undefined;
-    } else if (/\s/.test(char)) {
+  let at = 0;
+  while (at < command.length) {
+    if (/[^\S\n\r]/.test(command.charAt(at))) {
       if (word !== undefined) words.push(word);
       word = undefined;
-    } else {
-      word = (word ?? "") + char;
+      at++;
+      continue;
     }
+    const part = readPart(command, at);
+    if (!part) return undefined;
+    word = (word ?? "") + part.text;
+    at = part.next;
   }
-  if (quote !== undefined) return undefined;
   if (word !== undefined) words.push(word);
   return words;
 }

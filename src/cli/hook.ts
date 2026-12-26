@@ -6,7 +6,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentTool } from "../model/roles.js";
 import { itemOfBranch, pruneMarks, readCachedItem, writeMark } from "../runs/cache.js";
-import { hookAnswer, readHookEvent } from "../runs/hook.js";
+import { type HookEvent, hookAnswer, readHookEvent } from "../runs/hook.js";
 import type { Variables } from "../runs/session.js";
 import { branchIn, gitDir } from "../runs/workspace.js";
 import type { Command } from "./io.js";
@@ -29,31 +29,37 @@ function toolOf(args: readonly string[], variables: Variables): AgentTool {
   return variables.PLUGIN_ROOT ? "codex" : "claude-code";
 }
 
+/** Leaves the session's mark in `cache`, and clears old ones when a session starts. */
+function markSession(env: HookEnv, args: readonly string[], event: HookEvent, cache: string): void {
+  if (event.session_id === undefined) return;
+  try {
+    writeMark(cache, event.session_id, { tool: toolOf(args, env.variables()), model: event.model });
+    if (event.hook_event_name === "SessionStart") pruneMarks(cache, env.now());
+  } catch {
+    // A git folder that can't be written still gets its answer.
+  }
+}
+
+function answerTo(env: HookEnv, args: readonly string[], event: HookEvent): object | undefined {
+  const cwd = event.cwd ?? env.cwd();
+  const dir = env.gitDir(cwd);
+  if (dir === undefined) return undefined;
+  const cache = join(dir, "hum");
+  // Only in a project that uses Hum: the plugin's hooks run in every session of the tool.
+  if (existsSync(join(cwd, "hum")) || existsSync(cache)) markSession(env, args, event, cache);
+  const id = itemOfBranch(branchIn(dir));
+  const cached = id === undefined ? undefined : readCachedItem(cache, id);
+  return hookAnswer(event, { now: env.now(), cached, script: env.script(), cwd });
+}
+
 export function makeHookCommand(env: HookEnv): Command {
   return {
     name: "hook",
     summary: "Answer an agent tool's hook: the budget line, and a refusal once a limit is reached",
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     async run(args, io) {
       try {
         const event = readHookEvent(await env.input());
-        if (!event) return 0;
-        const cwd = event.cwd ?? env.cwd();
-        const dir = env.gitDir(cwd);
-        if (dir === undefined) return 0;
-        const cache = join(dir, "hum");
-        // Only in a project that uses Hum: the plugin's hooks run in every session of the tool.
-        if (event.session_id !== undefined && (existsSync(join(cwd, "hum")) || existsSync(cache))) {
-          try {
-            writeMark(cache, event.session_id, { tool: toolOf(args, env.variables()), model: event.model });
-            if (event.hook_event_name === "SessionStart") pruneMarks(cache, env.now());
-          } catch {
-            // A git folder that can't be written still gets its answer.
-          }
-        }
-        const id = itemOfBranch(branchIn(dir));
-        const cached = id === undefined ? undefined : readCachedItem(cache, id);
-        const answer = hookAnswer(event, { now: env.now(), cached, script: env.script(), cwd });
+        const answer = event && answerTo(env, args, event);
         if (answer) io.out(`${JSON.stringify(answer)}\n`);
       } catch {
         // A hook that fails would stop the session it runs in.
