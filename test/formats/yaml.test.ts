@@ -60,3 +60,35 @@ describe("an alias that names nothing", () => {
     expect(parseConfig("# Settings\ntrusted_people: [*sam]\n", "f").diagnostics).toEqual([unresolved(2, "*sam")]);
   });
 });
+
+describe("the line of a problem", () => {
+  const text = [
+    "status:", //                 10
+    "  draft", //                 11
+    "shared_files:", //           12
+    "  - path: a.ts", //          13
+    "    rule: add-only", //      14
+    "  -", //                     15
+    "    path: b.ts", //          16
+    "1: number", //               17
+  ].join("\n");
+
+  it.each<[string, (string | number)[], number]>([
+    ["a key's own line, not its value's", ["status"], 10],
+    ["a key inside a list", ["shared_files", 0, "rule"], 14],
+    ["an entry of a list, where its content starts", ["shared_files", 1], 16],
+    ["the entry, for a key it doesn't have", ["shared_files", 1, "rule"], 16],
+    ["the list's key, for an entry it doesn't have", ["shared_files", 5], 12],
+    ["the last key that exists, for a path that goes on past it", ["status", "x", "y"], 10],
+    ["the first line of the text, for a key at the top that doesn't exist", ["nope"], 10],
+    ["the value's line, for a key given as a number", [1], 17],
+    ["the first line of the text, for the whole document", [], 10],
+  ])("is %s", (_, path, line) => {
+    expect(parseLocatedYaml(text, "f", 10).lineOf(path)).toBe(line);
+  });
+
+  it("is where the content starts, or the first line when there is none", () => {
+    expect(parseLocatedYaml("\n\na: 1\n", "f", 5).lineOf(["b"])).toBe(7);
+    expect(parseLocatedYaml("", "f", 5).lineOf(["b"])).toBe(5);
+  });
+});

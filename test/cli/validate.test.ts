@@ -54,6 +54,19 @@ hum/specs/shopping-list/plan.md:27: SL-2 should start with the spec's key, LIST-
 `);
   });
 
+  it("counts a single problem as one", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "hum-cli-one-"));
+    try {
+      mkdirSync(join(folder, "hum"));
+      writeFileSync(join(folder, "hum/config.yaml"), "surprise: 1\n");
+      const result = await validate(folder);
+      expect(result.code).toBe(1);
+      expect(result.stdout).toMatch(/^hum\/config\.yaml:1: .*\n\n1 problem in 1 file\.\n$/);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   it("exits 2 when there is nothing to check", async () => {
     const empty = mkdtempSync(join(tmpdir(), "hum-cli-empty-"));
     try {
