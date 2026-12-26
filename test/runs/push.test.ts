@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseEvidence } from "../../src/formats/evidence.js";
 import { writeMark } from "../../src/runs/cache.js";
 import { rewrite } from "../cli/checkout.js";
-import { type Clone, type Rig, rig, written } from "./rig.js";
+import { type Clone, ISSUES, type Rig, rig, written } from "./rig.js";
 
 const CRITERIA = ["AC-1", "AC-2"];
 const EVIDENCE = written(CRITERIA);
@@ -550,6 +550,27 @@ SL-1's draft pull request #5 is ready for its review.
     const result = await clone.push("SL-1", { evidence: EVIDENCE });
 
     expect(result.out).toMatch(/^1 file has changes that aren't committed: they aren't pushed\.\nPushed /);
+  });
+
+  it("pushes nothing for an item blocked in the control room after its checks passed", async () => {
+    const { r, clone, commit } = await checked();
+    r.github.report(commit, [{ name: "test" }]);
+    await r.room.setStatus(String(ISSUES["SL-1"]), { status: "blocked", reason: "The units table changes first." });
+    const writes = r.github.writes;
+
+    const blocked = await clone.push("SL-1", { evidence: EVIDENCE });
+
+    expect(blocked.ok).toBe(false);
+    expect(blocked.err).toBe(
+      "SL-1 is blocked: The units table changes first. Whoever blocked it lifts the block in the control room: run `hum item start SL-1` after that.\n",
+    );
+    expect(r.github.writes).toBe(writes);
+    expect(() => pull(r)).toThrow("404");
+
+    expect((await clone.start("SL-1")).ok).toBe(false);
+    await r.room.setStatus(String(ISSUES["SL-1"]), { status: "in-progress" });
+    expect((await clone.push("SL-1", { evidence: EVIDENCE })).ok).toBe(true);
+    expect(pull(r)).toMatchObject({ head: "hum/SL-1", draft: true });
   });
 
   it("doesn't note the evidence file it is given, unless the commit holds a file at its path", async () => {

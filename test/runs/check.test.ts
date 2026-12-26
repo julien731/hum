@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LABELS } from "../../src/control-room/contract.js";
 import { readCachedItem } from "../../src/runs/cache.js";
 import { rewrite } from "../cli/checkout.js";
 import { evidence, ISSUES, rig, written } from "./rig.js";
@@ -203,6 +204,33 @@ Every check passed. \`hum item push SL-1\` pushes this commit.
     );
     expect(clone.ran).toEqual([]);
     expect((await r.run()).item.checks).toBeUndefined();
+  });
+
+  it("refuses an item someone the project trusts blocked in the control room, and runs nothing", async () => {
+    const { r, clone } = await started();
+    await r.github.as("colin").addLabels(ISSUES["SL-1"], [LABELS.blocked]);
+    const writes = r.github.writes;
+
+    const blocked = await clone.check("SL-1");
+
+    expect(blocked.ok).toBe(false);
+    expect(blocked.err).toBe(
+      "SL-1 is blocked by colin, with no reason given. Whoever blocked it lifts the block in the control room: run `hum item start SL-1` after that.\n",
+    );
+    expect(blocked.budget).toContain("Budget for SL-1");
+    expect(clone.ran).toEqual([]);
+    expect(r.github.writes).toBe(writes);
+    expect((await r.run()).item.checks).toBeUndefined();
+
+    await r.github.as("colin").removeLabel(ISSUES["SL-1"], LABELS.blocked);
+    expect((await clone.check("SL-1")).ok).toBe(true);
+  });
+
+  it("isn't stopped by a block from someone the project doesn't trust", async () => {
+    const { r, clone } = await started();
+    await r.github.as("tess").addLabels(ISSUES["SL-1"], [LABELS.blocked]);
+
+    expect((await clone.check("SL-1")).ok).toBe(true);
   });
 
   it("leaves out the evidence file it is given, but not a file the commit holds that is passed as evidence", async () => {

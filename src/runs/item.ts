@@ -272,6 +272,12 @@ const standingOf = (open: OpenItem, run: RunRecord, item: RunItem) =>
 /** The questions on the item's record that nobody has closed, answered or not. */
 const openQuestions = (open: OpenItem) => escalationsOf(open.record).filter((question) => !question.closed);
 
+/** That the control room shows the item blocked, in the words of whoever blocked it when they gave any. */
+function blockedBy(id: string, status: NonNullable<Status>): string {
+  const given = givenReason(status.reason);
+  return given === undefined ? `${id} is blocked by ${status.by}, with no reason given.` : `${id} is blocked: ${given}`;
+}
+
 /** Shows a blocked item to a session that can't go on with it, and what it waits on. */
 function stillBlocked(
   open: OpenItem,
@@ -280,10 +286,6 @@ function stillBlocked(
   status: NonNullable<Status>,
   now: Date,
 ): StepResult {
-  const { id } = open.item;
-  const given = givenReason(status.reason);
-  const why =
-    given === undefined ? `${id} is blocked by ${status.by}, with no reason given.` : `${id} is blocked: ${given}`;
   const waits =
     openQuestions(open).length > 0
       ? "It waits on an answer to the question on its record, from someone this project trusts."
@@ -292,7 +294,7 @@ function stillBlocked(
   return {
     ok: false,
     out: [brief(open), standingOf(open, run, item)].join("\n"),
-    err: `${why} ${waits}\n`,
+    err: `${blockedBy(open.item.id, status)} ${waits}\n`,
     budget: budgetOf(open, item, now),
   };
 }
@@ -391,6 +393,18 @@ export async function underWay(
       ok: false,
       result: refusal(
         `${id} is already blocked: ${item.blockedReason ?? ""} \`hum item start ${id}\` shows the answer once someone this project trusts has given one.`,
+        budgetOf(open, item, env.now()),
+      ),
+    };
+  }
+  // A block a person set in the control room isn't in the run record, and stops a step all the same.
+  const status = statusOf(open.record);
+  if (status?.status === "blocked") {
+    remember(open, run, item);
+    return {
+      ok: false,
+      result: refusal(
+        `${blockedBy(id, status)} Whoever blocked it lifts the block in the control room: run \`hum item start ${id}\` after that.`,
         budgetOf(open, item, env.now()),
       ),
     };

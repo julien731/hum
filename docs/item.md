@@ -66,7 +66,9 @@ Hum records the reason in the run record, labels the issue `hum:blocked` and `hu
 
 Answer by replying on the issue. Once someone the project trusts has replied, `hum item start <ID>` shows the answer, marks the question as closed, takes both labels off, and the run goes on. A reply from anyone else is never shown and lifts nothing. Until then, `hum item start <ID>` says what the item waits on and exits with code 1.
 
-The time an item spends blocked doesn't count as run time.
+Someone the project trusts can also block an item by hand, with the `hum:blocked` label. While the label is on, every step of the item is refused, `hum item check` and `hum item push` included, so nothing is pushed for it. Taking the label off lifts the block, and `hum item start <ID>` carries on from there. The run record doesn't hold a block set by hand, so the time under it counts as run time: an item blocked for longer than the time it had left stops on its time limit when it starts again, and asks.
+
+The time an item spends blocked by `hum item block` or at a limit doesn't count as run time.
 
 ## Limits and the budget
 
