@@ -67,13 +67,15 @@ Hum works out each item's [state](formats.md#lifecycle-of-a-work-item) from fact
 - it waits on a dependency whose pull request isn't merged;
 - a block is recorded on its issue, with who set it and why;
 - someone holds it, or its whole feature;
-- it collides with an item that is running or in review, on a named path or area. For an item whose pull request is open, the files that pull request changes are compared, instead of the paths its plan predicted.
+- it collides with an item whose work has started, on a named path or area. For an item whose pull request is open, the files that pull request changes are compared, instead of the paths its plan predicted.
 
 Accepted items appear in none of the groups.
 
 ## Holding work back
 
-To keep an item from starting, put the `hum:hold` label on its issue. On a feature's issue, the label holds every item of the feature. Remove the label to release it. A hold doesn't stop work that has already started.
+To keep an item from starting, put the `hum:hold` label on its issue. On a feature's issue, the label holds every item of the feature. Remove the label to release it.
+
+A hold doesn't stop work that has already started, so `hum next` doesn't list it as a reason there. Work on an item has started when a run is building it, when its run stopped to ask a person and hasn't gone on yet, or when its pull request is open. Until the item is accepted, it also holds the files it touches: an item that would change them is blocked. When a person removes the `hum:blocked` label of an item whose run stopped, the item is listed as ready, and `hum item start` goes on with that run.
 
 ## What Hum leaves out
 

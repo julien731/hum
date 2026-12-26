@@ -14,7 +14,7 @@ import {
 } from "../control-room/contract.js";
 import type { Footprint, Plan, Spec, WorkItem } from "../model/documents.js";
 import { deriveState, type ItemState } from "../model/lifecycle.js";
-import { isRunActive } from "../model/records.js";
+import { isRunActive, isRunStopped } from "../model/records.js";
 import type { TrustedState } from "../trust/trust.js";
 import { type Collision, collision, type Overlap } from "./footprint.js";
 
@@ -93,6 +93,7 @@ interface Entry {
   footprint: Footprint;
   /** Work has started and isn't accepted: it holds the files it touches. */
   moving: boolean;
+  /** Never set on an item that is moving: a hold only keeps work from starting. */
   hold: BlockedReason | undefined;
 }
 
@@ -176,6 +177,8 @@ function entriesOf(
     const pull = pullRequests.get(item.id);
     const runActive = runs.some((run) => isRunActive(run, item.id));
     const state = stateOf(item, { record, pull, runActive, accepted });
+    const started = runActive || runs.some((run) => isRunStopped(run, item.id)) || (pull !== undefined && isOpen(pull));
+    const moving = state !== "accepted" && started;
     return {
       feature,
       item,
@@ -191,8 +194,8 @@ function entriesOf(
         ...(record ? { record: record.ref } : {}),
       },
       footprint: footprintOf(item, pull),
-      moving: state !== "accepted" && (runActive || (pull !== undefined && isOpen(pull))),
-      hold: holdOn(record, featureRecord),
+      moving,
+      hold: moving ? undefined : holdOn(record, featureRecord),
     };
   });
 }
@@ -232,8 +235,7 @@ function reasonsAgainst(entry: Entry, entries: readonly Entry[], accepted: Reado
       return [{ kind: "dependency", items: waitsOn }, ...hold];
     }
     case "blocked":
-      // A hold only keeps work from starting.
-      return [recordedBlock(record), ...(entry.moving ? [] : hold)];
+      return [recordedBlock(record), ...hold];
     case "ready":
       return [...hold, ...collisionsWithMoving(entry, entries)];
     default:
