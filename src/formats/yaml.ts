@@ -35,26 +35,31 @@ export function parseLocatedYaml(text: string, file: string, firstLine: number):
   return {
     data: errors.length > 0 ? undefined : doc.toJS(),
     errors,
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     lineOf(path) {
-      // A key points at its own line, not at its value's. A missing key has no node, so fall back
-      // to the nearest parent that exists.
+      // Something missing has no place of its own, so fall back to the nearest parent that exists.
       for (let depth = path.length; depth >= 0; depth--) {
-        const parent: unknown = depth <= 1 ? doc.contents : doc.getIn(path.slice(0, depth - 1), true);
-        const key = path[depth - 1];
-        if (depth > 0 && typeof key === "string" && isMap(parent)) {
-          const pair = parent.items.find((p) => isScalar(p.key) && p.key.value === key);
-          const range = (pair?.key as { range?: [number, number, number] } | undefined)?.range;
-          if (range) return toLine(range[0]);
-          continue;
-        }
-        const node: unknown = depth === 0 ? doc.contents : doc.getIn(path.slice(0, depth), true);
-        const range = (node as { range?: [number, number, number] } | null | undefined)?.range;
-        if (range) return toLine(range[0]);
+        const offset = offsetOf(doc, path.slice(0, depth));
+        if (offset !== undefined) return toLine(offset);
       }
       return firstLine;
     },
   };
+}
+
+/** Where a key, or what a path without one leads to, starts. Undefined when the document doesn't have it. */
+function offsetOf(doc: Document, path: readonly (string | number)[]): number | undefined {
+  const at = (path: readonly (string | number)[]): unknown =>
+    path.length === 0 ? doc.contents : doc.getIn(path, true);
+  const key = path.at(-1);
+  const parent = at(path.slice(0, -1));
+  let node: unknown;
+  if (typeof key === "string" && isMap(parent)) {
+    // A key is where its name is, not where its value is.
+    node = parent.items.find((pair) => isScalar(pair.key) && pair.key.value === key)?.key;
+  } else {
+    node = at(path);
+  }
+  return (node as { range?: [number, number, number] } | null | undefined)?.range?.[0];
 }
 
 function unresolvedAliases(doc: Document): Alias[] {

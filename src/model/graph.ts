@@ -12,6 +12,13 @@ export function unknownDependencies(items: readonly Node[]): Array<{ item: strin
   );
 }
 
+/** The items around a cycle, from the one that comes first in the plan and back to it. */
+function fromEarliest(cycle: readonly string[], order: ReadonlyMap<string, number>): string[] {
+  const first = cycle.reduce((a, b) => ((order.get(a) ?? 0) <= (order.get(b) ?? 0) ? a : b));
+  const start = cycle.indexOf(first);
+  return [...cycle.slice(start), ...cycle.slice(0, start), first];
+}
+
 /**
  * Every dependency cycle, each as the list of items around it, starting from the item that comes
  * first in the plan (for example `["A", "B", "A"]`). Each cycle is reported once.
@@ -24,25 +31,21 @@ export function dependencyCycles(items: readonly Node[]): string[][] {
   const cycles: string[][] = [];
   const seen = new Set<string>();
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
+  const report = (cycle: readonly string[]) => {
+    const key = [...cycle].sort().join(" ");
+    if (seen.has(key)) return;
+    seen.add(key);
+    cycles.push(fromEarliest(cycle, order));
+  };
+
   const visit = (id: string) => {
     state.set(id, "visiting");
     stack.push(id);
     for (const dep of byId.get(id)?.dependsOn ?? []) {
       if (!byId.has(dep.item)) continue;
-      if (state.get(dep.item) === "visiting") {
-        const cycle = stack.slice(stack.indexOf(dep.item));
-        const first = cycle.reduce((a, b) => ((order.get(a) ?? 0) <= (order.get(b) ?? 0) ? a : b));
-        const start = cycle.indexOf(first);
-        const rotated = [...cycle.slice(start), ...cycle.slice(0, start), first];
-        const key = [...cycle].sort().join(" ");
-        if (!seen.has(key)) {
-          seen.add(key);
-          cycles.push(rotated);
-        }
-      } else if (state.get(dep.item) === undefined) {
-        visit(dep.item);
-      }
+      const reached = state.get(dep.item);
+      if (reached === "visiting") report(stack.slice(stack.indexOf(dep.item)));
+      else if (reached === undefined) visit(dep.item);
     }
     stack.pop();
     state.set(id, "done");
