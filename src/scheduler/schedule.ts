@@ -232,7 +232,8 @@ function reasonsAgainst(entry: Entry, entries: readonly Entry[], accepted: Reado
       return [{ kind: "dependency", items: waitsOn }, ...hold];
     }
     case "blocked":
-      return [recordedBlock(record)];
+      // A hold only keeps work from starting.
+      return [recordedBlock(record), ...(entry.moving ? [] : hold)];
     case "ready":
       return [...hold, ...collisionsWithMoving(entry, entries)];
     default:
