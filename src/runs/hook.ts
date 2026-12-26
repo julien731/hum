@@ -37,6 +37,7 @@ export function readHookEvent(text: string): HookEvent | undefined {
 }
 
 /** The words of a shell command, or undefined when it does more than run one program. */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 function singleCommand(command: string): string[] | undefined {
   const words: string[] = [];
   let word: string | undefined;

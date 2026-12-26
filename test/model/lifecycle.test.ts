@@ -56,6 +56,7 @@ describe("deriveState", () => {
     ["merged even if the plan went back to draft", { planApproved: false, pullRequest: "merged" }, "accepted"],
     ["its pull request was closed", { pullRequest: "closed" }, "ready"],
     ["ready but blocked", { blockedReason: "needs a key" }, "blocked"],
+    ["ready but blocked, with an empty reason", { blockedReason: "" }, "blocked"],
     ["running but blocked", { runActive: true, blockedReason: "x" }, "blocked"],
     ["in review but blocked", { pullRequest: "ready", blockedReason: "x" }, "blocked"],
     ["a draft but blocked", { pullRequest: "draft", blockedReason: "x" }, "blocked"],

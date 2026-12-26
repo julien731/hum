@@ -259,6 +259,7 @@ async function begin(open: OpenItem, now: Date): Promise<StepResult> {
   };
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 async function resume(open: OpenItem, report: RunReport, now: Date): Promise<StepResult> {
   const { project, env, record } = open;
   const { room } = project;

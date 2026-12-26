@@ -164,6 +164,16 @@ Synced 1 plan to example-org/recipe-box on GitHub: 1 updated, 1 restored and 1 c
     expect((await sync()).stdout).toContain("ignored   1 comment from people this project doesn't trust");
   });
 
+  it("counts the labels it left out", async () => {
+    const { github, sync } = setup();
+    await sync();
+    // The triage role can label an issue, but not write to the repository.
+    github.grant("mallory", "triage");
+    await github.as("mallory").addLabels(3, ["hum:hold", "hum:blocked"]);
+
+    expect((await sync()).stdout).toContain("ignored   2 labels from people this project doesn't trust");
+  });
+
   it("takes one plan, as its file or its folder", async () => {
     for (const target of ["hum/specs/shopping-list/plan.md", "hum/specs/shopping-list", "hum/specs/shopping-list/"]) {
       const { sync } = setup();
@@ -205,6 +215,37 @@ Synced 2 plans to example-org/recipe-box on GitHub: 8 created.
     expect(github.calls.filter((call) => call === "olive createIssue")).toHaveLength(8);
     // One control room for the whole command: who it acts as is asked once.
     expect(github.calls.filter((call) => call === "olive viewer")).toHaveLength(1);
+  });
+
+  it("lists the drafts, then the plans that aren't approved, after the ones it synced", async () => {
+    const cwd = project();
+    const { github, sync } = setup(cwd);
+    for (const [name, key] of [
+      ["apples", "AP"],
+      ["breads", "BR"],
+    ] as const) {
+      cpSync(join(cwd, "hum/specs/shopping-list"), join(cwd, "hum/specs", name), { recursive: true });
+      rewrite(cwd, `hum/specs/${name}/spec.md`, (text) => text.replace("key: SL", `key: ${key}`));
+      rewrite(cwd, `hum/specs/${name}/plan.md`, (text) => text.replaceAll("SL-", `${key}-`));
+    }
+    rewrite(cwd, "hum/specs/breads/plan.md", (text) => text.replace("status: approved", "status: draft"));
+
+    expect(await sync("--dry-run")).toEqual({
+      code: 0,
+      stdout: `shopping-list: 4 changes to make
+  create   feature shopping-list
+  create   item SL-1
+  create   item SL-2
+  create   item SL-3
+breads: skipped, the plan is a draft
+apples: skipped, hum/specs/apples/spec.md isn't approved: it isn't on the default branch yet
+Hum syncs what was merged: a spec and its plan are approved by the pull request that merges them.
+
+Dry run of 1 plan against example-org/recipe-box on GitHub: 4 to create. Nothing was changed.
+`,
+      stderr: "",
+    });
+    expect(github.writes).toBe(0);
   });
 
   it("refuses a draft plan named on the command line", async () => {
@@ -287,6 +328,20 @@ Synced 2 plans to example-org/recipe-box on GitHub: 8 created.
 
       expect((await sync(plan)).stderr).toContain(`${spec} isn't approved: it differs from the version on main.`);
       expect(github.writes).toBe(0);
+    });
+
+    it("names the spec when the plan was changed too, and doesn't ask GitHub about the plan", async () => {
+      const cwd = project();
+      const { github, sync } = setup(cwd);
+      for (const file of [spec, plan]) rewrite(cwd, file, (text) => `${text}\nOne more line.\n`);
+
+      expect(await sync(plan)).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: `${spec} isn't approved: it differs from the version on main. ${rule}\n`,
+      });
+      // The settings, then the spec.
+      expect(github.calls.filter((call) => call === "olive publishedFile")).toHaveLength(2);
     });
 
     it("refuses a plan pushed to the default branch without a pull request", async () => {
@@ -395,6 +450,56 @@ Synced 2 plans to example-org/recipe-box on GitHub: 8 created.
     expect(result.stdout).toContain("\nFix this problem first. Nothing was synced.\n");
     expect(opened).toEqual([]);
     expect(github.writes).toBe(0);
+  });
+
+  it("syncs no plan at all when one of them has problems", async () => {
+    const cwd = project();
+    cpSync(join(cwd, "hum/specs/shopping-list"), join(cwd, "hum/specs/week-menu"), { recursive: true });
+    rewrite(cwd, "hum/specs/week-menu/spec.md", (text) => text.replace("key: SL", "key: WM"));
+    rewrite(cwd, "hum/specs/week-menu/plan.md", (text) =>
+      text.replaceAll("SL-", "WM-").replace("item: WM-1", "item: WM-9"),
+    );
+    const { opened, sync } = setup(cwd);
+
+    const result = await sync();
+
+    expect(result).toMatchObject({ code: 1, stderr: "" });
+    expect(result.stdout).toMatch(/^hum\/specs\/week-menu\/plan\.md:\d+: .*WM-9/);
+    expect(opened).toEqual([]);
+  });
+
+  it("reads every plan before it opens the project", async () => {
+    const cwd = project();
+    const github = new FakeGitHub({
+      repository: "example-org/recipe-box",
+      ownerKind: "organization",
+      people: { olive: "admin" },
+    });
+    merge(github, cwd);
+    const { env } = machine(cwd, github);
+    const command = makeSyncCommand({
+      ...env,
+      github: (repository) => {
+        rewrite(cwd, "hum/specs/shopping-list/plan.md", () => "Changed while the project opens.\n");
+        return env.github(repository);
+      },
+    });
+    const io = bufferIo();
+
+    expect(await command.run(["--dry-run"], io)).toBe(0);
+    expect(io.stdout).toContain("shopping-list: 4 changes to make");
+  });
+
+  it("lists the problems of the settings before those of the plans", async () => {
+    const cwd = project();
+    writeFileSync(join(cwd, "hum/config.yaml"), "control_room:\n  adapter: trello\n");
+    rewrite(cwd, "hum/specs/shopping-list/plan.md", (text) => text.replace("item: SL-1", "item: SL-9"));
+
+    const result = await setup(cwd).sync();
+
+    expect(result).toMatchObject({ code: 1, stderr: "" });
+    expect(result.stdout).toMatch(/^hum\/config\.yaml:[\s\S]*\nhum\/specs\/shopping-list\/plan\.md:/);
+    expect(result.stdout).toContain("\nFix these problems first. Nothing was synced.\n");
   });
 
   it("needs to know where the control room is", async () => {

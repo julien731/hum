@@ -655,6 +655,17 @@ The block is lifted: the question on its record is answered.
     expect((await r.run()).item.blocks).toMatchObject([{ to: "2026-12-01T10:00:00Z" }]);
   });
 
+  it("goes on with a held item whose block a person took off, since its work has started", async () => {
+    const r = await rig();
+    await r.main.start("SL-1");
+    await r.main.block("SL-1", why);
+    const colin = r.github.as("colin");
+    await colin.addLabels(ISSUES["SL-1"], [LABELS.hold]);
+    await colin.removeLabel(ISSUES["SL-1"], LABELS.blocked);
+
+    expect((await r.main.start("SL-1")).ok).toBe(true);
+  });
+
   it("waits on whoever blocked a running item by hand", async () => {
     const r = await rig();
     await r.main.start("SL-1");

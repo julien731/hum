@@ -89,6 +89,7 @@ export function makeItemCommand(env: RunEnv): Command {
   return {
     name: "item",
     summary: "Run a step of a work item: start, check, push, block",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     async run(args, io) {
       const [name, ...rest] = args;
       const step = STEPS.find((candidate) => candidate.name === name);

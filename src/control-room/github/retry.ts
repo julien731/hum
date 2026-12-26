@@ -40,6 +40,7 @@ export function withRetry(client: GitHubClient, options: RetryOptions = {}): Git
   const { attempts = 4, maxWaitMs = 60_000, sleep = realSleep, now = Date.now } = options;
 
   const retrying = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => {
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     return async (...args: A): Promise<R> => {
       for (let attempt = 1; ; attempt++) {
         try {

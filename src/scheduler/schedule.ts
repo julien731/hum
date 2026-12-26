@@ -12,11 +12,11 @@ import {
   type RoomRecord,
   runsOf,
 } from "../control-room/contract.js";
-import type { Footprint, Plan, SharedFileRule, Spec, WorkItem } from "../model/documents.js";
+import type { Footprint, Plan, Spec, WorkItem } from "../model/documents.js";
 import { deriveState, type ItemState } from "../model/lifecycle.js";
-import { isRunActive } from "../model/records.js";
+import { isRunActive, isRunStopped } from "../model/records.js";
 import type { TrustedState } from "../trust/trust.js";
-import { collision, type Overlap } from "./footprint.js";
+import { type Collision, collision, type Overlap } from "./footprint.js";
 
 /** A spec and its plan, both approved. */
 export interface Feature {
@@ -93,6 +93,7 @@ interface Entry {
   footprint: Footprint;
   /** Work has started and isn't accepted: it holds the files it touches. */
   moving: boolean;
+  /** Never set on an item that is moving: a hold only keeps work from starting. */
   hold: BlockedReason | undefined;
 }
 
@@ -120,102 +121,130 @@ function dependents(plan: Plan, accepted: ReadonlySet<string>): Map<string, numb
   return counts;
 }
 
-export function schedule(input: ScheduleInput): Schedule {
-  const { pullRequests } = input;
-  const features = [...input.features].sort((a, b) => a.feature.localeCompare(b.feature));
-  const accepted = new Set([...pullRequests].filter(([, pull]) => pull.state === "merged").map(([id]) => id));
-  const labelled = (record: RoomRecord | undefined, name: string) => record?.labels.find((l) => l.name === name);
+const isOpen = (pull: ItemPullRequest) => pull.state === "draft" || pull.state === "ready";
 
-  const entries: Entry[] = [];
-  for (const feature of features) {
-    const records = input.state.records.filter(
-      (record) => record.content.kind !== "discovered" && record.content.feature === feature.feature,
-    );
-    const featureRecord = records.find(isFeature);
-    const runs = runsOf(records).filter((run) => run.plan === feature.feature);
-    const unblocks = dependents(feature.plan, accepted);
+const blockOf = (record: RoomRecord | undefined) => record?.labels.find((label) => label.name === LABELS.blocked);
 
-    for (const item of feature.plan.items) {
-      // The oldest record stands for the item, as it does for sync.
-      const record = records.filter(isItem).find((candidate) => candidate.content.item === item.id);
-      const pull = pullRequests.get(item.id);
-      const open = pull?.state === "draft" || pull?.state === "ready";
-      const runActive = runs.some((run) => isRunActive(run, item.id));
-      const block = labelled(record, LABELS.blocked);
-      const state = deriveState({
-        planApproved: true,
-        dependenciesAccepted: item.dependsOn.every((dependency) => accepted.has(dependency.item)),
-        blockedReason: block ? (block.note ?? "blocked") : undefined,
-        runActive,
-        pullRequest: pull?.state,
-      });
-      const ownHold = record && holdOf(record);
-      const featureHold = featureRecord && holdOf(featureRecord);
-      entries.push({
-        feature,
-        item,
-        record,
-        scheduled: {
-          feature: feature.feature,
-          id: item.id,
-          title: item.title,
-          state,
-          areas: item.footprint.areas,
-          unblocks: unblocks.get(item.id) ?? 0,
-          ...(pull ? { pullRequest: pull.number } : {}),
-          ...(record ? { record: record.ref } : {}),
-        },
-        // What an open pull request really changes says more than what the plan predicted.
-        footprint:
-          open && pull.files.length > 0 ? { areas: item.footprint.areas, paths: [...pull.files] } : item.footprint,
-        moving: state !== "accepted" && (open || runActive),
-        hold: ownHold
-          ? { kind: "hold", by: ownHold.by, on: "item" }
-          : featureHold
-            ? { kind: "hold", by: featureHold.by, on: "feature" }
-            : undefined,
-      });
-    }
-  }
+function stateOf(
+  item: WorkItem,
+  facts: {
+    record: RoomRecord | undefined;
+    pull: ItemPullRequest | undefined;
+    runActive: boolean;
+    accepted: ReadonlySet<string>;
+  },
+): ItemState {
+  const block = blockOf(facts.record);
+  return deriveState({
+    planApproved: true,
+    dependenciesAccepted: item.dependsOn.every((dependency) => facts.accepted.has(dependency.item)),
+    blockedReason: block ? (block.note ?? "blocked") : undefined,
+    runActive: facts.runActive,
+    pullRequest: facts.pull?.state,
+  });
+}
 
-  const rules = (a: Entry, b: Entry): SharedFileRule[] =>
+/** What an open pull request really changes says more than what the plan predicted. */
+function footprintOf(item: WorkItem, pull: ItemPullRequest | undefined): Footprint {
+  if (!pull || !isOpen(pull) || pull.files.length === 0) return item.footprint;
+  return { areas: item.footprint.areas, paths: [...pull.files] };
+}
+
+/** The item's own hold, or else its feature's. */
+function holdOn(record: RoomRecord | undefined, featureRecord: RoomRecord | undefined): BlockedReason | undefined {
+  const own = record && holdOf(record);
+  if (own) return { kind: "hold", by: own.by, on: "item" };
+  const inherited = featureRecord && holdOf(featureRecord);
+  return inherited && { kind: "hold", by: inherited.by, on: "feature" };
+}
+
+function entriesOf(
+  feature: Feature,
+  { state: room, pullRequests }: ScheduleInput,
+  accepted: ReadonlySet<string>,
+): Entry[] {
+  const records = room.records.filter(
+    (record) => record.content.kind !== "discovered" && record.content.feature === feature.feature,
+  );
+  const featureRecord = records.find(isFeature);
+  const itemRecords = records.filter(isItem);
+  const runs = runsOf(records).filter((run) => run.plan === feature.feature);
+  const unblocks = dependents(feature.plan, accepted);
+
+  return feature.plan.items.map((item) => {
+    // The oldest record stands for the item, as it does for sync.
+    const record = itemRecords.find((candidate) => candidate.content.item === item.id);
+    const pull = pullRequests.get(item.id);
+    const runActive = runs.some((run) => isRunActive(run, item.id));
+    const state = stateOf(item, { record, pull, runActive, accepted });
+    const started = runActive || runs.some((run) => isRunStopped(run, item.id)) || (pull !== undefined && isOpen(pull));
+    const moving = state !== "accepted" && started;
+    return {
+      feature,
+      item,
+      record,
+      scheduled: {
+        feature: feature.feature,
+        id: item.id,
+        title: item.title,
+        state,
+        areas: item.footprint.areas,
+        unblocks: unblocks.get(item.id) ?? 0,
+        ...(pull ? { pullRequest: pull.number } : {}),
+        ...(record ? { record: record.ref } : {}),
+      },
+      footprint: footprintOf(item, pull),
+      moving,
+      hold: moving ? undefined : holdOn(record, featureRecord),
+    };
+  });
+}
+
+function collide(a: Entry, b: Entry): Collision {
+  const rules =
     a.feature === b.feature
       ? a.feature.plan.sharedFiles
       : [...a.feature.plan.sharedFiles, ...b.feature.plan.sharedFiles];
-  const collide = (a: Entry, b: Entry) => collision(a.footprint, b.footprint, rules(a, b));
+  return collision(a.footprint, b.footprint, rules);
+}
 
-  const ready: Entry[] = [];
-  const blocked: BlockedItem[] = [];
-  for (const entry of entries) {
-    const { item, scheduled, record } = entry;
-    const reasons: BlockedReason[] = [];
-    if (scheduled.state === "approved") {
+function recordedBlock(record: RoomRecord | undefined): BlockedReason {
+  const block = blockOf(record);
+  return { kind: "blocked", by: block?.by ?? "", ...(block?.note === undefined ? {} : { reason: block.note }) };
+}
+
+function collisionsWithMoving(entry: Entry, entries: readonly Entry[]): BlockedReason[] {
+  return entries
+    .filter((other) => other !== entry && other.moving)
+    .map((other): BlockedReason & { kind: "collision" } => ({
+      kind: "collision",
+      with: other.item.id,
+      state: other.scheduled.state,
+      on: collide(entry, other).on,
+    }))
+    .filter(({ on }) => on.length > 0);
+}
+
+/** Why an item can't start or go on. Empty when nothing stops it, or when it is accepted. */
+function reasonsAgainst(entry: Entry, entries: readonly Entry[], accepted: ReadonlySet<string>): BlockedReason[] {
+  const { item, scheduled, record } = entry;
+  const hold = entry.hold ? [entry.hold] : [];
+  switch (scheduled.state) {
+    case "approved": {
       const waitsOn = item.dependsOn.map((dependency) => dependency.item).filter((id) => !accepted.has(id));
-      reasons.push({ kind: "dependency", items: waitsOn });
-    } else if (scheduled.state === "blocked") {
-      const block = labelled(record, LABELS.blocked);
-      reasons.push({
-        kind: "blocked",
-        by: block?.by ?? "",
-        ...(block?.note === undefined ? {} : { reason: block.note }),
-      });
+      return [{ kind: "dependency", items: waitsOn }, ...hold];
     }
-    if (scheduled.state === "approved" || scheduled.state === "ready") {
-      if (entry.hold) reasons.push(entry.hold);
-    }
-    if (scheduled.state === "ready") {
-      for (const other of entries) {
-        if (other === entry || !other.moving) continue;
-        const { on } = collide(entry, other);
-        if (on.length > 0) reasons.push({ kind: "collision", with: other.item.id, state: other.scheduled.state, on });
-      }
-      if (reasons.length === 0) ready.push(entry);
-    }
-    if (reasons.length > 0) blocked.push({ ...scheduled, reasons });
+    case "blocked":
+      return [recordedBlock(record), ...hold];
+    case "ready":
+      return [...hold, ...collisionsWithMoving(entry, entries)];
+    default:
+      return [];
   }
-  ready.sort((a, b) => byUnblocks(a.scheduled, b.scheduled));
+}
 
-  // Not the largest group there could be: each item joins unless it collides with one already in.
+/** Not the largest group there could be: each item joins unless it collides with one already in. */
+function groupInOrder(ready: readonly Entry[]): TogetherItem[] {
   const group: Entry[] = [];
   const together: TogetherItem[] = [];
   for (const entry of ready) {
@@ -229,19 +258,26 @@ export function schedule(input: ScheduleInput): Schedule {
         .map(({ member, shared }) => ({ with: member.item.id, paths: shared })),
     });
   }
+  return together;
+}
 
+function pullRequestsToReview(entries: readonly Entry[]): Waiting[] {
   const waiting: Waiting[] = [];
   for (const { scheduled } of entries) {
     if (scheduled.state !== "in-review" || scheduled.pullRequest === undefined) continue;
     const { feature, id, title, unblocks, pullRequest } = scheduled;
     waiting.push({ kind: "pull-request", feature, item: id, title, number: pullRequest, unblocks });
   }
+  return waiting;
+}
+
+function questionsToAnswer(entries: readonly Entry[]): Waiting[] {
+  const waiting: Waiting[] = [];
   for (const { scheduled, record } of entries) {
     if (scheduled.state === "accepted" || !record) continue;
-    for (const escalation of escalationsOf(record)) {
-      if (escalation.answers.length > 0 || escalation.closed) continue;
-      const { feature, id, title, unblocks } = scheduled;
-      const { question } = escalation;
+    const { feature, id, title, unblocks } = scheduled;
+    for (const { question, answers, closed } of escalationsOf(record)) {
+      if (answers.length > 0 || closed) continue;
       waiting.push({
         kind: "question",
         feature,
@@ -253,25 +289,37 @@ export function schedule(input: ScheduleInput): Schedule {
       });
     }
   }
-  for (const { feature, spec } of features) {
-    for (const question of spec.questions) {
-      if (question.answered) continue;
-      waiting.push({
-        kind: "open-question",
-        feature,
-        id: question.id,
-        question: question.title || question.text,
-        unblocks: 0,
-      });
-    }
+  return waiting;
+}
+
+function openQuestions({ feature, spec }: Feature): Waiting[] {
+  return spec.questions
+    .filter((question) => !question.answered)
+    .map(({ id, title, text }) => ({ kind: "open-question", feature, id, question: title || text, unblocks: 0 }));
+}
+
+export function schedule(input: ScheduleInput): Schedule {
+  const features = [...input.features].sort((a, b) => a.feature.localeCompare(b.feature));
+  const accepted = new Set([...input.pullRequests].filter(([, pull]) => pull.state === "merged").map(([id]) => id));
+  const entries = features.flatMap((feature) => entriesOf(feature, input, accepted));
+
+  const ready: Entry[] = [];
+  const blocked: BlockedItem[] = [];
+  for (const entry of entries) {
+    const reasons = reasonsAgainst(entry, entries, accepted);
+    if (reasons.length > 0) blocked.push({ ...entry.scheduled, reasons });
+    else if (entry.scheduled.state === "ready") ready.push(entry);
   }
-  waiting.sort(byUnblocks);
+  ready.sort((a, b) => byUnblocks(a.scheduled, b.scheduled));
 
   return {
     items: entries.map((entry) => entry.scheduled),
     ready: ready.map((entry) => entry.scheduled),
-    together,
-    waiting,
+    together: groupInOrder(ready),
+    // The sort is stable: what unblocks as much stays in this order.
+    waiting: [...pullRequestsToReview(entries), ...questionsToAnswer(entries), ...features.flatMap(openQuestions)].sort(
+      byUnblocks,
+    ),
     blocked,
   };
 }

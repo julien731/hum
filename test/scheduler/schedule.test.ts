@@ -259,6 +259,32 @@ describe("the scheduler", () => {
       ]);
     });
 
+    it("gives a held item its hold first, then each collision in the plans' order", async () => {
+      const lists = feature("lists", "L", [
+        item("L-1", { paths: ["src/a/", "src/b/"] }),
+        item("L-2", { paths: ["src/b/"] }),
+        item("L-3", { paths: ["src/a/"] }),
+      ]);
+      const { tracker, pull, next, record } = await world(lists);
+      pull("L-3", "draft");
+      pull("L-2", "ready");
+      tracker.label("colin", await record("L-1"), LABELS.hold);
+
+      expect(reasons(await next(), "L-1")).toEqual([
+        { kind: "hold", by: "colin", on: "item" },
+        { kind: "collision", with: "L-2", state: "in-review", on: [{ kind: "path", name: "src/b" }] },
+        { kind: "collision", with: "L-3", state: "running", on: [{ kind: "path", name: "src/a" }] },
+      ]);
+    });
+
+    it("holds the files of an open pull request while the item is blocked", async () => {
+      const { room, pull, next, record } = await world(plan());
+      pull("L-1", "draft");
+      await room.setStatus(await record("L-1"), { status: "blocked", reason: "Needs a key." });
+
+      expect(reasons(await next(), "L-2")).toMatchObject([{ kind: "collision", with: "L-1", state: "blocked" }]);
+    });
+
     it("no longer holds anything once it is merged", async () => {
       const { pull, next } = await world(plan());
       pull("L-1", "merged");
@@ -292,12 +318,147 @@ describe("the scheduler", () => {
       ]);
     });
 
+    it("names the item's own hold when its feature is held too", async () => {
+      const { tracker, next, record } = await world(diamond());
+      tracker.label("olive", await record("diamond"), LABELS.hold);
+      tracker.label("colin", await record("D-1"), LABELS.hold);
+
+      expect(reasons(await next(), "D-1")).toEqual([{ kind: "hold", by: "colin", on: "item" }]);
+    });
+
+    it("lists a hold after the block of an item that hasn't started", async () => {
+      const { tracker, pull, next, record } = await world(diamond());
+      tracker.label("colin", await record("D-1"), LABELS.blocked);
+      tracker.label("colin", await record("D-1"), LABELS.hold);
+      const both = [
+        { kind: "blocked", by: "colin" },
+        { kind: "hold", by: "colin", on: "item" },
+      ];
+
+      expect(reasons(await next(), "D-1")).toEqual(both);
+      pull("D-1", "closed");
+      expect(reasons(await next(), "D-1")).toEqual(both);
+    });
+
+    it("lists the hold of a feature after the block of an item that hasn't started", async () => {
+      const { tracker, next, record } = await world(diamond());
+      tracker.label("colin", await record("D-1"), LABELS.blocked);
+      tracker.label("olive", await record("diamond"), LABELS.hold);
+
+      expect(reasons(await next(), "D-1")).toEqual([
+        { kind: "blocked", by: "colin" },
+        { kind: "hold", by: "olive", on: "feature" },
+      ]);
+    });
+
+    it.each(["draft", "ready"] as const)(
+      "lists only the block of a held item whose pull request is open (%s)",
+      async (state) => {
+        const { tracker, pull, next, record } = await world(diamond());
+        pull("D-1", state);
+        tracker.label("colin", await record("D-1"), LABELS.blocked);
+        tracker.label("colin", await record("D-1"), LABELS.hold);
+
+        expect(reasons(await next(), "D-1")).toEqual([{ kind: "blocked", by: "colin" }]);
+      },
+    );
+
+    it("lists only the block of a held item that a run is building", async () => {
+      const { tracker, room, next, record } = await world(diamond());
+      await room.postRunReport(
+        await record("diamond"),
+        RunRecordSchema.parse({
+          id: "run-1",
+          plan: "diamond",
+          startedAt: "2026-01-05T09:00:00Z",
+          items: [{ item: "D-1", startedAt: "2026-01-05T09:00:00Z" }],
+        }),
+      );
+      tracker.label("colin", await record("D-1"), LABELS.blocked);
+      tracker.label("colin", await record("D-1"), LABELS.hold);
+
+      expect(reasons(await next(), "D-1")).toEqual([{ kind: "blocked", by: "colin" }]);
+    });
+
     it("leaves work that has already started where it stands", async () => {
       const { tracker, pull, next, record } = await world(diamond());
       pull("D-1", "draft");
       tracker.label("olive", await record("D-1"), LABELS.hold);
 
       expect(states(await next())["D-1"]).toBe("running");
+    });
+  });
+
+  describe("a run that stopped to ask a person", () => {
+    const plan = () =>
+      feature("lists", "L", [
+        item("L-1", { paths: ["src/a/"] }),
+        item("L-2", { paths: ["src/a/list.ts"] }),
+        item("L-3", { paths: ["src/b/"] }),
+      ]);
+
+    /** L-1's run, stopped, with the block it records on L-1 unless a person removed it. */
+    async function stopped(options: { block?: boolean; run?: object } = {}) {
+      const made = await world(plan());
+      const ref = await made.record("L-1");
+      await made.room.postRunReport(
+        await made.record("lists"),
+        RunRecordSchema.parse({
+          id: "run-1",
+          plan: "lists",
+          startedAt: "2026-01-05T09:00:00Z",
+          items: [{ item: "L-1", startedAt: "2026-01-05T09:00:00Z", outcome: "blocked", blockedReason: "Which unit?" }],
+          ...options.run,
+        }),
+      );
+      if (options.block ?? true) await made.room.setStatus(ref, { status: "blocked", reason: "Which unit?" });
+      return { ...made, hold: () => made.tracker.label("colin", ref, LABELS.hold) };
+    }
+
+    it("keeps holding the item's files", async () => {
+      const { next } = await stopped();
+      const answer = await next();
+
+      expect(ids(answer.ready)).toEqual(["L-3"]);
+      expect(reasons(answer, "L-2")).toEqual([
+        { kind: "collision", with: "L-1", state: "blocked", on: [{ kind: "path", name: "src/a/list.ts" }] },
+      ]);
+    });
+
+    it("isn't stopped by a hold: only the item's block is listed", async () => {
+      const { next, hold } = await stopped();
+      hold();
+
+      expect(reasons(await next(), "L-1")).toEqual([{ kind: "blocked", by: "olive", reason: "Which unit?" }]);
+    });
+
+    it("can go on once a person removes the block, held or not, and still holds the item's files", async () => {
+      const { next, hold } = await stopped({ block: false });
+      hold();
+      const answer = await next();
+
+      expect(ids(answer.ready)).toEqual(["L-1", "L-3"]);
+      expect(ids(answer.together)).toEqual(["L-1", "L-3"]);
+      expect(reasons(answer, "L-2")).toMatchObject([{ kind: "collision", with: "L-1", state: "ready" }]);
+    });
+
+    it("counts for nothing once the run has ended", async () => {
+      const { next, hold } = await stopped({ run: { endedAt: "2026-01-05T10:00:00Z" } });
+      hold();
+      const answer = await next();
+
+      expect(ids(answer.ready)).toEqual(["L-2", "L-3"]);
+      expect(reasons(answer, "L-1")).toMatchObject([{ kind: "blocked" }, { kind: "hold" }]);
+    });
+
+    it("isn't assumed of an item that is only blocked, which holds no files", async () => {
+      const { room, tracker, next, record } = await world(plan());
+      await room.setStatus(await record("L-1"), { status: "blocked", reason: "Needs a key." });
+      tracker.label("colin", await record("L-1"), LABELS.hold);
+      const answer = await next();
+
+      expect(ids(answer.ready)).toEqual(["L-2", "L-3"]);
+      expect(reasons(answer, "L-1")).toMatchObject([{ kind: "blocked" }, { kind: "hold" }]);
     });
   });
 
@@ -350,6 +511,16 @@ describe("the scheduler", () => {
       expect(reasons(await next(), "D-1")).toEqual([{ kind: "blocked", by: "colin" }]);
     });
 
+    it("keeps an item blocked with an empty reason out of ready", async () => {
+      const { room, next, record } = await world(diamond());
+      await room.setStatus(await record("D-1"), { status: "blocked", reason: "" });
+      const answer = await next();
+
+      expect(answer.ready).toEqual([]);
+      expect(states(answer)["D-1"]).toBe("blocked");
+      expect(reasons(answer, "D-1")).toEqual([{ kind: "blocked", by: "olive", reason: "" }]);
+    });
+
     it("works without a record, for a plan that isn't synced yet", async () => {
       const tracker = new MemoryRoom({ owner: "olive" });
       const answer = schedule({
@@ -396,6 +567,40 @@ describe("the scheduler", () => {
         { kind: "pull-request", feature: "lists", item: "L-1", title: "Item L-1", number: 1, unblocks: 0 },
         { kind: "open-question", feature: "lists", id: "OQ-2", question: "Do we convert units?", unblocks: 0 },
       ]);
+    });
+
+    it("puts pull requests before questions that unblock as much", async () => {
+      const plan = feature("lists", "L", [item("L-1"), item("L-2"), item("L-3", { after: ["L-2"] })]);
+      const { room, pull, next, record } = await world(plan);
+      await room.postEscalation(await record("L-1"), { id: "e1", question: "Which unit?" });
+      pull("L-2", "ready");
+
+      expect((await next()).waiting).toMatchObject([
+        { kind: "pull-request", item: "L-2", unblocks: 1 },
+        { kind: "question", item: "L-1", unblocks: 1 },
+      ]);
+    });
+
+    it("shows the text of an open question that has no title", async () => {
+      const plan = diamond();
+      plan.spec.questions = [{ id: "OQ-1", title: "", text: "Do we convert units?", line: 1, answered: false }];
+      const { next } = await world(plan);
+
+      expect((await next()).waiting).toMatchObject([{ id: "OQ-1", question: "Do we convert units?" }]);
+    });
+
+    it("drops a question once it is closed, or once its item is accepted", async () => {
+      const { room, pull, next, record } = await world(diamond(), feature("other", "O", [item("O-1")]));
+      const ref = await record("D-1");
+      await room.postEscalation(ref, { id: "e1", question: "Which unit?" });
+      await room.postEscalation(await record("O-1"), { id: "e2", question: "Which color?" });
+      expect((await next()).waiting).toMatchObject([{ item: "D-1" }, { item: "O-1" }]);
+
+      const asked = (await readTrusted(room)).records.find((each) => each.ref === ref)?.comments[0];
+      if (asked?.kind !== "escalation") throw new Error("There is no question on D-1.");
+      await room.closeEscalation(ref, asked.ref);
+      pull("O-1", "merged");
+      expect((await next()).waiting).toEqual([]);
     });
 
     it("drops a question once a trusted person answered it", async () => {

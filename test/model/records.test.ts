@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DiscoveredWorkSchema, isRunActive, RunRecordSchema, spendOf } from "../../src/model/records.js";
+import { DiscoveredWorkSchema, isRunActive, isRunStopped, RunRecordSchema, spendOf } from "../../src/model/records.js";
 import { repoRoot } from "../helpers.js";
 
 const fixture = (name: string): unknown =>
@@ -37,6 +37,20 @@ describe("run records", () => {
     expect(isRunActive(parsed, "SL-1")).toBe(false);
     expect(isRunActive(parsed, "SL-3")).toBe(false);
     expect(isRunActive({ ...parsed, endedAt: "2026-12-01T10:00:00Z" }, "SL-2")).toBe(false);
+  });
+
+  it("tells an item stopped until a person answers from one that is running, over or not started", () => {
+    const started = { item: "SL-2", startedAt: "2026-12-01T09:30:00Z" };
+    const stopped = { ...started, outcome: "blocked", blockedReason: "Which unit?" };
+    const isStopped = (item: object, rest: object = {}) =>
+      isRunStopped(RunRecordSchema.parse({ ...run, items: [item], ...rest }), "SL-2");
+
+    expect(isStopped(stopped)).toBe(true);
+    expect(isStopped(started)).toBe(false);
+    expect(isStopped({ ...started, outcome: "failed" })).toBe(false);
+    expect(isStopped({ ...stopped, startedAt: undefined })).toBe(false);
+    expect(isStopped(stopped, { endedAt: "2026-12-01T10:00:00Z" })).toBe(false);
+    expect(isStopped({ ...stopped, item: "SL-3" })).toBe(false);
   });
 
   it.each([

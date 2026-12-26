@@ -23,6 +23,7 @@ jobs:
   release:
     name: Build and release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     outputs:
@@ -78,6 +79,7 @@ jobs:
     name: Publish to npm
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: npm
     permissions:
       contents: read

@@ -9,7 +9,7 @@ import { GitHubRoom } from "../../src/control-room/github/room.js";
 import type { Next } from "../../src/scheduler/read.js";
 import { FakeGitHub } from "../control-room/github/fake-github.js";
 import { bufferIo } from "../helpers.js";
-import { documents, fixture, machine, project, rewrite, scratch } from "./checkout.js";
+import { documents, fixture, machine, merge, project, rewrite, scratch } from "./checkout.js";
 
 const marker = (item: string) => `<!-- hum:evidence item=${item} -->\n## Intent\n\nDelivers ${item}.`;
 
@@ -17,6 +17,7 @@ const marker = (item: string) => `<!-- hum:evidence item=${item} -->\n## Intent\
 const FEATURE = 1;
 const SL1 = 2;
 const SL2 = 3;
+const SL3 = 4;
 
 /**
  * The fixture project in a repository olive administers, where tess triages and mallory is nobody.
@@ -153,6 +154,36 @@ Blocked
 `);
   });
 
+  it("prints the block and the hold of an item, and says when the block's reason is empty", async () => {
+    const { github, room, next } = await setup();
+    const olive = github.as("olive");
+    for (const [number, reason] of [
+      [SL1, ""],
+      [SL3, " "],
+    ] as const) {
+      await room.setStatus(String(number), { status: "blocked", reason: "Needs a key." });
+      const { body } = github.issue(number);
+      const edited = body.replace('"blocked":"Needs a key."', `"blocked":"${reason}"`);
+      expect(edited).not.toBe(body);
+      await olive.updateIssue(number, { body: edited });
+    }
+    await olive.addLabels(SL1, [LABELS.hold]);
+
+    const { stdout } = await next();
+
+    expect(stdout).toContain("Ready now\n  nothing\n");
+    expect(stdout).toContain(`
+Blocked
+  SL-1  Build a list from recipes
+        blocked by olive, with no reason given
+        held by olive
+  SL-2  Tick items off
+        waits on SL-1: its pull request isn't merged
+  SL-3  Spike on unit conversion
+        blocked by olive, with no reason given
+`);
+  });
+
   it("compares a pull request's files from the project's folder when the project isn't at the repository's root", async () => {
     const cwd = project();
     rewrite(cwd, "hum/specs/shopping-list/plan.md", (text) =>
@@ -254,6 +285,61 @@ Plans left out
 `);
     expect(result.stdout).not.toContain("MP-1");
     expect(github.writes).toBe(0);
+  });
+
+  it("checks the spec before the plan, and asks GitHub about neither for a draft", async () => {
+    const plan = "hum/specs/shopping-list/plan.md";
+    const spec = "hum/specs/shopping-list/spec.md";
+    const cwd = project();
+    const { github, next } = await setup({ cwd, synced: false });
+    for (const file of [spec, plan]) rewrite(cwd, file, (text) => `${text}\nOne more line.\n`);
+    const asked = () => github.calls.filter((call) => call === "olive publishedFile").length;
+
+    expect((await next()).stdout).toContain(`
+Plans left out
+  shopping-list: ${spec} isn't approved: it differs from the version on main
+`);
+    // The settings, then the spec.
+    expect(asked()).toBe(2);
+
+    rewrite(cwd, plan, (text) => text.replace("status: approved", "status: draft"));
+    expect((await next()).stdout).toContain("\nPlans left out\n  shopping-list: the plan is a draft\n");
+    // Only the settings, once more.
+    expect(asked()).toBe(3);
+  });
+
+  it("reads each plan once the one before it is checked", async () => {
+    const cwd = project();
+    cpSync(join(cwd, "hum/specs/shopping-list"), join(cwd, "hum/specs/week-menu"), { recursive: true });
+    rewrite(cwd, "hum/specs/week-menu/spec.md", (text) => text.replace("key: SL", "key: WM"));
+    rewrite(cwd, "hum/specs/week-menu/plan.md", (text) => text.replaceAll("SL-", "WM-"));
+    const github = new FakeGitHub({
+      repository: "example-org/recipe-box",
+      ownerKind: "organization",
+      people: { olive: "admin" },
+    });
+    merge(github, cwd);
+    const { env } = machine(cwd, github);
+    const command = makeNextCommand({
+      ...env,
+      github: async (repository) => {
+        const client = await env.github(repository);
+        return {
+          ...client,
+          publishedFile: (path) => {
+            if (path === "hum/specs/shopping-list/plan.md") {
+              rewrite(cwd, "hum/specs/week-menu/plan.md", (text) => text.replace("id: WM-2", "id: WM-1"));
+            }
+            return client.publishedFile(path);
+          },
+        };
+      },
+    });
+    const io = bufferIo();
+
+    expect(await command.run([], io)).toBe(0);
+    expect(io.stdout).toContain("3 items in 1 approved plan.");
+    expect(io.stdout).toContain("\nPlans left out\n  week-menu: it has errors: run `hum validate`\n");
   });
 
   it("works before the first sync, when the control room has no record yet", async () => {

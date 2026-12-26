@@ -122,6 +122,7 @@ export class GitHubRoom implements ControlRoom {
     }
   }
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
   async readState(scope?: ReadScope): Promise<RoomState> {
     const found: Array<{ issue: Issue; section: Section }> = [];
     for (const issue of await this.client.listIssues()) {
@@ -217,6 +218,7 @@ export class GitHubRoom implements ControlRoom {
     return String(issue.number);
   }
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
   async updateRecord(ref: Ref, content: PlanContent): Promise<void> {
     const issue = await this.issue(ref);
     const section = this.sectionOf(issue, content.kind);
