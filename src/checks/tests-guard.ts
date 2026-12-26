@@ -41,7 +41,7 @@ const JAVASCRIPT: TestLanguage = {
     },
   ],
   skipInside:
-    /(?<![.\w$])(?:x(?:describe|context)|(?:describe|context|suite|test\.describe)(?:\.\w+)*\.(?:skip|todo))\s*\(|(?<![.\w$])(?:it|test)\.skip\s*\(\s*\)|\bthis\.skip\s*\(/g,
+    /(?<![.\w$])(?:x(?:describe|context)|(?:describe|context|suite|test\.describe)(?:\.\w+)*\.(?:skip|todo|fixme))\s*\(|(?<![.\w$])(?:it|test)\.(?:skip|fixme|fail)\s*\((?!\s*["'`])|\b(?:this|ctx|t)\.skip\s*\(/g,
   exclusive:
     /(?<![.\w$])(?:f(?:it|describe)|(?:it|test|specify|describe|context|suite)(?:\.\w+)*\.only(?:\.\w+)*)\s*[(`]/g,
   assertion: /(?<![.\w$])(?:expect|assert|expectTypeOf|assertType)(?:\.\w+)*\s*[(<]|\.should\b/g,

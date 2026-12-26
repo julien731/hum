@@ -309,6 +309,24 @@ describe("the guard on tests", () => {
     ]);
   });
 
+  it("reports a test that skips itself from its body, in the ways the runners give", () => {
+    const before = 'test("adds", async ({ page }) => {\n  expect(1).toBe(1);\n});\n';
+    const inside = (line: string) =>
+      found({ "a.spec.ts": before }, { "a.spec.ts": before.replace("  expect", `  ${line}\n  expect`) });
+
+    expect(inside('test.skip(true, "flaky");')).toEqual(["a.spec.ts: a new skip: `test.skip`"]);
+    expect(inside("test.skip();")).toEqual(["a.spec.ts: a new skip: `test.skip`"]);
+    expect(inside("test.fixme();")).toEqual(["a.spec.ts: a new skip: `test.fixme`"]);
+    expect(inside("ctx.skip();")).toEqual(["a.spec.ts: a new skip: `ctx.skip`"]);
+    expect(
+      found({ "a.spec.ts": before }, { "a.spec.ts": `test.describe.fixme("a list", () => {\n${before}});\n` }),
+    ).toEqual(["a.spec.ts: a new skip: `test.describe.fixme`"]);
+    // A test skipped where it is declared is reported once, by its name.
+    expect(found({ "a.spec.ts": before }, { "a.spec.ts": before.replace("test(", "test.skip(") })).toEqual([
+      'a.spec.ts: the test "adds" is now skipped',
+    ]);
+  });
+
   it("takes an entry of the evidence for what it names, and for nothing else in the file", () => {
     const path = "src/list.test.ts";
     const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
