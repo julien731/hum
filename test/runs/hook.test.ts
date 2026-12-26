@@ -96,6 +96,23 @@ describe("a command that only calls hum", () => {
     expect(onlyCallsHum(command, SCRIPT, CWD)).toBe(true);
   });
 
+  // How a shell joins quoted and escaped parts into one word.
+  it.each([
+    "'hum' budget",
+    '"hum" budget',
+    "h\"u\"'m' budget",
+    "h\\um budget",
+    "hum\tbudget",
+    'hum item block SL-2 --reason ""',
+    "hum item block SL-2 --reason It\\'s\\ late\\;\\ stop",
+    'hum item block SL-2 --reason "Costs \\$(a lot), not \\`free\\`"',
+    "hum item block SL-2 --reason \\`x\\` $HOME $",
+    "hum budget \\",
+    'node "/plugins/hum"/scripts/hum.js budget',
+  ])("is %j, once its words are put together", (command) => {
+    expect(onlyCallsHum(command, SCRIPT, CWD)).toBe(true);
+  });
+
   it("is node on the script by a path from the session's folder", () => {
     expect(onlyCallsHum("node plugin/scripts/hum.js budget", "/work/recipe-box/plugin/scripts/hum.js", CWD)).toBe(true);
     expect(onlyCallsHum("node ./plugin/scripts/hum.js budget", "/work/recipe-box/plugin/scripts/hum.js", CWD)).toBe(
@@ -131,6 +148,12 @@ describe("a command that only calls hum", () => {
     ["wraps hum in another program", "env hum budget"],
     ["wraps hum in a shell", 'sh -c "hum budget"'],
     ["never closes a quote", 'hum item block SL-2 --reason "unfinished'],
+    ["never closes a single quote", "hum item block SL-2 --reason 'unfinished"],
+    ["ends on a backslash inside a quote", 'hum item block SL-2 --reason "x\\'],
+    ["goes on after a single quote that a backslash doesn't escape", "hum 'a\\' ; npm test"],
+    ["starts with an empty word", '"" hum budget'],
+    ["names a program with a space in it", "hum\\ budget"],
+    ["goes on after a carriage return", "hum budget\rnpm test"],
     ["is empty", ""],
     ["is blank", "   "],
   ])("isn't one that %s", (_, command) => {

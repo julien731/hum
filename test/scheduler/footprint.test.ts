@@ -64,6 +64,18 @@ describe("when two footprints collide", () => {
     expect(collision(paths("./"), paths("docs/"), [rule(".", "add-only")])).toEqual({ on: [], shared: ["docs"] });
   });
 
+  it("on each path once, in the order of the first footprint, then of the second", () => {
+    const first = paths("src/b/", "src/a/", "src/a/list.ts");
+    const second = paths("src/a/list.ts", "src/a/", "src/b/x.ts", "src/a/unit.ts");
+    expect(collision(first, second, []).on.map(({ name }) => name)).toEqual([
+      "src/b/x.ts",
+      "src/a/list.ts",
+      "src/a",
+      "src/a/unit.ts",
+    ]);
+    expect(collision(areas("b", "a", "b"), areas("a", "b"), []).on.map(({ name }) => name)).toEqual(["b", "a"]);
+  });
+
   it("always on a path under a serial rule, even inside an add-only folder", () => {
     const rules = [rule("db/", "add-only"), rule("db/migrations/", "serial")];
     expect(collision(paths("db/migrations/004.sql", "db/seed.sql"), paths("db/"), rules)).toEqual({

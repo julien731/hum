@@ -39,22 +39,24 @@ export function retryDelay(error: unknown, attempt: number, now: number): number
 export function withRetry(client: GitHubClient, options: RetryOptions = {}): GitHubClient {
   const { attempts = 4, maxWaitMs = 60_000, sleep = realSleep, now = Date.now } = options;
 
+  /** Waits until a failed request can be made again. Throws when it can't, or not soon enough. */
+  const waitAfter = async (error: unknown, attempt: number): Promise<void> => {
+    const wait = retryDelay(error, attempt, now());
+    if (wait === undefined || attempt >= attempts) throw error;
+    if (wait > maxWaitMs) {
+      const until = new Date(now() + wait).toISOString();
+      throw new Error(`GitHub's rate limit is used up until ${until}. Run this again after that.`, { cause: error });
+    }
+    await sleep(wait);
+  };
+
   const retrying = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => {
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     return async (...args: A): Promise<R> => {
       for (let attempt = 1; ; attempt++) {
         try {
           return await call(...args);
         } catch (error) {
-          const wait = retryDelay(error, attempt, now());
-          if (wait === undefined || attempt >= attempts) throw error;
-          if (wait > maxWaitMs) {
-            const until = new Date(now() + wait).toISOString();
-            throw new Error(`GitHub's rate limit is used up until ${until}. Run this again after that.`, {
-              cause: error,
-            });
-          }
-          await sleep(wait);
+          await waitAfter(error, attempt);
         }
       }
     };

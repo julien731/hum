@@ -223,6 +223,61 @@ describe("what people change in GitHub and the plan decides", () => {
   });
 });
 
+describe("updating a record", () => {
+  const written = (github: FakeGitHub) =>
+    github.calls.filter((call) => /(updateIssue|SubIssue|BlockedBy)$/.test(call) && !call.includes(" list"));
+
+  it("changes the text, then the parent, then removes blockers before it adds any", async () => {
+    const { github, room } = await synced();
+    const { content } = itemRecord(await readTrusted(room), "SL-2");
+    await github.as("colin").removeSubIssue(FEATURE, github.issue(SL2).id);
+    github.calls.length = 0;
+
+    await room.updateRecord(String(SL2), { ...content, title: "New", dependsOn: [String(SL3)] });
+
+    expect(written(github)).toEqual([
+      "olive updateIssue",
+      "olive addSubIssue",
+      "olive removeBlockedBy",
+      "olive addBlockedBy",
+    ]);
+    expect(github.issue(SL2)).toMatchObject({ title: "SL-2: New", parent: FEATURE, blockedBy: [SL3] });
+  });
+
+  it("asks nothing about links for a feature, and writes nothing that is already there", async () => {
+    const { github, room } = await synced();
+    const { records } = await readTrusted(room);
+    github.calls.length = 0;
+
+    for (const { ref, content } of records) {
+      if (content.kind !== "discovered") await room.updateRecord(ref, content);
+    }
+
+    expect(github.calls).toEqual([
+      "olive getIssue",
+      ...[SL1, SL2, SL3].flatMap(() => ["olive getIssue", "olive parentOf", "olive listBlockedBy"]),
+    ]);
+  });
+
+  it("takes an item without a parent out of its feature, but not out of an issue in another repository", async () => {
+    const { github, room } = await synced();
+    const { content } = itemRecord(await readTrusted(room), "SL-1");
+    await room.updateRecord(String(SL1), { ...content, parent: null });
+    expect(github.issue(SL1).parent).toBeUndefined();
+
+    github.calls.length = 0;
+    const elsewhere = { id: 9001, number: FEATURE, repository: "olive/pantry" };
+    const client: GitHubClient = { ...github.as("olive"), parentOf: async () => elsewhere };
+    const other = new GitHubRoom({ client });
+    await other.updateRecord(String(SL1), { ...content, parent: null });
+    expect(written(github)).toEqual([]);
+
+    // The same number in another repository isn't the feature.
+    await other.updateRecord(String(SL1), content);
+    expect(github.issue(SL1).parent).toBe(FEATURE);
+  });
+});
+
 describe("statuses", () => {
   it("shows the reason of a block in the issue, keeps it through a sync, and removes it with the block", async () => {
     const { github, room, spec, plan } = await synced();
@@ -435,6 +490,29 @@ describe("what it reads", () => {
     const state = await readTrusted(room);
     expect(state.ignored.records).toBe(1);
     expect(state.records.map((record) => record.ref)).toEqual(["1", "2", "3"]);
+  });
+
+  it("only reads the feature it is asked for, and leaves out discovered work then", async () => {
+    const { room, spec, plan } = await synced();
+    const other = { ...spec, id: "meal-plan", key: "MP", title: "Meal plan" };
+    await syncPlan(room, { spec: other, plan: { ...plan, spec: "meal-plan", items: [] } });
+    await room.fileDiscoveredWork(DiscoveredWorkSchema.parse(discovered));
+
+    const refs = async (feature?: string) =>
+      (await room.readState(feature === undefined ? undefined : { feature })).records.map((record) => record.ref);
+    expect(await refs("shopping-list")).toEqual(["1", "2", "3", "4"]);
+    expect(await refs("meal-plan")).toEqual(["5"]);
+    expect(await refs()).toEqual(["1", "2", "3", "4", "5", "6"]);
+  });
+
+  it("doesn't take a sub-issue in another repository for the item with the same number", async () => {
+    const { github } = await synced();
+    const client: GitHubClient = {
+      ...github.as("olive"),
+      listSubIssues: async () => [{ id: 9001, number: SL1, repository: "olive/pantry" }],
+    };
+    const state = await readTrusted(new GitHubRoom({ client }));
+    expect(itemRecord(state, "SL-1").content.parent).toBeNull();
   });
 
   it("skips the requests an issue has no use for", async () => {
