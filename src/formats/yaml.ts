@@ -1,4 +1,4 @@
-import { type Document, isMap, isScalar, LineCounter, parseDocument } from "yaml";
+import { type Alias, type Document, isMap, isScalar, LineCounter, parseDocument, visit } from "yaml";
 import type { z } from "zod";
 import type { Diagnostic } from "./diagnostics.js";
 
@@ -19,11 +19,19 @@ export function parseLocatedYaml(text: string, file: string, firstLine: number):
   const lineCounter = new LineCounter();
   const doc: Document = parseDocument(text, { lineCounter, prettyErrors: false, uniqueKeys: true });
   const toLine = (offset: number) => firstLine + lineCounter.linePos(offset).line - 1;
-  const errors = doc.errors.map((error) => ({
+  const invalid = (offset: number, problem: string) => ({
     file,
-    line: toLine(error.pos[0]),
-    message: `Invalid YAML: ${error.message.split("\n")[0]}`,
-  }));
+    line: toLine(offset),
+    message: `Invalid YAML: ${problem}`,
+  });
+  const errors = doc.errors.map((error) => invalid(error.pos[0], error.message.split("\n")[0] ?? ""));
+  // The library leaves these out of `doc.errors`, and `toJS` throws on them.
+  if (errors.length === 0) {
+    for (const alias of unresolvedAliases(doc)) {
+      const problem = `\`*${alias.source}\` refers to a value that isn't defined: put quotes around text that starts with \`*\``;
+      errors.push(invalid(alias.range?.[0] ?? 0, problem));
+    }
+  }
   return {
     data: errors.length > 0 ? undefined : doc.toJS(),
     errors,
@@ -47,6 +55,16 @@ export function parseLocatedYaml(text: string, file: string, firstLine: number):
       return firstLine;
     },
   };
+}
+
+function unresolvedAliases(doc: Document): Alias[] {
+  const aliases: Alias[] = [];
+  visit(doc, {
+    Alias(_, alias) {
+      if (!alias.resolve(doc)) aliases.push(alias);
+    },
+  });
+  return aliases;
 }
 
 /** Validates located YAML against a schema, turning each issue into a diagnostic on the right line. */
