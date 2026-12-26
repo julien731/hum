@@ -1,34 +1,48 @@
 // npm run test:tools — runs each skill below from this working copy in every installed agent tool,
-// then checks that the hooks do their part in a session on an item's branch.
+// then checks that the hooks do their part in a session on an item's branch. When `.env` names a
+// sandbox repository, each tool then builds the trial project's item there (see trial.mjs).
 //
 // Local only: it calls real models with your own logins, so it never runs in CI.
 // Nothing in your own tool configuration is changed:
 //   - Claude Code loads the plugin with --plugin-dir.
 //   - Codex CLI gets a temporary CODEX_HOME that links to your login and holds a local marketplace.
 //   - OpenCode runs in a temporary project whose opencode.json points at the plugin.
-// A tool that isn't installed is reported as skipped, never as passed.
+// A tool that isn't installed is reported as skipped, never as passed, and so is the build trial
+// without a sandbox.
 //
-// Options: --only claude|codex|opencode   --keep (keep the temporary folders for inspection)
+// A session that builds an item edits files, commits and pushes, so it runs without its tool's
+// sandbox: Codex CLI's keeps a session off the network and out of `.git`. It works in a temporary
+// clone of the sandbox repository, and the sandbox's token is the only GitHub token in its
+// environment. It still runs as you: what your account can reach on this machine, it can.
+//
+// Options: --only claude|codex|opencode
+//          --trial (only the build trial)
+//          --keep (keep the temporary folders, and what the trial left in the sandbox, for inspection)
 
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { openSandbox, planTrials, readSandbox } from "./trial.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const plugin = join(root, "plugin");
 const TIMEOUT_MS = 4 * 60 * 1000;
+const BUILD_TIMEOUT_MS = 25 * 60 * 1000;
+const POLL_MS = 5000;
 // Only the CLI prints a skill's marker; finding it in a tool's output proves the skill ran the
-// bundled CLI. Each skill runs in an empty folder, where `hum next` has no project to open.
+// bundled CLI. Each skill runs in an empty folder, where Hum has no project to open.
 const SKILLS = [
   { name: "doctor", marker: /Hum \S+: a development copy/ },
   { name: "next", marker: /There is no hum\/ folder here/ },
+  { name: "build", args: "PT-1", marker: /There is no hum\/ folder here/ },
 ];
 
 const args = process.argv.slice(2);
 const only = args.includes("--only") ? args[args.indexOf("--only") + 1] : undefined;
 const keep = args.includes("--keep");
+const trialOnly = args.includes("--trial");
 const temps = [];
 
 function temp(name) {
@@ -50,11 +64,16 @@ function installed(command) {
 // would take the session for the outer tool's. So each tool starts without any of them.
 const SESSION_VARIABLES = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"];
 
-function run(command, commandArgs, options = {}) {
+/**
+ * Runs a command to its end, or until `timeoutMs`. With `stopWhen`, it also ends as soon as that
+ * answers true, the way a session dies when its terminal is closed: with everything it started.
+ */
+function run(command, commandArgs, { timeoutMs = TIMEOUT_MS, stopWhen, ...options } = {}) {
   const env = { ...(options.env ?? process.env) };
   for (const name of SESSION_VARIABLES) delete env[name];
   return new Promise((resolve) => {
-    const child = spawn(command, commandArgs, { stdio: ["ignore", "pipe", "pipe"], ...options, env });
+    const group = stopWhen !== undefined;
+    const child = spawn(command, commandArgs, { stdio: ["ignore", "pipe", "pipe"], ...options, env, detached: group });
     let output = "";
     child.stdout.on("data", (chunk) => {
       output += chunk;
@@ -62,13 +81,36 @@ function run(command, commandArgs, options = {}) {
     child.stderr.on("data", (chunk) => {
       output += chunk;
     });
+    const end = (signal) => {
+      try {
+        if (group) process.kill(-child.pid, signal);
+        else child.kill(signal);
+      } catch {
+        // It has ended by itself.
+      }
+    };
     const timer = setTimeout(() => {
       output += "\n[timed out]";
-      child.kill("SIGTERM");
-    }, TIMEOUT_MS);
+      end("SIGTERM");
+    }, timeoutMs);
+    let stopped = false;
+    let asking = false;
+    const poll =
+      stopWhen &&
+      setInterval(async () => {
+        if (asking || stopped) return;
+        asking = true;
+        stopped = await stopWhen().catch(() => false);
+        asking = false;
+        if (!stopped) return;
+        output += "\n[stopped]";
+        end("SIGTERM");
+        setTimeout(() => end("SIGKILL"), POLL_MS).unref();
+      }, POLL_MS);
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve({ code, output });
+      clearInterval(poll);
+      resolve({ code, output, stopped });
     });
   });
 }
@@ -104,13 +146,16 @@ async function codexEnv() {
 }
 
 // Each tool says how to call a skill, and how to send a prompt to a headless session in a folder.
-// `shell` lets the session run commands and write in that folder; `trustHooks` is Codex CLI's flag
-// to run a plugin's hooks nobody has trusted yet, which the other two tools don't ask for.
+// `shell` lets the session run commands and write in that folder, and `build` lets it do what
+// building an item takes: edit files, commit, and reach the network. `trustHooks` is Codex CLI's
+// flag to run a plugin's hooks nobody has trusted yet, which the other two tools don't ask for.
+// `session` goes to `run` as it is: an environment, a time limit, when to stop.
 const TOOLS = {
   claude: {
-    skill: (name) => `/hum:${name}`,
-    prompt(cwd, text, { shell = false } = {}) {
-      const allow = shell ? ["--allowedTools", "Bash"] : [];
+    skill: (name, args) => `/hum:${name}${args ? ` ${args}` : ""}`,
+    prompt(cwd, text, { shell = false, build = false, session = {} } = {}) {
+      const tools = build ? "Bash,Edit,Write,Read,Glob,Grep" : "Bash";
+      const allow = shell || build ? ["--allowedTools", tools] : [];
       return run(
         "claude",
         [
@@ -119,35 +164,37 @@ const TOOLS = {
           "--plugin-dir",
           plugin,
           "--model",
-          "haiku",
+          build ? "sonnet" : "haiku",
           "--output-format",
           "stream-json",
           "--verbose",
           ...allow,
         ],
-        { cwd },
+        { cwd, ...session },
       );
     },
   },
 
   codex: {
-    skill: (name) => `$hum:${name}`,
-    async prompt(cwd, text, { shell = false, trustHooks = true } = {}) {
+    skill: (name, args) => `$hum:${name}${args ? ` ${args}` : ""}`,
+    async prompt(cwd, text, { shell = false, build = false, trustHooks = true, session = {} } = {}) {
       const home = await codexEnv();
       if (home.failed) return home.failed;
-      const flags = [
-        ...(shell ? ["-s", "workspace-write"] : []),
-        ...(trustHooks ? ["--dangerously-bypass-hook-trust"] : []),
-      ];
-      return run("codex", ["exec", "--skip-git-repo-check", "--json", ...flags, text], { env: home.env, cwd });
+      const sandbox = build ? "danger-full-access" : shell ? "workspace-write" : undefined;
+      const flags = [...(sandbox ? ["-s", sandbox] : []), ...(trustHooks ? ["--dangerously-bypass-hook-trust"] : [])];
+      const env = { ...(session.env ?? process.env), CODEX_HOME: home.env.CODEX_HOME };
+      return run("codex", ["exec", "--skip-git-repo-check", "--json", ...flags, text], { cwd, ...session, env });
     },
   },
 
   opencode: {
-    skill: (name) => `Use the hum-${name} skill.`,
-    prompt(cwd, text) {
+    skill: (name, args) => `Use the hum-${name} skill${args ? ` for ${args}` : ""}.`,
+    prompt(cwd, text, { session = {} } = {}) {
       writeFileSync(join(cwd, "opencode.json"), JSON.stringify({ plugins: [plugin] }));
-      return run("opencode", ["run", "--standalone", "--auto", "--archived", "--format", "json", text], { cwd });
+      return run("opencode", ["run", "--standalone", "--auto", "--archived", "--format", "json", text], {
+        cwd,
+        ...session,
+      });
     },
   },
 };
@@ -254,15 +301,18 @@ function report(ok, name, what, detail, output) {
   console.log(output.split("\n").slice(-25).join("\n"));
 }
 
+const present = [];
 for (const [name, tool] of Object.entries(TOOLS)) {
   if (only && only !== name) continue;
   if (!installed(name)) {
     console.log(`- ${name}: skipped (not installed)`);
     continue;
   }
+  present.push(name);
+  if (trialOnly) continue;
   for (const skill of SKILLS) {
     process.stdout.write(`… ${name}: running the ${skill.name} skill\n`);
-    const { code, output } = await tool.prompt(temp(name), tool.skill(skill.name));
+    const { code, output } = await tool.prompt(temp(name), tool.skill(skill.name, skill.args));
     const found = skill.marker.test(output);
     report(
       code === 0 && found,
@@ -280,6 +330,67 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     const wrong = code === 0 ? hooks.check({ cwd, output }) : `exit code ${code}`;
     report(wrong === undefined, name, `a hook ${hooks.name}`, wrong, output);
   }
+}
+
+const UNATTENDED =
+  "Nobody is at the keyboard in this session: carry on without asking until `hum item push` has reported what CI answered, or block the item.";
+
+/** Each tool builds its own copy of the trial project in the sandbox, and one build changes hands. */
+async function buildTrial(sandbox) {
+  const plan = planTrials(present);
+  const trials = [...plan.builds, ...(plan.handover ? [plan.handover] : [])];
+  const box = openSandbox({ root, ...sandbox, run: plan.run, script, temp });
+  const build = (tool, trial, name, session = {}) =>
+    TOOLS[tool].prompt(box.checkout(trial, name), `${TOOLS[tool].skill("build", trial.item)}\n${UNATTENDED}`, {
+      build: true,
+      session: { env: box.env, timeoutMs: BUILD_TIMEOUT_MS, ...session },
+    });
+  try {
+    process.stdout.write(`… the build trial: putting run ${plan.run} in ${sandbox.repository}\n`);
+    await box.publish(trials);
+    for (const trial of plan.builds) {
+      process.stdout.write(`… ${trial.tool}: building ${trial.item}\n`);
+      const { code, output } = await build(trial.tool, trial, trial.tool);
+      const wrong = code === 0 ? await box.wrongWith(trial, [trial.tool]) : `exit code ${code}`;
+      const what = "the build skill took an item from ready to a draft pull request with passing checks";
+      report(wrong === undefined, trial.tool, what, wrong, box.scrub(output));
+    }
+    const { handover } = plan;
+    if (!handover) {
+      console.log("- the handover: skipped (it takes two installed tools)");
+      return;
+    }
+    const { from, to } = handover;
+    process.stdout.write(`… ${from}: building ${handover.item} until its first push\n`);
+    const first = await build(from, handover, "handover-from", { stopWhen: () => box.pushed(handover) });
+    if (!(await box.pushed(handover))) {
+      const detail = `the session ended with exit code ${first.code} before it pushed`;
+      report(false, from, "a build was stopped after its first push", detail, box.scrub(first.output));
+      return;
+    }
+    process.stdout.write(`… ${to}: carrying on with ${handover.item}\n`);
+    const second = await build(to, handover, "handover-to");
+    const wrong = second.code === 0 ? await box.wrongWith(handover, [from, to]) : `exit code ${second.code}`;
+    const what = `a build ${from} stopped after its first push reached a draft pull request with passing checks`;
+    report(wrong === undefined, to, what, wrong, box.scrub(second.output));
+  } catch (error) {
+    report(false, "the build trial", "ran in the sandbox", box.scrub(error.message), "");
+  } finally {
+    if (keep) {
+      const branches = trials.map((trial) => trial.branch).join(", ");
+      console.log(`Left in ${sandbox.repository}: trials/${plan.run}, the branches ${branches} and their issues.`);
+    } else {
+      const left = await box.cleanup(trials);
+      if (left.length > 0) report(false, "the build trial", "cleaned up after itself", `left ${left.join("; ")}`, "");
+    }
+  }
+}
+
+const sandbox = readSandbox(root);
+if (present.length > 0 && !sandbox) {
+  console.log("- the build trial: skipped (no .env names a sandbox repository: see CONTRIBUTING.md)");
+} else if (present.length > 0) {
+  await buildTrial(sandbox);
 }
 
 if (keep) console.log(`Temporary folders kept:\n${temps.join("\n")}`);

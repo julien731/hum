@@ -21,11 +21,12 @@ import type { Project } from "../project/project.js";
 import { readWork, type Work } from "../scheduler/read.js";
 import type { ScheduledItem } from "../scheduler/schedule.js";
 import { givenReason, reasonText } from "../scheduler/words.js";
-import { renderBrief, renderStanding } from "./brief.js";
+import { renderBrief, renderStanding, structureFor } from "./brief.js";
 import { allowanceOf, budgetLine, type CountedLimit, exhausted, leftOf, limitWords, usageOf } from "./budget.js";
 import { branchOf, dropCachedItem, readMark, writeCachedItem } from "./cache.js";
 import type { RunEnv } from "./env.js";
 import {
+  BUILD_ROLE,
   block,
   count,
   isUnderWay,
@@ -47,7 +48,7 @@ export interface StepResult {
   budget: string | undefined;
 }
 
-const refusal = (message: string, budget?: string): StepResult => ({
+export const refusal = (message: string, budget?: string): StepResult => ({
   ok: false,
   out: "",
   err: `${message}\n`,
@@ -55,7 +56,7 @@ const refusal = (message: string, budget?: string): StepResult => ({
 });
 
 /** An item of an approved plan, with its records and the run that is building it, if one is. */
-interface OpenItem {
+export interface OpenItem {
   project: Project;
   env: RunEnv;
   work: Work;
@@ -141,24 +142,25 @@ function accepted(open: OpenItem): StepResult | undefined {
 }
 
 /** Stores the run as it now stands: in its one report, and in the copy the hooks read. */
-async function save(open: OpenItem, run: RunRecord, item: RunItem): Promise<void> {
+export async function save(open: OpenItem, run: RunRecord, item: RunItem): Promise<void> {
   await open.project.room.postRunReport(open.featureRecord.ref, withItem(run, item), open.report?.ref);
   remember(open, run, item);
 }
 
-function budgetOf(open: OpenItem, item: RunItem, now: Date): string {
+export function budgetOf(open: OpenItem, item: RunItem, now: Date): string {
   const { limits } = open.project.config;
   return budgetLine(item.item, usageOf(item, now), allowanceOf(item, limits));
 }
 
 function brief(open: OpenItem): string {
-  const { feature, item, project } = open;
+  const { feature, item, project, env } = open;
   return renderBrief({
     feature: feature.feature,
     plan: feature.plan,
     planText: feature.planText,
     item,
     limits: project.config.limits,
+    structure: structureFor(project.config.structure, BUILD_ROLE, pairingOf(env)),
   });
 }
 
@@ -188,13 +190,17 @@ async function stop(
   return blocked;
 }
 
-/** Blocks an item that reached a limit, and answers the step that would have passed it. */
-async function stopOnLimit(
+/**
+ * Blocks an item that reached a limit, and answers the step that would have passed it. `out` is what
+ * the step found before it stopped.
+ */
+export async function stopOnLimit(
   open: OpenItem,
   run: RunRecord,
   item: RunItem,
   limit: LimitKind,
   now: Date,
+  out = "",
 ): Promise<StepResult> {
   const { id } = open.item;
   const words = limitWords(limit, allowanceOf(item, open.project.config.limits));
@@ -209,10 +215,13 @@ async function stopOnLimit(
     },
     now,
   );
-  return refusal(
-    `${id} reached its limit of ${words}. It is blocked, and a question is posted on its record for a person. \`hum item start ${id}\` shows the answer once it is there.`,
-    budgetOf(open, blocked, now),
-  );
+  return {
+    ...refusal(
+      `${id} reached its limit of ${words}. It is blocked, and a question is posted on its record for a person. \`hum item start ${id}\` shows the answer once it is there.`,
+      budgetOf(open, blocked, now),
+    ),
+    out,
+  };
 }
 
 function notReady(open: OpenItem): string {
@@ -263,6 +272,12 @@ const standingOf = (open: OpenItem, run: RunRecord, item: RunItem) =>
 /** The questions on the item's record that nobody has closed, answered or not. */
 const openQuestions = (open: OpenItem) => escalationsOf(open.record).filter((question) => !question.closed);
 
+/** That the control room shows the item blocked, in the words of whoever blocked it when they gave any. */
+function blockedBy(id: string, status: NonNullable<Status>): string {
+  const given = givenReason(status.reason);
+  return given === undefined ? `${id} is blocked by ${status.by}, with no reason given.` : `${id} is blocked: ${given}`;
+}
+
 /** Shows a blocked item to a session that can't go on with it, and what it waits on. */
 function stillBlocked(
   open: OpenItem,
@@ -271,10 +286,6 @@ function stillBlocked(
   status: NonNullable<Status>,
   now: Date,
 ): StepResult {
-  const { id } = open.item;
-  const given = givenReason(status.reason);
-  const why =
-    given === undefined ? `${id} is blocked by ${status.by}, with no reason given.` : `${id} is blocked: ${given}`;
   const waits =
     openQuestions(open).length > 0
       ? "It waits on an answer to the question on its record, from someone this project trusts."
@@ -283,7 +294,7 @@ function stillBlocked(
   return {
     ok: false,
     out: [brief(open), standingOf(open, run, item)].join("\n"),
-    err: `${why} ${waits}\n`,
+    err: `${blockedBy(open.item.id, status)} ${waits}\n`,
     budget: budgetOf(open, item, now),
   };
 }
@@ -363,7 +374,7 @@ export async function startItem(project: Project, env: RunEnv, id: string): Prom
 const NO_RUN = (id: string) => `${id} has no run under way. Start it with \`hum item start ${id}\`.`;
 
 /** An item with its run, or why a step can't go on: it isn't started, or it waits on a person. */
-async function underWay(
+export async function underWay(
   project: Project,
   env: RunEnv,
   id: string,
@@ -382,6 +393,18 @@ async function underWay(
       ok: false,
       result: refusal(
         `${id} is already blocked: ${item.blockedReason ?? ""} \`hum item start ${id}\` shows the answer once someone this project trusts has given one.`,
+        budgetOf(open, item, env.now()),
+      ),
+    };
+  }
+  // A block a person set in the control room isn't in the run record, and stops a step all the same.
+  const status = statusOf(open.record);
+  if (status?.status === "blocked") {
+    remember(open, run, item);
+    return {
+      ok: false,
+      result: refusal(
+        `${blockedBy(id, status)} Whoever blocked it lifts the block in the control room: run \`hum item start ${id}\` after that.`,
         budgetOf(open, item, env.now()),
       ),
     };

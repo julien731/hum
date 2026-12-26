@@ -10,6 +10,8 @@ export interface PullRequest {
   /** Who opened it. Empty when the code host can't say. */
   author: string;
   state: PullRequestState;
+  /** The branch it comes from. Written `owner:branch` when that branch is in another repository. */
+  branch: string;
   description: string;
   /** ISO 8601, like the other times. */
   openedAt: string;
@@ -20,7 +22,52 @@ export interface PullRequest {
   mergedBy?: string;
 }
 
+export const CI_STATES = ["passing", "failing", "running", "absent"] as const;
+/**
+ * What CI says of a commit. `running`: at least one check hasn't finished. `failing`: every check
+ * has finished and one failed. `absent`: nothing has reported on the commit, which is how a project
+ * without CI looks, and how any project looks in the first moments after a push.
+ */
+export type CiState = (typeof CI_STATES)[number];
+
+export interface CiCheck {
+  name: string;
+  state: "passing" | "failing" | "running";
+  /** Where its log is, when the code host says. */
+  url?: string;
+  /** What the check says of its result in a line, when it says anything. */
+  summary?: string;
+}
+
+export interface Ci {
+  state: CiState;
+  checks: CiCheck[];
+}
+
+/** The state of a commit, from the checks that report on it. */
+export function ciOf(checks: CiCheck[]): Ci {
+  const has = (state: CiCheck["state"]) => checks.some((check) => check.state === state);
+  const state = checks.length === 0 ? "absent" : has("running") ? "running" : has("failing") ? "failing" : "passing";
+  return { state, checks };
+}
+
+export interface NewPullRequest {
+  /** A branch of the repository itself. */
+  branch: string;
+  title: string;
+  description: string;
+  draft: boolean;
+}
+
 export interface CodeHost {
+  /** The branch pull requests are merged into. Undefined in a repository without a commit. */
+  defaultBranch(): Promise<string | undefined>;
+  /** Opens a pull request into the default branch, and answers its number. */
+  openPullRequest(opened: NewPullRequest): Promise<number>;
+  updateDescription(number: number, description: string): Promise<void>;
+  /** What CI says of a commit, asked each time: nothing of it is kept. */
+  ci(commit: string): Promise<Ci>;
+
   /**
    * Every pull request into the default branch, oldest first, including any that only claims to be
    * an item's: see items.ts.

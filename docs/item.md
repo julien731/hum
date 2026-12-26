@@ -1,9 +1,11 @@
 # An item's run
 
-A run is the building of one work item. `hum item` holds the steps of it that are plain code: starting, carrying on, stopping to ask. Hum keeps count of what the run uses, and stops it at a limit rather than letting it go round in circles.
+A run is the building of one work item. `hum item` holds the steps of it that are plain code: starting, carrying on, checking, pushing, stopping to ask. Hum keeps count of what the run uses, and stops it at a limit rather than letting it go round in circles. For the checks, the push and the evidence, see [building an item](build.md).
 
 ```sh
 hum item start SL-2     # start a ready item, or carry on with one that is started
+hum item check SL-2     # run the project's checks, the guard on tests and the comment check
+hum item push SL-2      # push, open or update the draft pull request, wait for CI
 hum item block SL-2 --reason "<why>" --question "<what to ask>"
 hum budget              # what the item of the current branch has used, against its limits
 hum budget SL-2         # the same, for the item you name
@@ -27,7 +29,7 @@ Otherwise it:
 - opens the item's [run record](formats.md#run-record) and labels its issue `hum:in-progress`;
 - prints the brief.
 
-The brief is what an agent needs to build the item, and all of it comes from the approved plan: the item's title, its section of the plan as it was approved (dependencies with their reasons, footprint, acceptance criteria, tests), the shared-file rules its footprint touches, what "done" means, and the limits.
+The brief is what an agent needs to build the item, and all of it comes from the approved plan: the item's title, its section of the plan as it was approved (dependencies with their reasons, footprint, acceptance criteria, tests), the shared-file rules its footprint touches, what "done" means, and the limits, the commands that check and push it, and the [extra structure](formats.md#extra-structure) the project gives this session, when it gives any.
 
 ## Carrying on
 
@@ -48,6 +50,8 @@ Where it stands
       A line saying the list is empty.
 ```
 
+Once the item has been checked or pushed, it also says how the checks and CI last answered and for which commit, and shows the evidence its pull request holds.
+
 Everything it prints is read at that moment from the approved plan, the run record, the item's pull request and the answers of people the project trusts. Nothing comes from a conversation or from a file on your machine, so a run started in one clone, or in one agent tool, goes on in another. A session in another tool, or on another model, is recorded as a step of its own.
 
 ## Stopping to ask
@@ -62,7 +66,9 @@ Hum records the reason in the run record, labels the issue `hum:blocked` and `hu
 
 Answer by replying on the issue. Once someone the project trusts has replied, `hum item start <ID>` shows the answer, marks the question as closed, takes both labels off, and the run goes on. A reply from anyone else is never shown and lifts nothing. Until then, `hum item start <ID>` says what the item waits on and exits with code 1.
 
-The time an item spends blocked doesn't count as run time.
+Someone the project trusts can also block an item by hand, with the `hum:blocked` label. While the label is on, every step of the item is refused, `hum item check` and `hum item push` included, so nothing is pushed for it. Taking the label off lifts the block, and `hum item start <ID>` carries on from there. The run record doesn't hold a block set by hand, so the time under it counts as run time: an item blocked for longer than the time it had left stops on its time limit when it starts again, and asks.
+
+The time an item spends blocked by `hum item block` or at a limit doesn't count as run time.
 
 ## Limits and the budget
 

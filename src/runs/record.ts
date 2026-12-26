@@ -23,7 +23,7 @@ export interface Pairing {
 }
 
 /** To the second: a record a person reads has no use for milliseconds. */
-const stamp = (at: Date) => at.toISOString().replace(/\.\d+Z$/, "Z");
+export const stamp = (at: Date) => at.toISOString().replace(/\.\d+Z$/, "Z");
 
 /** A run's ID says what it builds and when it started, so two runs of the same item never share one. */
 export function runId(item: string, at: Date): string {

@@ -7,6 +7,7 @@ import { AGENT_TOOLS, ROLES } from "./roles.js";
 const itemId = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, { error: "expected an item ID such as M1-2" });
 const timestamp = z.iso.datetime({ offset: true, error: "expected an ISO 8601 date and time" });
 const count = z.int().nonnegative().default(0);
+const commit = z.string().regex(/^[0-9a-f]{7,64}$/, { error: "expected a commit ID" });
 
 export const ITEM_OUTCOMES = ["built", "blocked", "failed", "skipped"] as const;
 
@@ -53,6 +54,23 @@ export const RunBlockSchema = z.strictObject({
   limit: z.enum(LIMIT_KINDS).optional(),
 });
 
+export const CI_RESULTS = ["passing", "failing", "absent"] as const;
+/** What CI answered once it had finished. `absent`: the project has no CI. */
+export type CiResult = (typeof CI_RESULTS)[number];
+
+/** The last run of the project's checks. A push asks that every one passed on the commit it pushes. */
+export const ChecksRunSchema = z.strictObject({
+  commit,
+  at: timestamp,
+  results: z.array(z.strictObject({ name: z.string().min(1), passed: z.boolean() })),
+});
+
+export type ChecksRun = z.infer<typeof ChecksRunSchema>;
+
+export function checksPassed(checks: ChecksRun): boolean {
+  return checks.results.every((result) => result.passed);
+}
+
 export const RunItemSchema = z.strictObject({
   item: itemId,
   outcome: z.enum(ITEM_OUTCOMES).optional(),
@@ -66,6 +84,9 @@ export const RunItemSchema = z.strictObject({
   reviewCycles: count,
   pullRequest: z.int().positive().optional(),
   blockedReason: z.string().min(1).optional(),
+  checks: ChecksRunSchema.optional(),
+  /** What CI last answered and for which commit, so that one failure isn't counted as two. */
+  ci: z.strictObject({ commit, at: timestamp, result: z.enum(CI_RESULTS) }).optional(),
   steps: z.array(RunStepSchema).default([]),
   /** Oldest first. Only the last one can be open. */
   blocks: z.array(RunBlockSchema).default([]),

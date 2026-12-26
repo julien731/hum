@@ -1,10 +1,12 @@
 // `MemoryCodeHost` is the code host itself, the way GitHub is, with what people do to a pull request
 // by hand. Like a public repository, it lets anyone open one.
 
-import type { CodeHost, PullRequest } from "./contract.js";
+import { type Ci, type CiCheck, type CodeHost, ciOf, type NewPullRequest, type PullRequest } from "./contract.js";
 
 export interface Opened {
   author: string;
+  /** Default `patch-<number>`. */
+  branch?: string;
   description?: string;
   files?: readonly string[];
   draft?: boolean;
@@ -12,7 +14,14 @@ export interface Opened {
 
 export class MemoryCodeHost implements CodeHost {
   private readonly pulls: Array<{ pull: PullRequest; files: string[] }> = [];
+  private readonly checks = new Map<string, CiCheck[]>();
+  private readonly account: string;
   private minutes = 0;
+
+  /** `account` is who opens the pull requests asked for through the contract. */
+  constructor(account = "hum") {
+    this.account = account;
+  }
 
   open(opened: Opened): number {
     const number = this.pulls.length + 1;
@@ -21,6 +30,7 @@ export class MemoryCodeHost implements CodeHost {
       number,
       author: opened.author,
       state: opened.draft ? "draft" : "ready",
+      branch: opened.branch ?? `patch-${number}`,
       description: opened.description ?? "",
       openedAt,
       ...(opened.draft ? {} : { readyAt: openedAt }),
@@ -44,6 +54,27 @@ export class MemoryCodeHost implements CodeHost {
 
   close(number: number): void {
     this.find(number).pull.state = "closed";
+  }
+
+  /** What CI says of a commit from now on: each call replaces the checks of the one before. */
+  report(commit: string, checks: CiCheck[]): void {
+    this.checks.set(commit, checks);
+  }
+
+  async defaultBranch(): Promise<string | undefined> {
+    return "main";
+  }
+
+  async openPullRequest(opened: NewPullRequest): Promise<number> {
+    return this.open({ author: this.account, ...opened });
+  }
+
+  async updateDescription(number: number, description: string): Promise<void> {
+    this.find(number).pull.description = description;
+  }
+
+  async ci(commit: string): Promise<Ci> {
+    return ciOf((this.checks.get(commit) ?? []).map((check) => ({ ...check })));
   }
 
   async listPullRequests(): Promise<PullRequest[]> {

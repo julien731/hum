@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "../../src/formats/config.js";
+import { DEFAULT_SENSITIVE_PATHS, DEFAULT_TEST_FILES, parseConfig } from "../../src/formats/config.js";
 import { repoRoot } from "../helpers.js";
 
 const parse = (text: string) => parseConfig(text, "config.yaml");
@@ -16,6 +16,9 @@ describe("hum/config.yaml", () => {
         roles: {},
         aiDisclosure: true,
         limits: { localFixRounds: 2, ciFixRounds: 2, reviewCycles: 3, hours: 6, spendUsd: undefined },
+        checks: { commands: [], tests: DEFAULT_TEST_FILES, comments: true },
+        structure: [],
+        sensitivePaths: DEFAULT_SENSITIVE_PATHS,
       },
       diagnostics: [],
     });
@@ -53,6 +56,93 @@ describe("hum/config.yaml", () => {
   it("lets a project leave the AI disclosure out of pull requests", () => {
     expect(parse("evidence:\n  ai_disclosure: false\n").value?.aiDisclosure).toBe(false);
     expect(parse("evidence: {}\n").value?.aiDisclosure).toBe(true);
+  });
+
+  it("takes the project's checks in the order they are written", () => {
+    const { value, diagnostics } = parse(
+      'checks:\n  commands:\n    - name: Tests\n      run: npm test\n    - name: Lint\n      run: "npm run lint -- --quiet"\n',
+    );
+
+    expect(diagnostics).toEqual([]);
+    expect(value?.checks).toEqual({
+      commands: [
+        { name: "Tests", run: "npm test" },
+        { name: "Lint", run: "npm run lint -- --quiet" },
+      ],
+      tests: DEFAULT_TEST_FILES,
+      comments: true,
+    });
+  });
+
+  it("lets a project say where its tests are, and turn the comment check off", () => {
+    const { value } = parse('checks:\n  tests: ["checks/**"]\n  comments: false\n');
+
+    expect(value?.checks).toEqual({ commands: [], tests: ["checks/**"], comments: false });
+  });
+
+  it("gives extra structure to the pairings a project lists, with or without a model", () => {
+    const { value, diagnostics } = parse(
+      [
+        "structure:",
+        "  - role: strong-reasoning",
+        "    tool: opencode",
+        "    model: ollama/qwen3-coder:30b",
+        "    files: [plan-template, step-list]",
+        "  - role: strong-reasoning",
+        "    tool: codex",
+        "    files: [reasoning]",
+        "",
+      ].join("\n"),
+    );
+
+    expect(diagnostics).toEqual([]);
+    expect(value?.structure).toEqual([
+      {
+        role: "strong-reasoning",
+        tool: "opencode",
+        model: "ollama/qwen3-coder:30b",
+        files: ["plan-template", "step-list"],
+      },
+      { role: "strong-reasoning", tool: "codex", model: undefined, files: ["reasoning"] },
+    ]);
+  });
+
+  it("takes the project's sensitive paths in place of Hum's", () => {
+    expect(parse('review:\n  sensitive_paths: ["src/pricing/"]\n').value?.sensitivePaths).toEqual(["src/pricing/"]);
+    expect(parse("review: {}\n").value?.sensitivePaths).toEqual(DEFAULT_SENSITIVE_PATHS);
+  });
+
+  it.each([
+    ["a check without a command", "checks:\n  commands:\n    - name: Tests\n", 3, "Config `checks.commands.0.run`"],
+    [
+      "two checks with one name",
+      "checks:\n  commands:\n    - name: Tests\n      run: a\n    - name: Tests\n      run: b\n",
+      2,
+      "Config `checks.commands`: two checks have the same name",
+    ],
+    ["an unknown check setting", "checks:\n  timeout: 5\n", 2, "Config has an unknown key `checks.timeout`"],
+    [
+      "structure for an unknown tool",
+      "structure:\n  - role: strong-reasoning\n    tool: cursor\n    files: [reasoning]\n",
+      3,
+      "Config `structure.0.tool`: expected one of claude-code, codex, opencode",
+    ],
+    [
+      "structure with an unknown file",
+      "structure:\n  - role: strong-reasoning\n    tool: codex\n    files: [checklist]\n",
+      4,
+      "Config `structure.0.files.0`: expected one of plan-template, step-list, reasoning",
+    ],
+    [
+      "structure with no file",
+      "structure:\n  - role: strong-reasoning\n    tool: codex\n    files: []\n",
+      4,
+      "Config `structure.0.files`: expected at least one file",
+    ],
+  ])("refuses %s", (_, text, line, message) => {
+    const [first] = parse(text).diagnostics;
+    expect(first?.line).toBe(line);
+    expect(first?.message).toContain(message);
   });
 
   it("parses Hum's own config", () => {

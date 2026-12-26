@@ -13,13 +13,20 @@ export interface Next extends Schedule {
   ignored: { records: number; labels: number; comments: number; pullRequests: number };
 }
 
+/** The pull request that says where an item stands, with what the item's own steps read from it. */
+export interface CurrentPullRequest extends ItemPullRequest {
+  /** The branch it comes from. */
+  branch: string;
+  description: string;
+}
+
 /** What comes next, with the facts it was worked out from. */
 export interface Work {
   next: Next;
   features: ApprovedPlan[];
   state: TrustedState;
   /** By item ID: the pull request that says where each item stands. */
-  pullRequests: ReadonlyMap<string, ItemPullRequest>;
+  pullRequests: ReadonlyMap<string, CurrentPullRequest>;
 }
 
 /** Gathers the facts and works out what comes next. Reads only. */
@@ -29,7 +36,7 @@ export async function readWork(project: Project): Promise<Work> {
   const pulls = await readItemPullRequests(project.codeHost, trustPolicy(project.room, trustedPeople));
   const state = await readTrusted(project.room, trustedPeople);
 
-  const pullRequests = new Map<string, ItemPullRequest>();
+  const pullRequests = new Map<string, CurrentPullRequest>();
   for (const { plan } of approved) {
     for (const item of plan.items) {
       const pull = currentPullRequest(pulls.byItem.get(item.id) ?? []);
@@ -40,7 +47,13 @@ export async function readWork(project: Project): Promise<Work> {
       const files = changed
         .filter((file) => file.startsWith(project.prefix))
         .map((file) => file.slice(project.prefix.length));
-      pullRequests.set(item.id, { number: pull.number, state: pull.state, files });
+      pullRequests.set(item.id, {
+        number: pull.number,
+        state: pull.state,
+        files,
+        branch: pull.branch,
+        description: pull.description,
+      });
     }
   }
   const next = {

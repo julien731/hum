@@ -57,6 +57,7 @@ describe("the pull request that says where an item stands", () => {
     number,
     author: "olive",
     state,
+    branch: `patch-${number}`,
     description: "",
     openedAt: "2026-01-05T09:00:00.000Z",
   });

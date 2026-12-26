@@ -328,6 +328,9 @@ describe("the Octokit client", () => {
       state: "OPEN",
       isDraft: false,
       baseRefName: "main",
+      headRefName: `patch-${number}`,
+      isCrossRepository: false,
+      headRepositoryOwner: { login: "olive" },
       createdAt: "2026-01-05T09:00:00Z",
       mergedAt: null,
       author: { login: "olive" },
@@ -357,7 +360,15 @@ describe("the Octokit client", () => {
               null,
             )
           : page(
-              [listedPull(1, { isDraft: true, baseRefName: "feat/lists" }), listedPull(2, { state: "CLOSED" })],
+              [
+                listedPull(1, { isDraft: true, baseRefName: "feat/lists", headRefName: "hum/SL-1" }),
+                listedPull(2, {
+                  state: "CLOSED",
+                  headRefName: "hum/SL-1",
+                  isCrossRepository: true,
+                  headRepositoryOwner: { login: "mallory" },
+                }),
+              ],
               "cursor-1",
             ),
       );
@@ -376,18 +387,28 @@ describe("the Octokit client", () => {
         mergedBy: null,
       };
       expect(pulls).toEqual([
-        { ...open, number: 1, draft: true, base: "feat/lists" },
-        { ...open, number: 2, state: "closed" },
+        { ...open, number: 1, draft: true, base: "feat/lists", head: "hum/SL-1" },
+        // From a fork: the same branch name in someone else's repository isn't the project's branch.
+        { ...open, number: 2, state: "closed", head: "mallory:hum/SL-1" },
         {
           ...open,
           number: 3,
+          head: "patch-3",
           state: "merged",
           readyAt: "2026-01-05T10:00:00Z",
           mergedAt: "2026-01-05T11:00:00Z",
           mergedBy: "colin",
         },
         // Merged by an account that no longer exists: still merged, by nobody Hum can name.
-        { ...open, number: 4, author: "", state: "merged", mergedAt: "2026-01-05T12:00:00Z", mergedBy: "" },
+        {
+          ...open,
+          number: 4,
+          head: "patch-4",
+          author: "",
+          state: "merged",
+          mergedAt: "2026-01-05T12:00:00Z",
+          mergedBy: "",
+        },
       ]);
       const asked = sent.map(({ body }) => body as { query: string; variables: object });
       expect(asked[0]?.query).toContain("orderBy: { field: CREATED_AT, direction: ASC }");
@@ -416,6 +437,165 @@ describe("the Octokit client", () => {
       const { client } = setup(() => ({ body: { owner: { login: "olive", type: "User" }, default_branch: "trunk" } }));
 
       expect(await client.defaultBranch()).toBe("trunk");
+    });
+
+    it("are opened from a branch of the repository, as drafts when asked", async () => {
+      const { client, sent } = setup(() => ({
+        status: 201,
+        body: {
+          number: 12,
+          body: "The evidence.",
+          user: { login: "olive" },
+          state: "open",
+          draft: true,
+          base: { ref: "main" },
+          head: { ref: "hum/SL-1" },
+          created_at: "2026-01-05T09:00:00Z",
+        },
+      }));
+
+      const pull = await client.createPull({
+        head: "hum/SL-1",
+        base: "main",
+        title: "SL-1: Build a list from recipes",
+        body: "The evidence.",
+        draft: true,
+      });
+
+      expect(pull).toEqual({
+        number: 12,
+        body: "The evidence.",
+        author: "olive",
+        state: "open",
+        draft: true,
+        base: "main",
+        head: "hum/SL-1",
+        createdAt: "2026-01-05T09:00:00Z",
+        readyAt: null,
+        mergedAt: null,
+        mergedBy: null,
+      });
+      expect(sent.map(({ method, path, body }) => [method, path, body])).toEqual([
+        [
+          "POST",
+          "/repos/olive/recipe-box/pulls",
+          {
+            head: "hum/SL-1",
+            base: "main",
+            title: "SL-1: Build a list from recipes",
+            body: "The evidence.",
+            draft: true,
+          },
+        ],
+      ]);
+    });
+
+    it("have their description replaced, and nothing else", async () => {
+      const { client, sent } = setup(() => ({ body: { number: 12 } }));
+
+      await client.updatePull(12, { body: "New evidence." });
+
+      expect(sent.map(({ method, path, body }) => [method, path, body])).toEqual([
+        ["PATCH", "/repos/olive/recipe-box/pulls/12", { body: "New evidence." }],
+      ]);
+    });
+  });
+
+  describe("the checks of a commit", () => {
+    const COMMIT = "3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c";
+    const run = (name: string, extra: object = {}) => ({
+      __typename: "CheckRun",
+      name,
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      detailsUrl: `https://ci.example/${name}`,
+      title: null,
+      ...extra,
+    });
+    const status = (context: string, state: string, extra: object = {}) => ({
+      __typename: "StatusContext",
+      context,
+      state,
+      targetUrl: null,
+      description: null,
+      ...extra,
+    });
+    const page = (nodes: Array<object | null>, next: string | null) => ({
+      body: {
+        data: {
+          repository: {
+            object: {
+              statusCheckRollup: { contexts: { pageInfo: { hasNextPage: next !== null, endCursor: next }, nodes } },
+            },
+          },
+        },
+      },
+    });
+
+    it("are the check runs and the commit statuses, page after page, in GitHub's own words", async () => {
+      const { client, sent } = setup(({ body }) =>
+        (body as { variables: { after: string | null } }).variables.after === "cursor-1"
+          ? page(
+              [
+                status("deploy/preview", "PENDING", { targetUrl: "https://preview.example", description: "Building" }),
+                status("coverage", "FAILURE", { description: "Coverage fell to 71%" }),
+                status("licence", "SUCCESS"),
+                status("required", "EXPECTED"),
+                status("scan", "ERROR"),
+              ],
+              null,
+            )
+          : page(
+              [
+                run("test", { conclusion: "FAILURE", title: "3 tests failed" }),
+                run("lint"),
+                run("e2e", { status: "IN_PROGRESS", conclusion: null }),
+                run("queued", { status: "QUEUED", conclusion: null, detailsUrl: null }),
+                run("build", { conclusion: "TIMED_OUT" }),
+                null,
+              ],
+              "cursor-1",
+            ),
+      );
+
+      expect(await client.listChecks(COMMIT)).toEqual([
+        {
+          name: "test",
+          completed: true,
+          conclusion: "failure",
+          url: "https://ci.example/test",
+          summary: "3 tests failed",
+        },
+        { name: "lint", completed: true, conclusion: "success", url: "https://ci.example/lint", summary: null },
+        { name: "e2e", completed: false, conclusion: null, url: "https://ci.example/e2e", summary: null },
+        { name: "queued", completed: false, conclusion: null, url: null, summary: null },
+        { name: "build", completed: true, conclusion: "timed_out", url: "https://ci.example/build", summary: null },
+        {
+          name: "deploy/preview",
+          completed: false,
+          conclusion: null,
+          url: "https://preview.example",
+          summary: "Building",
+        },
+        { name: "coverage", completed: true, conclusion: "failure", url: null, summary: "Coverage fell to 71%" },
+        { name: "licence", completed: true, conclusion: "success", url: null, summary: null },
+        { name: "required", completed: false, conclusion: null, url: null, summary: null },
+        { name: "scan", completed: true, conclusion: "error", url: null, summary: null },
+      ]);
+      const asked = sent.map(({ body }) => body as { query: string; variables: object });
+      expect(asked[0]?.query).toContain("statusCheckRollup");
+      expect(asked.map(({ variables }) => variables)).toEqual([
+        { owner: "olive", name: "recipe-box", commit: COMMIT, after: null },
+        { owner: "olive", name: "recipe-box", commit: COMMIT, after: "cursor-1" },
+      ]);
+    });
+
+    it("are none for a commit nothing reported on, and for one GitHub doesn't hold", async () => {
+      const silent = setup(() => ({ body: { data: { repository: { object: { statusCheckRollup: null } } } } }));
+      const unknown = setup(() => ({ body: { data: { repository: { object: null } } } }));
+
+      expect(await silent.client.listChecks(COMMIT)).toEqual([]);
+      expect(await unknown.client.listChecks(COMMIT)).toEqual([]);
     });
   });
 

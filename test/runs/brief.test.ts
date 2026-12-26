@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LIMITS } from "../../src/formats/config.js";
+import { DEFAULT_LIMITS, type StructureRule } from "../../src/formats/config.js";
 import { parsePlan } from "../../src/formats/plan.js";
 import { RunRecordSchema } from "../../src/model/records.js";
-import { planSection, renderBrief, renderStanding } from "../../src/runs/brief.js";
+import { planSection, renderBrief, renderStanding, structureFor } from "../../src/runs/brief.js";
+import type { Pairing } from "../../src/runs/record.js";
 import { repoRoot } from "../helpers.js";
 
 const file = "hum/specs/shopping-list/plan.md";
@@ -72,7 +73,7 @@ footprint:
 describe("the brief", () => {
   const { plan, item } = parsed();
   const brief = (id: string, limits = DEFAULT_LIMITS) =>
-    renderBrief({ feature: "shopping-list", plan, planText, item: item(id), limits });
+    renderBrief({ feature: "shopping-list", plan, planText, item: item(id), limits, structure: [] });
 
   it("gives an item's title, its part of the plan, what done means and the limits", () => {
     expect(brief("SL-2")).toBe(`SL-2: Tick items off
@@ -111,6 +112,12 @@ Limits
   At a limit Hum stops the item and asks a person. To stop and ask one yourself:
     hum item block SL-2 --reason "<why>" --question "<what to ask>"
   To file work you find outside this item, or a problem with Hum itself: hum report
+
+Checks and pull request
+  On a commit, to run the project's checks, the guard on tests and the comment check:
+    hum item check SL-2
+  Once they pass, to push it, open or update the draft pull request and wait for CI:
+    hum item push SL-2 --evidence <file>
 `);
   });
 
@@ -129,6 +136,7 @@ Limits
       planText: narrower,
       item: again.item("SL-1"),
       limits: DEFAULT_LIMITS,
+      structure: [],
     });
     expect(text).toContain("Shared files its footprint touches\n  none\n");
   });
@@ -150,6 +158,7 @@ Limits
       planText: wider,
       item: again.item("SL-1"),
       limits: DEFAULT_LIMITS,
+      structure: [],
     });
     expect(text).toContain(
       "  src/i18n/en.json (add-only): Every screen adds its own strings. Only add to it, and keep both sides when it conflicts.\n",
@@ -169,6 +178,56 @@ Limits
     expect(brief("SL-2", { localFixRounds: 1, ciFixRounds: 0, reviewCycles: 1, hours: 0.5, spendUsd: 3 })).toContain(
       "Limits\n  1 local fix round, 0 CI fix rounds, 1 review cycle, 30m of run time, not counting time spent blocked, and $3.00 of reported spending.\n",
     );
+  });
+});
+
+describe("the extra structure a session is pointed at", () => {
+  const { plan, item } = parsed();
+  const rules = [
+    {
+      role: "strong-reasoning",
+      tool: "opencode",
+      model: "ollama/qwen3-coder:30b",
+      files: ["plan-template", "step-list"],
+    },
+    { role: "strong-reasoning", tool: "codex", model: undefined, files: ["reasoning"] },
+    { role: "strong-reasoning", tool: "opencode", model: undefined, files: ["step-list"] },
+    { role: "fast-cheap", tool: "claude-code", model: undefined, files: ["plan-template"] },
+  ] as const satisfies readonly StructureRule[];
+  const briefFor = (pairing: Pairing) =>
+    renderBrief({
+      feature: "shopping-list",
+      plan,
+      planText,
+      item: item("SL-2"),
+      limits: DEFAULT_LIMITS,
+      structure: structureFor(rules, "strong-reasoning", pairing),
+    });
+
+  it("names the files for a pairing the project lists, each once", () => {
+    expect(briefFor({ tool: "opencode", model: "ollama/qwen3-coder:30b" })).toMatch(
+      /\nExtra structure for this session\n {2}Read these files in the build skill's folder before you start:\n {4}references\/plan-template\.md\n {4}references\/step-list\.md\n$/,
+    );
+  });
+
+  it("names the files of a rule without a model for every model of its tool", () => {
+    expect(briefFor({ tool: "codex", model: "gpt-5.5" })).toContain("    references/reasoning.md\n");
+    expect(briefFor({ tool: "codex", model: undefined })).toContain("    references/reasoning.md\n");
+    expect(structureFor(rules, "strong-reasoning", { tool: "opencode", model: "anthropic/claude-opus-5-5" })).toEqual([
+      "step-list",
+    ]);
+  });
+
+  it("names none for another pairing, another role or a session Hum knows nothing of", () => {
+    for (const pairing of [
+      { tool: "claude-code", model: "opus" },
+      { tool: undefined, model: undefined },
+    ] as const) {
+      expect(structureFor(rules, "strong-reasoning", pairing)).toEqual([]);
+      expect(briefFor(pairing)).not.toContain("Extra structure");
+      expect(briefFor(pairing)).not.toContain("references/");
+    }
+    expect(structureFor(rules, "different-family", { tool: "codex", model: "gpt-5.5" })).toEqual([]);
   });
 });
 
@@ -199,6 +258,8 @@ describe("where an item stands", () => {
     build: strong-reasoning, opencode, model not reported, from 2026-12-01T10:06:00Z to 2026-12-01T10:12:00Z
   Counted: 2 local fix rounds, 0 CI fix rounds, 1 review cycle.
   Pull request: #14, a draft.
+  Checks: failed on 3f2a1b9c4.
+  CI: passed on 9e8d7c6b5.
   Blocked: It reached its limit of 2 local fix rounds.
   Questions and answers
     Asked by olive:
@@ -215,8 +276,28 @@ describe("where an item stands", () => {
 `);
   });
 
+  it("shows the evidence the pull request holds, for a session that takes the item over", () => {
+    const description = "<!-- hum:evidence item=SL-2 -->\n\n## Intent\n\nLets a cook tick items off.\n";
+
+    expect(
+      renderStanding({ run, item, pullRequest: { number: 14, state: "draft", description }, questions: [] }),
+    ).toContain(
+      `  Blocked: It reached its limit of 2 local fix rounds.
+  Its evidence, as the pull request holds it
+    <!-- hum:evidence item=SL-2 -->
+
+    ## Intent
+
+    Lets a cook tick items off.
+`,
+    );
+    expect(
+      renderStanding({ run, item, pullRequest: { number: 14, state: "draft", description: " \n" }, questions: [] }),
+    ).not.toContain("Its evidence");
+  });
+
   it("says so when there is no pull request, no block and no question", () => {
-    const { outcome: _, blockedReason: __, ...moving } = item;
+    const { outcome: _, blockedReason: __, checks: ___, ci: ____, ...moving } = item;
     const open = {
       ...moving,
       steps: [{ step: "build", role: "strong-reasoning" as const, startedAt: "2026-12-01T09:41:00Z" }],

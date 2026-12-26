@@ -12,6 +12,21 @@
       "reviewCycles": 1,
       "pullRequest": 14,
       "blockedReason": "It reached its limit of 2 local fix rounds.",
+      "checks": {
+        "commit": "3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c",
+        "at": "2026-12-01T10:12:00Z",
+        "results": [
+          { "name": "Tests", "passed": false },
+          { "name": "Lint", "passed": true },
+          { "name": "The guard on tests", "passed": true },
+          { "name": "The comment check", "passed": true }
+        ]
+      },
+      "ci": {
+        "commit": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+        "at": "2026-12-01T10:01:00Z",
+        "result": "passing"
+      },
       "steps": [
         {
           "step": "build",

@@ -69,7 +69,8 @@ A control room is the tool where people follow Hum's work and answer its questio
 - `src/trust/` decides whose records, labels and comments Hum listens to: the owner, the people with write access, and the people listed in `hum/config.yaml`.
 - `src/code-host/` is where pull requests are read: a small `CodeHost` interface, apart from the control room so that another control room can keep GitHub for the code. `github.ts` implements it on the `GitHubClient`, and `memory.ts` holds one in memory for the tests. Both run `codeHostContract` from `test/code-host/suite.ts`.
 - `src/scheduler/` works out [what comes next](docs/next.md) from the approved plans, the pull requests and the control room. `hum next` prints its answer.
-- `src/runs/` is [an item's run](docs/item.md): starting, carrying on, counting against the limits, stopping to ask, and what the hooks answer.
+- `src/runs/` is [an item's run](docs/item.md): starting, carrying on, counting against the limits, stopping to ask, and what the hooks answer, and the steps that [check and push](docs/build.md) it.
+- `src/checks/` holds the checks Hum runs itself on an item's branch: the guard on tests, the comment check, and the changes a reviewer is always shown. They read a `Comparison` of the branch with the default branch, never git, so every case is tested on two sets of files.
 
 Four rules:
 
@@ -97,7 +98,7 @@ Where an item stands is read each time from the control room and the code host, 
 
 - **Nothing about a run is stored on the machine.** `src/runs/cache.ts` keeps a copy of the run under `.git/hum/` for the hooks, and the mark each hook leaves for its session. Never read that copy to decide something a command does: a command must behave the same with the folder deleted.
 - **A write names what it changes.** A comment Hum changes later (a question, a run's report) has a `ref` in what `readTrusted` returns, and the contract's methods take that `ref`. An adapter never searches a record for "the report of this run": anyone can post a comment that claims to be one.
-- **The limits are held by the commands.** A step that counts against a limit goes through `countAgainstLimit` in `src/runs/item.ts`, which refuses, blocks the item and asks a person once the limit is reached. The hooks only show the budget sooner: Codex CLI skips them until a person trusts them, so nothing may rest on them.
+- **The limits are held by the commands.** A step that counts against a limit goes through `countAgainstLimit` in `src/runs/item.ts`, which refuses, blocks the item and asks a person once the limit is reached. The checks and CI only know whether a round counts once they have their answer, so `src/runs/check.ts` and `src/runs/push.ts` count it themselves and stop the item through `stopOnLimit`, with the same refusal. The hooks only show the budget sooner: Codex CLI skips them until a person trusts them, so nothing may rest on them.
 
 All three tools' hooks run one command, `hum hook`. It reads the event Claude Code and Codex CLI send on standard input, and OpenCode's entry file sends it the same shape. It must stay fast and silent: it runs at every tool call of every session, reads only `.git/HEAD` and the cache, never opens the project or the network, and prints nothing outside an item's branch. Its logic is in `src/runs/hook.ts`, with no I/O, so every case has a unit test. Whether each tool really runs the hooks is only known from `npm run test:tools`: the entry file's tests run on Node, where OpenCode's own process isn't.
 
@@ -152,10 +153,23 @@ Build first (`npm run build`), then:
 |---|---|---|
 | `npm test` | Unit tests, the control-room contract suite, the skill lint, the manifest checks, the package-contents check and the forbidden-folders check. Also fails when coverage of `src/` drops below the thresholds in `vitest.config.ts` | CI and locally |
 | `node plugin/scripts/hum.js validate hum/` | Checks Hum's own specs and plans | CI and locally |
-| `npm run test:tools` | Runs each skill from your working copy in every agent tool you have installed, and checks that it called the CLI. Then checks the hooks in a session on an item's branch: the agent sees the budget line, and a tool call is refused at a limit | Locally only |
+| `npm run test:tools` | Runs each skill from your working copy in every agent tool you have installed, and checks that it called the CLI. Then checks the hooks in a session on an item's branch: the agent sees the budget line, and a tool call is refused at a limit. With a sandbox repository, each tool then [builds an item](#the-build-trial) there | Locally only |
 | `npm run test:github` | Runs the control-room contract suite against a real GitHub repository, named in a local `.env` | Locally only |
 
 `npm run test:tools` calls real models with your own logins, so it never runs in CI: this repository is public, and CI holds no model credentials or write tokens. It leaves your tool configuration alone (see the comment at the top of `test/tools/run.mjs`). A tool you don't have is reported as skipped. Run it before opening a pull request that changes a skill or the packaging.
+
+### The build trial
+
+Whether a tool can build an item with the `build` skill is only known by letting it build one. When `.env` names a sandbox repository ([below](#testing-against-the-real-github)), `npm run test:tools` goes on with a trial:
+
+1. It puts a copy of the made-up project in `test/fixtures/trial-project/` on the sandbox's default branch for each installed tool, under `trials/<run>/`, through a pull request it merges itself, and syncs each copy. Every copy has its own spec key and feature name, so runs never share an item, a branch or an issue. A sandbox with no commit yet first gets a README on its default branch, since a pull request needs a branch to merge into.
+2. Each tool builds its copy's item with the `build` skill, in a fresh clone. The trial then looks for itself: one open draft pull request, whose description is the evidence for the last commit with every check passed, CI's runs on that commit finished with none failing, which it waits for up to five minutes, and the project's tests passing on that commit.
+3. One more copy changes hands. The first tool's session is ended as soon as its pull request exists, the last tool carries on in another clone, and the evidence must name both.
+4. It closes its pull requests and issues, deletes its branches and takes its folder off the default branch. `--keep` leaves them for you to look at.
+
+Without a sandbox the trial is reported as skipped. It needs more from the token than the contract suite: read and write access to contents and pull requests as well as issues. The sessions are given that token, and no other GitHub token from your shell, and run without their tool's own sandbox, since a build commits and pushes. That is one more reason the token must reach the sandbox repository only, and a reason to run the trial on a machine where an agent session running as you is acceptable. A trial takes a few minutes for each tool.
+
+`test/tools/trial.mjs` holds the trial, and `test/tools/trial.test.ts` checks the parts of it that run without GitHub.
 
 ### Testing against the real GitHub
 

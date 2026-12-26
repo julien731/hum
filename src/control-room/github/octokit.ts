@@ -4,6 +4,7 @@
 import { Octokit } from "@octokit/rest";
 import { HUM_VERSION } from "../../version.js";
 import {
+  type CommitCheck,
   type GitHubClient,
   GitHubError,
   type Issue,
@@ -147,6 +148,9 @@ const LIST_PULLS = `query ($owner: String!, $name: String!, $after: String) {
         state
         isDraft
         baseRefName
+        headRefName
+        isCrossRepository
+        headRepositoryOwner { login }
         createdAt
         mergedAt
         author { login }
@@ -165,6 +169,10 @@ interface ListedPull {
   state: "OPEN" | "CLOSED" | "MERGED";
   isDraft: boolean;
   baseRefName: string;
+  headRefName: string;
+  isCrossRepository: boolean;
+  /** Null when the fork was deleted. */
+  headRepositoryOwner: { login: string } | null;
   createdAt: string;
   mergedAt: string | null;
   /** Null when the account was deleted. */
@@ -188,10 +196,81 @@ function fromListedPull(raw: ListedPull): Pull {
     state: merged ? "merged" : raw.state === "CLOSED" ? "closed" : "open",
     draft: raw.isDraft,
     base: raw.baseRefName,
+    head: raw.isCrossRepository ? `${raw.headRepositoryOwner?.login ?? ""}:${raw.headRefName}` : raw.headRefName,
     createdAt: raw.createdAt,
     readyAt: raw.timelineItems.nodes[0]?.createdAt ?? null,
     mergedAt: raw.mergedAt,
     mergedBy: merged ? (raw.mergedBy?.login ?? "") : null,
+  };
+}
+
+const LIST_CHECKS = `query ($owner: String!, $name: String!, $commit: GitObjectID!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $commit) {
+      ... on Commit {
+        statusCheckRollup {
+          contexts(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              __typename
+              ... on CheckRun { name status conclusion detailsUrl title }
+              ... on StatusContext { context state targetUrl description }
+            }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+type ListedCheck =
+  | {
+      __typename: "CheckRun";
+      name: string;
+      status: string;
+      conclusion: string | null;
+      detailsUrl: string | null;
+      title: string | null;
+    }
+  | {
+      __typename: "StatusContext";
+      context: string;
+      state: string;
+      targetUrl: string | null;
+      description: string | null;
+    };
+
+interface ListedChecks {
+  repository: {
+    /** Null for a commit GitHub doesn't hold. */
+    object: {
+      /** Null for a commit nothing has reported on. */
+      statusCheckRollup?: {
+        contexts: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Array<ListedCheck | null> };
+      } | null;
+    } | null;
+  };
+}
+
+function fromListedCheck(raw: ListedCheck): CommitCheck {
+  if (raw.__typename === "CheckRun") {
+    const completed = raw.status === "COMPLETED";
+    return {
+      name: raw.name,
+      completed,
+      conclusion: completed ? (raw.conclusion ?? "").toLowerCase() : null,
+      url: raw.detailsUrl,
+      summary: raw.title,
+    };
+  }
+  // A commit status has no word for "completed": it is pending until it says how it ended.
+  const completed = raw.state !== "PENDING" && raw.state !== "EXPECTED";
+  return {
+    name: raw.context,
+    completed,
+    conclusion: completed ? raw.state.toLowerCase() : null,
+    url: raw.targetUrl,
+    summary: raw.description,
   };
 }
 
@@ -408,6 +487,42 @@ export function octokitClient(options: OctokitClientOptions): GitHubClient {
         return all.flatMap((file) =>
           file.previous_filename ? [file.previous_filename, file.filename] : [file.filename],
         );
+      }),
+
+    createPull: ({ head, base, title, body, draft }) =>
+      call(async () => {
+        const { data } = await octokit.rest.pulls.create({ owner, repo, head, base, title, body, draft });
+        return {
+          number: data.number,
+          body: data.body ?? "",
+          author: data.user?.login ?? "",
+          state: "open",
+          draft: data.draft ?? false,
+          base: data.base.ref,
+          head: data.head.ref,
+          createdAt: data.created_at,
+          readyAt: null,
+          mergedAt: null,
+          mergedBy: null,
+        };
+      }),
+
+    updatePull: (number, { body }) =>
+      call(async () => {
+        await octokit.rest.pulls.update({ owner, repo, pull_number: number, body });
+      }),
+
+    listChecks: (commit) =>
+      call(async () => {
+        const all: CommitCheck[] = [];
+        for (let after: string | null = null; ; ) {
+          const page: ListedChecks = await octokit.graphql(LIST_CHECKS, { owner, name: repo, commit, after });
+          const contexts = page.repository.object?.statusCheckRollup?.contexts;
+          if (!contexts) return all;
+          all.push(...contexts.nodes.flatMap((node) => (node ? [fromListedCheck(node)] : [])));
+          if (!contexts.pageInfo.hasNextPage || contexts.pageInfo.endCursor === null) return all;
+          after = contexts.pageInfo.endCursor;
+        }
       }),
 
     listIssues: () =>

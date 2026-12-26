@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeBudgetCommand } from "../../src/cli/budget.js";
 import type { Command } from "../../src/cli/io.js";
@@ -10,7 +11,7 @@ import { writeCachedItem, writeMark } from "../../src/runs/cache.js";
 import { hooksWarning } from "../../src/runs/session.js";
 import { readTrusted } from "../../src/trust/trust.js";
 import { bufferIo } from "../helpers.js";
-import { type Clone, ISSUES, rig } from "../runs/rig.js";
+import { type Clone, ISSUES, rig, written } from "../runs/rig.js";
 import { rewrite } from "./checkout.js";
 
 async function run(command: Command, args: string[]) {
@@ -27,6 +28,8 @@ const BUDGET =
   "Budget for SL-1: time 0m of 4h (4h left) | local fix rounds 0 of 2 (2 left) | CI fix rounds 0 of 2 (2 left) | review cycles 0 of 2 (2 left) | spending not measured\n";
 const ITEM_USAGE = `Usage:
   hum item start <ID>                                                Start a ready item, or carry on with one that is started
+  hum item check <ID> [--evidence <file>]                            Run the project's checks, the guard on tests and the comment check on the last commit
+  hum item push <ID> [--evidence <file>] [--wait <minutes>]          Push a commit whose checks passed, open or update the draft pull request, wait for CI
   hum item block <ID> --reason "<why>" [--question "<what to ask>"]  Stop an item and ask a person
 `;
 
@@ -105,6 +108,80 @@ describe("hum item", () => {
     });
   });
 
+  it("checks a commit and pushes it, with the evidence read from a file", async () => {
+    const r = await rig();
+    await item(r.main, "start", "SL-1");
+    const commit = r.main.commit({ "src/lists/list.ts": "export const add = () => 0;\n" });
+    writeFileSync(join(r.cwd, "evidence.md"), written(["AC-1", "AC-2"]));
+    r.main.loose.push("evidence.md");
+    r.github.report(commit, [{ name: "test" }]);
+
+    const checked = await item(r.main, "check", "SL-1", "--evidence", "evidence.md");
+
+    expect(checked.code).toBe(0);
+    expect(checked.stderr).toBe("");
+    expect(checked.stdout).toMatch(/^Checks for SL-1 on [0-9a-f]{9}:\n {2}✓ Tests \(npm test\)\n/);
+    expect(checked.stdout).toMatch(
+      /\nEvery check passed\. `hum item push SL-1` pushes this commit\.\n\nBudget for SL-1: [^\n]+\n$/,
+    );
+
+    const pushed = await item(r.main, "push", "SL-1", "--evidence", "evidence.md", "--wait", "0.5");
+
+    expect(pushed.code).toBe(0);
+    expect(pushed.stderr).toBe("");
+    expect(pushed.stdout).toContain("Opened the draft pull request #5.\nCI passed on");
+    expect(pushed.stdout).toMatch(/\n\nBudget for SL-1: [^\n]+\n$/);
+    expect(r.github.pull(5).body).toContain("- AC-2: covered by `npm test`.");
+  });
+
+  it("reads the evidence from the standard input when the file is `-`", async () => {
+    const r = await rig();
+    await item(r.main, "start", "SL-1");
+    r.main.commit({ "src/lists/add.ts": "// See AC-2.\nexport {};\n" });
+    r.main.stdin = written(["AC-1", "AC-2"], "- `src/lists/add.ts` cites AC-2: the header is generated.");
+
+    const checked = await item(r.main, "check", "SL-1", "--evidence", "-");
+
+    expect(checked.code).toBe(0);
+    expect(checked.stdout).toContain("  ✓ The comment check (1 explained in the evidence)\n");
+  });
+
+  it("fails with what failed on standard output, a line on standard error and the budget last", async () => {
+    const r = await rig();
+    await item(r.main, "start", "SL-1");
+    r.main.commit({ "src/lists/list.ts": "export const add = () => 0;\n" });
+    r.main.commands["npm run lint"] = { passed: false, output: "src/lists/list.ts:1 unused\n" };
+
+    const checked = await item(r.main, "check", "SL-1");
+
+    expect(checked.code).toBe(1);
+    expect(checked.stderr).toMatch(/^1 of 4 checks failed on [0-9a-f]{9}\.\n$/);
+    expect(checked.stdout).toContain("Lint failed (npm run lint). It ended with:\n  src/lists/list.ts:1 unused\n");
+    expect(checked.stdout).toMatch(/\n\nBudget for SL-1: [^\n]+\n$/);
+
+    const pushed = await item(r.main, "push", "SL-1");
+    expect(pushed.code).toBe(1);
+    expect(pushed.stderr).toContain("The checks haven't passed on");
+  });
+
+  it("says so when the evidence can't be read, and does nothing", async () => {
+    const r = await rig();
+    await item(r.main, "start", "SL-1");
+    r.main.commit({ "src/lists/list.ts": "export const add = () => 0;\n" });
+
+    expect(await item(r.main, "check", "SL-1", "--evidence", "missing.md")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: "missing.md can't be read.\n",
+    });
+    expect(await item(r.main, "push", "SL-1", "--evidence", "-")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: "Nothing could be read from the standard input.\n",
+    });
+    expect(r.main.ran).toEqual([]);
+  });
+
   it.each([
     [[], ITEM_USAGE],
     [["finish", "SL-1"], ITEM_USAGE],
@@ -112,6 +189,15 @@ describe("hum item", () => {
     [["start", "sl-1"], "Usage: hum item start <ID>\n"],
     [["start", "SL-1", "SL-2"], "Usage: hum item start <ID>\n"],
     [["start", "SL-1", "--force", "yes"], "Usage: hum item start <ID>\n"],
+    [["check"], "Usage: hum item check <ID> [--evidence <file>]\n"],
+    [["check", "SL-1", "evidence.md"], "Usage: hum item check <ID> [--evidence <file>]\n"],
+    [["check", "SL-1", "--evidence"], "Usage: hum item check <ID> [--evidence <file>]\n"],
+    [["check", "SL-1", "--wait", "2"], "Usage: hum item check <ID> [--evidence <file>]\n"],
+    [["push"], "Usage: hum item push <ID> [--evidence <file>] [--wait <minutes>]\n"],
+    [["push", "SL-1", "--wait", "soon"], "Usage: hum item push <ID> [--evidence <file>] [--wait <minutes>]\n"],
+    [["push", "SL-1", "--wait", "-1"], "Usage: hum item push <ID> [--evidence <file>] [--wait <minutes>]\n"],
+    [["push", "SL-1", "--wait", ""], "Usage: hum item push <ID> [--evidence <file>] [--wait <minutes>]\n"],
+    [["push", "SL-1", "--force", "yes"], "Usage: hum item push <ID> [--evidence <file>] [--wait <minutes>]\n"],
     [["block", "SL-1"], 'Usage: hum item block <ID> --reason "<why>" [--question "<what to ask>"]\n'],
     [["block", "SL-1", "--reason"], 'Usage: hum item block <ID> --reason "<why>" [--question "<what to ask>"]\n'],
     [["block", "SL-1", "--reason", "  "], 'Usage: hum item block <ID> --reason "<why>" [--question "<what to ask>"]\n'],

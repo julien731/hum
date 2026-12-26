@@ -312,6 +312,11 @@ describe("resuming an item", () => {
     build: strong-reasoning, opencode, openrouter/z-ai/glm-5.3-flash, since 2026-12-01T09:45:00Z
   Counted: 1 local fix round, 0 CI fix rounds, 0 review cycles.
   Pull request: #${pull}, a draft.
+  Its evidence, as the pull request holds it
+    <!-- hum:evidence item=SL-1 -->
+    ## Intent
+
+    Delivers SL-1.
 
 Switched to the branch hum/SL-1.
 `);
@@ -713,6 +718,22 @@ The block is lifted: the question on its record is answered.
 
     expect(elsewhere.branch()).toBe("main");
     expect(readCachedItem(elsewhere.cache, "SL-1")?.item).toEqual((await r.run()).item);
+  });
+
+  it("takes no question and counts nothing for a running item someone blocked by hand", async () => {
+    const r = await rig();
+    await r.main.start("SL-1");
+    await r.github.as("colin").addLabels(ISSUES["SL-1"], [LABELS.blocked]);
+    const writes = r.github.writes;
+    const refused =
+      "SL-1 is blocked by colin, with no reason given. Whoever blocked it lifts the block in the control room: run `hum item start SL-1` after that.\n";
+
+    expect((await r.main.block("SL-1", why)).err).toBe(refused);
+    expect((await r.main.count("SL-1", "review-cycles")).err).toBe(refused);
+
+    expect(r.github.writes).toBe(writes);
+    expect(escalationsOf(await r.record("SL-1"))).toHaveLength(0);
+    expect((await r.run()).item.reviewCycles).toBe(0);
   });
 
   it("waits on whoever blocked a running item by hand", async () => {

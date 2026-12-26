@@ -9,5 +9,7 @@ codeHostContract("the in-memory code host", () => {
     markReady: (number) => host.markReady(number),
     merge: (number, by) => host.merge(number, by),
     close: (number) => host.close(number),
+    push: () => {},
+    report: (commit, checks) => host.report(commit, checks),
   };
 });
