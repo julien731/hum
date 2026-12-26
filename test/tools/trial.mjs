@@ -220,6 +220,58 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
   let seed;
   let published = false;
 
+  /** What is wrong with a build's pull request as its description reads, or undefined. */
+  function wrongInEvidence(trial, pull, builders) {
+    const body = pull.body ?? "";
+    if (!pull.draft) return "the pull request isn't a draft";
+    if (!body.includes(`<!-- hum:evidence item=${trial.item} -->`)) return "the description isn't the item's evidence";
+    if (!body.includes(`**Commit:** ${pull.head.sha}`)) return "the evidence isn't for the last commit pushed";
+    const unchecked = ["Tests", "The guard on tests", "The comment check"].find(
+      (check) => !body.includes(`- ${check}: passed`),
+    );
+    if (unchecked !== undefined) return `the evidence doesn't show "${unchecked}" as passed`;
+    const unnamed = builders.find((tool) => !body.includes(TOOL_NAMES[tool]));
+    return unnamed === undefined ? undefined : `the evidence doesn't say ${TOOL_NAMES[unnamed]} built it`;
+  }
+
+  async function failingCi(pull) {
+    const { check_runs: runs } = await api("GET", `/commits/${pull.head.sha}/check-runs?per_page=100`);
+    const failing = runs.filter((one) => ["failure", "timed_out", "cancelled"].includes(one.conclusion));
+    return failing.length > 0 ? `CI fails on the last commit: ${failing.map((one) => one.name).join(", ")}` : undefined;
+  }
+
+  /** What is wrong with the code a build pushed: the item's file is there, and the project's tests pass. */
+  function wrongOnBranch(trial, pull) {
+    git(seed, "fetch", "--quiet", "origin", `refs/heads/${trial.branch}`);
+    git(seed, "checkout", "--quiet", "--detach", pull.head.sha);
+    const cwd = join(seed, folder, trial.name);
+    if (!existsSync(join(cwd, "src/totals.js"))) return "the branch has no src/totals.js";
+    try {
+      execFileSync("npm", ["test"], { cwd, stdio: "pipe", timeout: 120_000 });
+    } catch (error) {
+      return `the project's tests fail on the last commit:\n${String(error.stdout ?? error.message).slice(-2000)}`;
+    }
+    return undefined;
+  }
+
+  /** Closes a feature's record, an item's, and what a session reported while it built the item. */
+  async function closeIssues(trials) {
+    const marks = trials.flatMap((trial) => [
+      `"feature":"${trial.feature}"`,
+      `"item":"${trial.item}"`,
+      `"foundIn":"${trial.item}"`,
+      `"filedBy":"${trial.item}-`,
+    ]);
+    const ofTheRun = (issue) => !issue.pull_request && marks.some((mark) => (issue.body ?? "").includes(mark));
+    for (let page = 1; page <= 10; page++) {
+      const issues = await api("GET", `/issues?state=open&since=${started}&per_page=100&page=${page}`);
+      for (const issue of issues.filter(ofTheRun)) {
+        await api("PATCH", `/issues/${issue.number}`, { state: "closed", state_reason: "not_planned" });
+      }
+      if (issues.length < 100) break;
+    }
+  }
+
   return {
     env,
     scrub,
@@ -278,36 +330,11 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
      * the project's own tests must pass on that commit. `builders` are the tools the evidence
      * must name.
      */
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     async wrongWith(trial, builders) {
       const pulls = await pullsOf(trial, "open");
       if (pulls.length !== 1) return `${trial.item} has ${pulls.length} open pull requests, not one`;
       const [pull] = pulls;
-      const body = pull.body ?? "";
-      if (!pull.draft) return "the pull request isn't a draft";
-      if (!body.includes(`<!-- hum:evidence item=${trial.item} -->`))
-        return "the description isn't the item's evidence";
-      if (!body.includes(`**Commit:** ${pull.head.sha}`)) return "the evidence isn't for the last commit pushed";
-      for (const check of ["Tests", "The guard on tests", "The comment check"]) {
-        if (!body.includes(`- ${check}: passed`)) return `the evidence doesn't show "${check}" as passed`;
-      }
-      for (const tool of builders) {
-        if (!body.includes(TOOL_NAMES[tool])) return `the evidence doesn't say ${TOOL_NAMES[tool]} built it`;
-      }
-      const { check_runs: runs } = await api("GET", `/commits/${pull.head.sha}/check-runs?per_page=100`);
-      const failing = runs.filter((one) => ["failure", "timed_out", "cancelled"].includes(one.conclusion));
-      if (failing.length > 0) return `CI fails on the last commit: ${failing.map((one) => one.name).join(", ")}`;
-
-      git(seed, "fetch", "--quiet", "origin", `refs/heads/${trial.branch}`);
-      git(seed, "checkout", "--quiet", "--detach", pull.head.sha);
-      const cwd = join(seed, folder, trial.name);
-      if (!existsSync(join(cwd, "src/totals.js"))) return "the branch has no src/totals.js";
-      try {
-        execFileSync("npm", ["test"], { cwd, stdio: "pipe", timeout: 120_000 });
-      } catch (error) {
-        return `the project's tests fail on the last commit:\n${String(error.stdout ?? error.message).slice(-2000)}`;
-      }
-      return undefined;
+      return wrongInEvidence(trial, pull, builders) ?? (await failingCi(pull)) ?? wrongOnBranch(trial, pull);
     },
 
     /** Takes the run out of the sandbox. Returns what it couldn't remove. */
@@ -332,24 +359,7 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
           }),
         );
       }
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
-      await attempt("the run's issues", async () => {
-        // A feature's record, an item's, and what a session reported while it built the item.
-        const marks = trials.flatMap((trial) => [
-          `"feature":"${trial.feature}"`,
-          `"item":"${trial.item}"`,
-          `"foundIn":"${trial.item}"`,
-          `"filedBy":"${trial.item}-`,
-        ]);
-        for (let page = 1; page <= 10; page++) {
-          const issues = await api("GET", `/issues?state=open&since=${started}&per_page=100&page=${page}`);
-          for (const issue of issues) {
-            if (issue.pull_request || !marks.some((mark) => (issue.body ?? "").includes(mark))) continue;
-            await api("PATCH", `/issues/${issue.number}`, { state: "closed", state_reason: "not_planned" });
-          }
-          if (issues.length < 100) break;
-        }
-      });
+      await attempt("the run's issues", () => closeIssues(trials));
       if (published) {
         await attempt(`the folder ${folder} on ${base}`, async () => {
           const branch = `trial/${run}-end`;
