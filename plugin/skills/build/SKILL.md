@@ -96,7 +96,7 @@ Hum adds what it knows for itself: the commit the proof is for, the checks it ra
 
 ## Tests
 
-A test that is deleted, skipped or left with fewer assertions can turn a failing build green, so the guard on tests reports each of these. When one is right (the behaviour it covered is gone, or it moved), say so under Deviations in an entry that names the file and the test. The final review rules on the reason.
+A test that is deleted, skipped or left with fewer assertions can turn a failing build green, so the guard on tests reports each of these. When one is right (the behaviour it covered is gone, or it moved), say so under Deviations in an entry that names the file and repeats, in quotes or backticks, what the check printed in them: the test's name, or a skip as it is written. An entry speaks only for what it names, so each finding needs its own words. The final review rules on the reason.
 
 ## Comments
 
