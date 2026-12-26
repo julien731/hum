@@ -24,8 +24,13 @@ export interface Comparison {
   addedLines(path: string): readonly number[];
 }
 
+function changeOf(status: string, path: string, first: string): Change {
+  if (status.startsWith("R")) return { path, kind: "modified", from: first };
+  if (status.startsWith("C")) return { path, kind: "added" };
+  return { path, kind: status === "A" ? "added" : status === "D" ? "deleted" : "modified" };
+}
+
 /** Reads `git diff --name-status -z`: a status, then one path, or two for a file that moved. */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export function parseNameStatus(output: string): Change[] {
   const fields = output.split("\0");
   const changes: Change[] = [];
@@ -33,13 +38,8 @@ export function parseNameStatus(output: string): Change[] {
     const status = fields[at++] ?? "";
     if (status === "") continue;
     const first = fields[at++] ?? "";
-    if (status.startsWith("R")) {
-      changes.push({ path: fields[at++] ?? "", kind: "modified", from: first });
-    } else if (status.startsWith("C")) {
-      changes.push({ path: fields[at++] ?? "", kind: "added" });
-    } else {
-      changes.push({ path: first, kind: status === "A" ? "added" : status === "D" ? "deleted" : "modified" });
-    }
+    const second = /^[RC]/.test(status) ? (fields[at++] ?? "") : first;
+    changes.push(changeOf(status, second, first));
   }
   return changes;
 }
@@ -57,11 +57,36 @@ function unquote(path: string): string | undefined {
 
 const HUNK = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
+/** The file a `+++` line names on the branch's side, when git names one it can be read back from. */
+function headerPath(line: string): string | undefined {
+  const path = unquote(line.slice(4).replace(/\t$/, ""));
+  return path?.startsWith("b/") ? path.slice(2) : undefined;
+}
+
+/** The lines a hunk's header says it adds, and how many lines follow the header. */
+function readHunk(line: string): { added: number[]; body: number } | undefined {
+  const hunk = HUNK.exec(line);
+  if (!hunk) return undefined;
+  const removed = Number(hunk[1] ?? "1");
+  const start = Number(hunk[2]);
+  const count = Number(hunk[3] ?? "1");
+  return { added: Array.from({ length: count }, (_, n) => start + n), body: removed + count };
+}
+
+/** The last of a hunk's `body` lines, from its header at `at`. A note about a missing newline isn't one. */
+function hunkEnd(lines: readonly string[], at: number, body: number): number {
+  let end = at;
+  for (let left = body; left > 0 && end + 1 < lines.length; ) {
+    end++;
+    if (!(lines[end] ?? "").startsWith("\\")) left--;
+  }
+  return end;
+}
+
 /**
  * Reads `git diff --unified=0`: for each file, the lines its hunks add. A hunk's own lines are counted
  * and skipped, so that an added line which looks like a header isn't taken for one.
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export function parseAddedLines(patch: string): Map<string, number[]> {
   const added = new Map<string, number[]>();
   const lines = patch.split("\n");
@@ -69,25 +94,15 @@ export function parseAddedLines(patch: string): Map<string, number[]> {
   for (let at = 0; at < lines.length; at++) {
     const line = lines[at] ?? "";
     if (line.startsWith("+++ ")) {
-      const path = unquote(line.slice(4).replace(/\t$/, ""));
-      current = undefined;
-      if (path?.startsWith("b/")) {
-        current = [];
-        added.set(path.slice(2), current);
-      }
+      const path = headerPath(line);
+      current = path === undefined ? undefined : [];
+      if (path !== undefined && current) added.set(path, current);
       continue;
     }
-    const hunk = HUNK.exec(line);
+    const hunk = readHunk(line);
     if (!hunk) continue;
-    const removed = Number(hunk[1] ?? "1");
-    const start = Number(hunk[2]);
-    const count = Number(hunk[3] ?? "1");
-    for (let n = 0; n < count; n++) current?.push(start + n);
-    let body = removed + count;
-    while (body > 0 && at + 1 < lines.length) {
-      at++;
-      if (!(lines[at] ?? "").startsWith("\\")) body--;
-    }
+    current?.push(...hunk.added);
+    at = hunkEnd(lines, at, hunk.body);
   }
   return added;
 }
