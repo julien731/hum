@@ -387,6 +387,38 @@ function guardDeleted(guard: Guard, { path, movedTo, before }: Compared): void {
   else report(guard, path, `the file's ${shared} \`${SHARED}\` went with it, and no file gained them`, SHARED);
 }
 
+/** What the guard compares of one test, or of several of the same name counted together. */
+interface Side {
+  skipped: number;
+  assertions: number;
+}
+
+const sideOf = (cases: readonly Case[]): Side => ({
+  skipped: cases.filter((found) => found.skipped).length,
+  assertions: cases.reduce((total, found) => total + found.assertions, 0),
+});
+
+/**
+ * How the tests of one name got weaker, each way once. As many before as after are compared one by
+ * one, in the order written: counted together, what one gains would hide what another loses.
+ */
+function weakened(before: Tests, after: Tests, name: string): Set<string> {
+  const was = before.cases.filter((found) => found.name === name);
+  const now = after.cases.filter((found) => found.name === name);
+  const pairs: Array<[Side, Side]> =
+    was.length === now.length
+      ? was.map((found, at) => [sideOf([found]), sideOf(now.slice(at, at + 1))])
+      : [[sideOf(was), sideOf(now)]];
+  const words = new Set<string>();
+  for (const [had, has] of pairs) {
+    if (has.skipped > had.skipped) words.add("is now skipped");
+    else if (has.assertions < had.assertions) {
+      words.add(`has fewer assertions: ${had.assertions} before, ${has.assertions} now`);
+    }
+  }
+  return words;
+}
+
 function guardChanged(guard: Guard, path: string, before: Tests, after: Tests): void {
   for (const name of lost(names(before), names(after))) {
     const arrived = guard.arrivals.get(name)?.shift();
@@ -399,13 +431,7 @@ function guardChanged(guard: Guard, path: string, before: Tests, after: Tests): 
     else report(guard, path, `the test "${name}" is gone`, name);
   }
   for (const name of new Set(names(after).filter((kept) => names(before).includes(kept)))) {
-    const had = assertions(before, name);
-    const has = assertions(after, name);
-    if (skips(after, name) > skips(before, name)) {
-      report(guard, path, `the test "${name}" is now skipped`, name);
-    } else if (has < had) {
-      report(guard, path, `the test "${name}" has fewer assertions: ${had} before, ${has} now`, name);
-    }
+    for (const words of weakened(before, after, name)) report(guard, path, `the test "${name}" ${words}`, name);
   }
   for (const skip of lost(after.skips, before.skips)) report(guard, path, `a new skip: \`${skip}\``, skip);
   reportAlone(guard, path, lost(after.exclusive, before.exclusive));

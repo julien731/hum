@@ -375,6 +375,29 @@ describe("the guard on tests", () => {
     ).toHaveLength(1);
   });
 
+  it("compares tests of the same name one by one, so that one doesn't pay for another", () => {
+    const adds = (suite: string, body: string, call = "it") =>
+      `describe("${suite}", () => {\n  ${call}("adds", () => {\n${body}  });\n});\n`;
+    const one = "    expect(1).toBe(1);\n";
+    const before = adds("lists", one) + adds("recipes", one);
+    const changed = (after: string, from = before) => found({ "a.test.ts": from }, { "a.test.ts": after });
+
+    expect(changed(adds("lists", "") + adds("recipes", one + one))).toEqual([
+      'a.test.ts: the test "adds" has fewer assertions: 1 before, 0 now',
+    ]);
+    expect(
+      changed(
+        adds("lists", one, "it.skip") + adds("recipes", one),
+        adds("lists", one) + adds("recipes", one, "it.skip"),
+      ),
+    ).toEqual(['a.test.ts: the test "adds" is now skipped']);
+    // Each way a name got weaker is said once.
+    expect(changed(adds("lists", "") + adds("recipes", ""))).toEqual([
+      'a.test.ts: the test "adds" has fewer assertions: 1 before, 0 now',
+    ]);
+    expect(changed(adds("lists", one + one) + adds("recipes", one))).toEqual([]);
+  });
+
   it("counts an assertion for the test whose body holds it, and for no test after that body ends", () => {
     const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
     const hollow = 'it("adds", () => {});\nfunction unused() {\n  expect(1).toBe(1);\n}\n';
