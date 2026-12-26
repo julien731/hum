@@ -6,7 +6,7 @@ import { checkItem, readGiven } from "../runs/check.js";
 import { localRunEnv, type RunEnv } from "../runs/env.js";
 import { blockItem, missingHooks, type StepResult, startItem } from "../runs/item.js";
 import { DEFAULT_WAIT_MS, pushItem } from "../runs/push.js";
-import type { Command } from "./io.js";
+import type { Command, Io } from "./io.js";
 import { EXIT_USAGE } from "./main.js";
 import { isItemId, readOptions } from "./options.js";
 
@@ -85,11 +85,18 @@ const STEPS: readonly Step[] = [
 const width = Math.max(...STEPS.map((step) => step.usage.length));
 const USAGE = ["Usage:", ...STEPS.map((step) => `  ${step.usage.padEnd(width)}  ${step.summary}`), ""].join("\n");
 
+/** Prints what a step has to say, the budget line last, and gives the exit code. */
+function finish({ ok, out, err, budget }: StepResult, io: Io): number {
+  io.out(out);
+  io.err(err);
+  if (budget !== undefined) io.out(`${out === "" ? "" : "\n"}${budget}\n`);
+  return ok ? 0 : 1;
+}
+
 export function makeItemCommand(env: RunEnv): Command {
   return {
     name: "item",
     summary: "Run a step of a work item: start, check, push, block",
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     async run(args, io) {
       const [name, ...rest] = args;
       const step = STEPS.find((candidate) => candidate.name === name);
@@ -105,11 +112,7 @@ export function makeItemCommand(env: RunEnv): Command {
         io.err(opened.message);
         return 1;
       }
-      const result = await run(opened.project, env);
-      io.out(result.out);
-      io.err(result.err);
-      if (result.budget !== undefined) io.out(`${result.out === "" ? "" : "\n"}${result.budget}\n`);
-      return result.ok ? 0 : 1;
+      return finish(await run(opened.project, env), io);
     },
   };
 }

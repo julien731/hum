@@ -17,6 +17,7 @@ import {
   type GitHubClient,
   GitHubError,
   type Issue,
+  type IssueChanges,
   type IssueComment,
   type IssueLink,
   type LabelDefinition,
@@ -63,6 +64,16 @@ export interface OpenedPull {
 }
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+function rewrite(issue: StoredIssue, { title, body }: IssueChanges): void {
+  issue.title = title ?? issue.title;
+  issue.body = body ?? issue.body;
+}
+
+function move(issue: StoredIssue, state: Issue["state"], reason: IssueChanges["stateReason"]): void {
+  issue.state = state;
+  issue.stateReason = state === "open" ? "reopened" : (reason ?? "completed");
+}
 
 export class FakeGitHub {
   /** How many requests that change something were made, by anyone. */
@@ -305,19 +316,16 @@ export class FakeGitHub {
 
       createIssue: write("createIssue", ({ title, body }) => this.public(this.add(login, title, body))),
 
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
       updateIssue: write("updateIssue", (number, changes) => {
         const issue = this.issue(number);
         const own = sameName(issue.author, login);
         if (changes.title !== undefined || changes.body !== undefined) {
           if (!own) need("write", "edit someone else's issue");
-          issue.title = changes.title ?? issue.title;
-          issue.body = changes.body ?? issue.body;
+          rewrite(issue, changes);
         }
         if (changes.state !== undefined) {
           if (!own) need("triage", "close or reopen someone else's issue");
-          issue.state = changes.state;
-          issue.stateReason = changes.state === "open" ? "reopened" : (changes.stateReason ?? "completed");
+          move(issue, changes.state, changes.stateReason);
         }
       }),
 
