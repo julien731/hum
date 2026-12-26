@@ -375,6 +375,51 @@ describe("the guard on tests", () => {
     ).toHaveLength(1);
   });
 
+  it("counts an assertion for the test whose body holds it, and for no test after that body ends", () => {
+    const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
+    const hollow = 'it("adds", () => {});\nfunction unused() {\n  expect(1).toBe(1);\n}\n';
+    const hook = "afterEach(() => {\n  expect(clean()).toBe(true);\n});\n";
+
+    expect(found({ "a.test.ts": one }, { "a.test.ts": hollow })).toEqual([
+      'a.test.ts: the test "adds" has fewer assertions: 1 before, 0 now',
+    ]);
+    expect(found({ "a.test.ts": one + hook }, { "a.test.ts": one })).toEqual([
+      "a.test.ts: fewer `assertions outside its tests`: 1 before, 0 now",
+    ]);
+    expect(
+      found(
+        { [APART]: apart },
+        {
+          [APART]: `${apart.replace('    assert add("2 g", "1 cup") == "2 g + 1 cup"\n', "    pass\n")}\n\ndef check():\n    assert add("2 g", "1 cup") == "2 g + 1 cup"\n`,
+        },
+      ),
+    ).toEqual([`${APART}: the test "test_keeps_different_units_apart" has fewer assertions: 1 before, 0 now`]);
+    const go =
+      'package lists\n\nfunc TestAdd(t *testing.T) {\n\tif add(1, 2) != 3 {\n\t\tt.Errorf("got %d", add(1, 2))\n\t}\n}\n';
+    const goHollow =
+      'package lists\n\nfunc TestAdd(t *testing.T) {\n}\n\nfunc check(t *testing.T) {\n\tt.Errorf("got %d", add(1, 2))\n}\n';
+    expect(found({ "lists/list_test.go": go }, { "lists/list_test.go": goHollow })).toEqual([
+      'lists/list_test.go: the test "TestAdd" has fewer assertions: 1 before, 0 now',
+    ]);
+    const ruby = 'describe List do\n  it "adds" do\n    expect(add(1, 2)).to eq(3)\n  end\nend\n';
+    const rubyHollow =
+      'describe List do\n  it "adds" do\n  end\n\n  def check\n    expect(add(1, 2)).to eq(3)\n  end\nend\n';
+    expect(found({ "spec/list_spec.rb": ruby }, { "spec/list_spec.rb": rubyHollow })).toEqual([
+      'spec/list_spec.rb: the test "adds" has fewer assertions: 1 before, 0 now',
+    ]);
+    const java = "class ListTest {\n  @Test\n  void adds() {\n    assertEquals(3, add(1, 2));\n  }\n}\n";
+    const javaHollow =
+      "class ListTest {\n  @Test\n  void adds() {\n  }\n\n  void check() {\n    assertEquals(3, add(1, 2));\n  }\n}\n";
+    expect(found({ "src/test/java/ListTest.java": java }, { "src/test/java/ListTest.java": javaHollow })).toEqual([
+      'src/test/java/ListTest.java: the test "adds" has fewer assertions: 1 before, 0 now',
+    ]);
+    const rust = "#[test]\nfn adds() {\n    assert_eq!(add(1, 2), 3);\n}\n";
+    const rustHollow = "#[test]\nfn adds() {\n}\n\nfn check() {\n    assert_eq!(add(1, 2), 3);\n}\n";
+    expect(found({ "tests/list.rs": rust }, { "tests/list.rs": rustHollow })).toEqual([
+      'tests/list.rs: the test "adds" has fewer assertions: 1 before, 0 now',
+    ]);
+  });
+
   it("reports a test that skips itself from its body, in the ways the runners give", () => {
     const before = 'test("adds", async ({ page }) => {\n  expect(1).toBe(1);\n});\n';
     const inside = (line: string) =>

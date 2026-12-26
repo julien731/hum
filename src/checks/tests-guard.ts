@@ -13,6 +13,11 @@ interface Declaration {
   pattern: RegExp;
   /** Matches the start of a declaration that skips its own case, such as `it.skip(`. */
   skips?: RegExp;
+  /**
+   * What holds the case's body: the brackets the declaration opens, the first braces after it, or
+   * the lines indented under it.
+   */
+  body: "brackets" | "braces" | "indent";
 }
 
 interface TestLanguage {
@@ -38,6 +43,7 @@ const JAVASCRIPT: TestLanguage = {
         "g",
       ),
       skips: /^(?:x|\w+(?:\.\w+)*\.(?:skip|skipIf|runIf|todo|fixme|fails|failing)\b)/,
+      body: "brackets",
     },
   ],
   skipInside:
@@ -48,7 +54,7 @@ const JAVASCRIPT: TestLanguage = {
 };
 
 const PYTHON: TestLanguage = {
-  declarations: [{ pattern: /^[ \t]*(?:async[ \t]+)?def[ \t]+(?<name>test\w*)[ \t]*\(/gm }],
+  declarations: [{ pattern: /^[ \t]*(?:async[ \t]+)?def[ \t]+(?<name>test\w*)[ \t]*\(/gm, body: "indent" }],
   skipAbove:
     /^[ \t]*@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.(?:skip|skipIf|skipUnless|expectedFailure)|skip(?:If|Unless)?|expectedFailure)\b/gm,
   skipInside: /\b(?:pytest\.(?:skip|xfail)|self\.skipTest)\s*\(/g,
@@ -57,8 +63,8 @@ const PYTHON: TestLanguage = {
 
 const GO: TestLanguage = {
   declarations: [
-    { pattern: /^func\s+(?<name>(?:Test|Benchmark|Fuzz)\w*)\s*\(/gm },
-    { pattern: /\b[tb]\.Run\(\s*"(?<name>(?:\\.|[^"\\])*)"/g },
+    { pattern: /^func\s+(?<name>(?:Test|Benchmark|Fuzz)\w*)\s*\(/gm, body: "braces" },
+    { pattern: /\b[tb]\.Run\(\s*"(?<name>(?:\\.|[^"\\])*)"/g, body: "brackets" },
   ],
   skipInside: /\b[tbf]\.Skip(?:f|Now)?\s*\(/g,
   assertion: /\b[tbf]\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\s*\(|\b(?:assert|require)\.\w+\s*\(/g,
@@ -69,8 +75,9 @@ const RUBY: TestLanguage = {
     {
       pattern: new RegExp(`^[ \\t]*[xf]?(?:it|specify|scenario|example|test)[ \\t]*\\(?[ \\t]*${NAME}`, "gm"),
       skips: /^\s*x/,
+      body: "indent",
     },
-    { pattern: /^[ \t]*def[ \t]+(?<name>test_\w+)/gm },
+    { pattern: /^[ \t]*def[ \t]+(?<name>test_\w+)/gm, body: "indent" },
   ],
   skipInside: /^[ \t]*(?:skip|pending)\b|^[ \t]*x(?:describe|context|feature)\b/gm,
   exclusive:
@@ -86,6 +93,7 @@ const JVM: TestLanguage = {
         `@(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\\b(?:\\s*${BALANCED})?(?:\\s*@\\w+(?:\\.\\w+)*(?:\\s*${BALANCED})?)*[^;{}()@]*?(?<name>\`[^\`\\n]+\`|\\w+)\\s*\\(`,
         "g",
       ),
+      body: "braces",
     },
   ],
   skipAbove: /@(?:Disabled|Ignore)\b/g,
@@ -97,6 +105,7 @@ const RUST: TestLanguage = {
     {
       pattern:
         /#\[(?:\w+::)*test\b[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(?<name>\w+)/g,
+      body: "braces",
     },
   ],
   skipAbove: /#\[ignore\b[^\]]*\]/g,
@@ -142,20 +151,24 @@ const NO_TESTS: Tests = { cases: [], shared: 0, skips: [], exclusive: [] };
 
 interface Declared {
   start: number;
+  /** Where the declaration ends, after the case's name. */
   end: number;
+  /** Where the case's body ends. */
+  closes: number;
   found: Case;
 }
 
 /** The cases a file declares, in the order written. One that starts inside a string is text, not a test. */
 function declaredIn(language: TestLanguage, code: string, bare: string): Declared[] {
   const spans = new Map<number, Declared>();
-  for (const { pattern, skips } of language.declarations) {
+  for (const { pattern, skips, body } of language.declarations) {
     for (const match of code.matchAll(pattern)) {
       const start = match.index + match[0].search(/\S/);
       if (bare[start] !== code[start] || spans.has(match.index)) continue;
       const skipped = skips?.test(match[0].trimStart()) ?? false;
       const found = { name: match.groups?.name ?? "", skipped, assertions: 0 };
-      spans.set(match.index, { start: match.index, end: match.index + match[0].length, found });
+      const end = match.index + match[0].length;
+      spans.set(match.index, { start: match.index, end, closes: bodyEnd[body](bare, match.index, end), found });
     }
   }
   return [...spans.values()].sort((a, b) => a.start - b.start);
@@ -195,43 +208,53 @@ function readTests(text: string, path: string): Tests | undefined {
   for (const match of matches(language.skipInside, bare)) {
     const skip = label(match);
     tests.skips.push(skip);
-    const end = suiteEnd(bare, match);
+    const from = match.index + match[0].length;
+    const end = match[0].endsWith("(")
+      ? bodyEnd.brackets(bare, match.index, from)
+      : bodyEnd.indent(bare, match.index, from);
     for (const each of declared.filter(({ start }) => start > match.index && start < end)) each.found.under ??= skip;
   }
+  // An assertion after a case's body isn't that case's: a helper nothing calls checks nothing.
   for (const match of bare.matchAll(language.assertion)) {
-    const inside = declared.findLast((each) => each.start <= match.index);
+    const inside = declared.findLast((each) => each.start <= match.index && match.index < each.closes);
     if (inside) inside.found.assertions++;
     else tests.shared++;
   }
   return tests;
 }
 
-/** The bracket that closes the one opened just before `from`. */
-function closingBracket(bare: string, from: number): number {
+/** Where the pair of `open` and `close` opened just before `from` closes. */
+function closing(bare: string, from: number, open: string, close: string): number {
   let depth = 1;
   for (let at = from; at < bare.length; at++) {
-    if (bare[at] === "(") depth++;
-    else if (bare[at] === ")" && --depth === 0) return at;
+    if (bare[at] === open) depth++;
+    else if (bare[at] === close && --depth === 0) return at;
   }
   return bare.length;
 }
 
 const indentOf = (line: string) => line.length - line.trimStart().length;
 
-/** Where what a skip opens ends: at the bracket that closes it, or with the lines indented under its own. */
-function suiteEnd(bare: string, match: RegExpExecArray): number {
-  const from = match.index + match[0].length;
-  if (match[0].endsWith("(")) return closingBracket(bare, from);
-  const own = indentOf(bare.slice(bare.lastIndexOf("\n", match.index) + 1, from));
-  let end = bare.indexOf("\n", from);
-  while (end !== -1) {
-    const next = bare.indexOf("\n", end + 1);
-    const line = bare.slice(end + 1, next === -1 ? bare.length : next);
-    if (line.trim() !== "" && indentOf(line) <= own) return end;
-    end = next;
-  }
-  return bare.length;
-}
+/** Where what starts at `start` and is declared up to `from` ends, by what holds it. */
+const bodyEnd = {
+  brackets: (bare: string, _start: number, from: number) => closing(bare, from, "(", ")"),
+  braces(bare: string, _start: number, from: number): number {
+    const opens = bare.indexOf("{", from);
+    return opens === -1 ? bare.length : closing(bare, opens + 1, "{", "}");
+  },
+  /** With the last of the lines indented under the first one. */
+  indent(bare: string, start: number, from: number): number {
+    const own = indentOf(bare.slice(bare.lastIndexOf("\n", start) + 1, from));
+    let end = bare.indexOf("\n", from);
+    while (end !== -1) {
+      const next = bare.indexOf("\n", end + 1);
+      const line = bare.slice(end + 1, next === -1 ? bare.length : next);
+      if (line.trim() !== "" && indentOf(line) <= own) return end;
+      end = next;
+    }
+    return bare.length;
+  },
+};
 
 /**
  * The tests of one side of a file, with the cases a skipped suite holds counted as skipped. A suite
