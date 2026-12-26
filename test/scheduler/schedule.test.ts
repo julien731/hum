@@ -259,6 +259,32 @@ describe("the scheduler", () => {
       ]);
     });
 
+    it("gives a held item its hold first, then each collision in the plans' order", async () => {
+      const lists = feature("lists", "L", [
+        item("L-1", { paths: ["src/a/", "src/b/"] }),
+        item("L-2", { paths: ["src/b/"] }),
+        item("L-3", { paths: ["src/a/"] }),
+      ]);
+      const { tracker, pull, next, record } = await world(lists);
+      pull("L-3", "draft");
+      pull("L-2", "ready");
+      tracker.label("colin", await record("L-1"), LABELS.hold);
+
+      expect(reasons(await next(), "L-1")).toEqual([
+        { kind: "hold", by: "colin", on: "item" },
+        { kind: "collision", with: "L-2", state: "in-review", on: [{ kind: "path", name: "src/b" }] },
+        { kind: "collision", with: "L-3", state: "running", on: [{ kind: "path", name: "src/a" }] },
+      ]);
+    });
+
+    it("holds the files of an open pull request while the item is blocked", async () => {
+      const { room, pull, next, record } = await world(plan());
+      pull("L-1", "draft");
+      await room.setStatus(await record("L-1"), { status: "blocked", reason: "Needs a key." });
+
+      expect(reasons(await next(), "L-2")).toMatchObject([{ kind: "collision", with: "L-1", state: "blocked" }]);
+    });
+
     it("no longer holds anything once it is merged", async () => {
       const { pull, next } = await world(plan());
       pull("L-1", "merged");
@@ -290,6 +316,22 @@ describe("the scheduler", () => {
         { kind: "dependency", items: ["D-2", "D-3"] },
         { kind: "hold", by: "olive", on: "feature" },
       ]);
+    });
+
+    it("names the item's own hold when its feature is held too", async () => {
+      const { tracker, next, record } = await world(diamond());
+      tracker.label("olive", await record("diamond"), LABELS.hold);
+      tracker.label("colin", await record("D-1"), LABELS.hold);
+
+      expect(reasons(await next(), "D-1")).toEqual([{ kind: "hold", by: "colin", on: "item" }]);
+    });
+
+    it("doesn't list a hold among the reasons of an item that is blocked", async () => {
+      const { tracker, next, record } = await world(diamond());
+      tracker.label("colin", await record("D-1"), LABELS.blocked);
+      tracker.label("colin", await record("D-1"), LABELS.hold);
+
+      expect(reasons(await next(), "D-1")).toEqual([{ kind: "blocked", by: "colin" }]);
     });
 
     it("leaves work that has already started where it stands", async () => {
@@ -396,6 +438,40 @@ describe("the scheduler", () => {
         { kind: "pull-request", feature: "lists", item: "L-1", title: "Item L-1", number: 1, unblocks: 0 },
         { kind: "open-question", feature: "lists", id: "OQ-2", question: "Do we convert units?", unblocks: 0 },
       ]);
+    });
+
+    it("puts pull requests before questions that unblock as much", async () => {
+      const plan = feature("lists", "L", [item("L-1"), item("L-2"), item("L-3", { after: ["L-2"] })]);
+      const { room, pull, next, record } = await world(plan);
+      await room.postEscalation(await record("L-1"), { id: "e1", question: "Which unit?" });
+      pull("L-2", "ready");
+
+      expect((await next()).waiting).toMatchObject([
+        { kind: "pull-request", item: "L-2", unblocks: 1 },
+        { kind: "question", item: "L-1", unblocks: 1 },
+      ]);
+    });
+
+    it("shows the text of an open question that has no title", async () => {
+      const plan = diamond();
+      plan.spec.questions = [{ id: "OQ-1", title: "", text: "Do we convert units?", line: 1, answered: false }];
+      const { next } = await world(plan);
+
+      expect((await next()).waiting).toMatchObject([{ id: "OQ-1", question: "Do we convert units?" }]);
+    });
+
+    it("drops a question once it is closed, or once its item is accepted", async () => {
+      const { room, pull, next, record } = await world(diamond(), feature("other", "O", [item("O-1")]));
+      const ref = await record("D-1");
+      await room.postEscalation(ref, { id: "e1", question: "Which unit?" });
+      await room.postEscalation(await record("O-1"), { id: "e2", question: "Which color?" });
+      expect((await next()).waiting).toMatchObject([{ item: "D-1" }, { item: "O-1" }]);
+
+      const asked = (await readTrusted(room)).records.find((each) => each.ref === ref)?.comments[0];
+      if (asked?.kind !== "escalation") throw new Error("There is no question on D-1.");
+      await room.closeEscalation(ref, asked.ref);
+      pull("O-1", "merged");
+      expect((await next()).waiting).toEqual([]);
     });
 
     it("drops a question once a trusted person answered it", async () => {
