@@ -2,11 +2,13 @@ import type { WorkItem } from "./documents.js";
 
 type Node = Pick<WorkItem, "id" | "dependsOn">;
 
-/** Dependencies that name an item the plan doesn't have. */
-export function unknownDependencies(items: readonly Node[]): Array<{ item: string; dependency: string }> {
+/** Dependencies that name an item the plan doesn't have, each with its own line. */
+export function unknownDependencies(items: readonly Node[]): Array<{ item: string; dependency: string; line: number }> {
   const ids = new Set(items.map((item) => item.id));
   return items.flatMap((item) =>
-    item.dependsOn.filter((dep) => !ids.has(dep.item)).map((dep) => ({ item: item.id, dependency: dep.item })),
+    item.dependsOn
+      .filter((dep) => !ids.has(dep.item))
+      .map((dep) => ({ item: item.id, dependency: dep.item, line: dep.line })),
   );
 }
 

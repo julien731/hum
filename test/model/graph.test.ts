@@ -24,8 +24,8 @@ describe("dependency graph", () => {
   it("finds unknown dependencies and ignores them when ordering", () => {
     const graph = items({ A: ["Z"], B: ["A", "Y"] });
     expect(unknownDependencies(graph)).toEqual([
-      { item: "A", dependency: "Z" },
-      { item: "B", dependency: "Y" },
+      { item: "A", dependency: "Z", line: 1 },
+      { item: "B", dependency: "Y", line: 1 },
     ]);
     expect(topologicalOrder(graph)).toEqual(["A", "B"]);
   });

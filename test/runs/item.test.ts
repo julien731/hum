@@ -666,6 +666,60 @@ The block is lifted: the question on its record is answered.
     expect((await r.main.start("SL-1")).ok).toBe(true);
   });
 
+  it("closes the questions, then the block, then records the run, and says so before the switch of branch", async () => {
+    const r = await rig();
+    await r.main.start("SL-1");
+    await r.main.block("SL-1", why);
+    await r.room.postEscalation(String(ISSUES["SL-1"]), { id: "q2", question: "Which font?" });
+    r.pass(60);
+    await r.reply("colin", "SL-1", "A line saying the list is empty.");
+    const elsewhere = r.clone();
+    const calls = r.github.calls.length;
+
+    const result = await elsewhere.start("SL-1");
+
+    expect(result.out).toMatch(
+      /\n\nThe block is lifted: the question on its record is answered\.\nSwitched to the branch hum\/SL-1\.\n$/,
+    );
+    expect(escalationsOf(await r.record("SL-1")).map((question) => question.closed)).toEqual([true, true]);
+    const writes = r.github.calls.slice(calls).filter((call) => /^olive (create|update|add|remove|delete)/.test(call));
+    expect(writes).toEqual([
+      // Both questions, and the label that calls for a person.
+      "olive updateComment",
+      "olive removeLabel",
+      "olive updateComment",
+      // The block's reason and its label.
+      "olive updateIssue",
+      "olive removeLabel",
+      "olive addLabels",
+      // The run's report.
+      "olive updateComment",
+    ]);
+  });
+
+  it("goes back to review when the item's pull request is ready", async () => {
+    const r = await rig();
+    await r.main.start("SL-1");
+    r.github.openPullRequest({ body: evidence("SL-1") });
+    await r.main.block("SL-1", why);
+    await r.reply("colin", "SL-1", "A line saying the list is empty.");
+
+    expect((await r.main.start("SL-1")).ok).toBe(true);
+    expect(r.labels("SL-1")).toEqual([LABELS.inReview]);
+  });
+
+  it("writes the copy the hooks read while it waits, and leaves the checkout where it is", async () => {
+    const r = await rig();
+    await r.main.start("SL-1");
+    await r.main.block("SL-1", why);
+    const elsewhere = r.clone();
+
+    expect((await elsewhere.start("SL-1")).ok).toBe(false);
+
+    expect(elsewhere.branch()).toBe("main");
+    expect(readCachedItem(elsewhere.cache, "SL-1")?.item).toEqual((await r.run()).item);
+  });
+
   it("waits on whoever blocked a running item by hand", async () => {
     const r = await rig();
     await r.main.start("SL-1");
@@ -682,6 +736,23 @@ The block is lifted: the question on its record is answered.
 
     await r.github.as("colin").removeLabel(ISSUES["SL-1"], LABELS.blocked);
     expect((await r.main.start("SL-1")).ok).toBe(true);
+  });
+
+  it.each([
+    ["empty", ""],
+    ["blank", " "],
+  ])("says no reason was given when the one on the issue is %s", async (_, reason) => {
+    const r = await rig();
+    await r.main.start("SL-1");
+    await r.main.block("SL-1", why);
+    const { body } = r.github.issue(ISSUES["SL-1"]);
+    const edited = body.replace(`"blocked":"${why.reason}"`, `"blocked":"${reason}"`);
+    expect(edited).not.toBe(body);
+    await r.github.as("olive").updateIssue(ISSUES["SL-1"], { body: edited });
+
+    expect((await r.main.start("SL-1")).err).toBe(
+      "SL-1 is blocked by olive, with no reason given. It waits on an answer to the question on its record, from someone this project trusts.\n",
+    );
   });
 });
 
@@ -884,6 +955,30 @@ describe("limits", () => {
       );
     });
 
+    it("grants nothing yet when git won't switch to the item's branch", async () => {
+      const r = await rig({ limits: "limits:\n  hours: 1\n" });
+      await r.main.start("SL-1");
+      r.pass(60);
+      await r.main.start("SL-1");
+      await r.reply("colin", "SL-1", "Take another hour.");
+
+      const refused = await r.clone({ gitRefuses: "error: no" }).start("SL-1");
+
+      expect(refused.ok).toBe(false);
+      expect(refused.budget).toContain("time 1h of 1h (0m left)");
+    });
+
+    it("waits on a block set by hand before it looks at the time", async () => {
+      const r = await rig({ limits: "limits:\n  hours: 1\n" });
+      await r.main.start("SL-1");
+      r.pass(61);
+      await r.github.as("colin").addLabels(ISSUES["SL-1"], [LABELS.blocked]);
+      const writes = r.github.writes;
+
+      expect((await r.main.start("SL-1")).err).toMatch(/^SL-1 is blocked by colin, /);
+      expect(r.github.writes).toBe(writes);
+    });
+
     it("doesn't count the time spent blocked", async () => {
       const r = await rig({ limits: "limits:\n  hours: 1\n" });
       await r.main.start("SL-1");
@@ -943,6 +1038,27 @@ describe("limits", () => {
 
       await r.reply("colin", "SL-1", "Go on.");
       expect((await r.main.start("SL-1")).budget).toMatch(/ \| spent \$5\.00 of \$10\.00 \(\$5\.00 left\)$/);
+    });
+
+    it("closes an answered question, then asks another when the spending ran out meanwhile", async () => {
+      const r = await rig({ limits: "limits:\n  spend_usd: 5\n" });
+      await r.main.start("SL-1");
+      await r.main.block("SL-1", { reason: "No design for the empty list." });
+      await spend(r, 6);
+      await r.reply("colin", "SL-1", "A line saying the list is empty.");
+      const elsewhere = r.clone();
+
+      const refused = await elsewhere.start("SL-1");
+
+      expect(refused).toMatchObject({ ok: false, out: "" });
+      expect(refused.err).toContain("SL-1 reached its limit of $5.00 of spending.");
+      expect(elsewhere.branch()).toBe("main");
+      expect(r.labels("SL-1")).toEqual([LABELS.blocked, LABELS.needsYou]);
+      expect(escalationsOf(await r.record("SL-1"))).toMatchObject([
+        { id: "q1", closed: true },
+        { id: "q2", closed: false },
+      ]);
+      expect((await r.run()).item.blocks).toMatchObject([{ to: expect.any(String) }, { limit: "spending" }]);
     });
 
     it("shows the spending and never stops on it when the project sets no limit", async () => {
