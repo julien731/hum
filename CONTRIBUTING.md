@@ -136,6 +136,8 @@ node plugin/scripts/hum.js doctor
 node plugin/scripts/hum.js validate   # checks hum/, as CI does
 ```
 
+A lint warning fails the check, like an error. A function is limited to a cognitive complexity of 15: split one that scores higher. A `biome-ignore` comment must give its reason.
+
 ### Trying your working copy in each tool
 
 Build first (`npm run build`), then:
@@ -148,7 +150,7 @@ Build first (`npm run build`), then:
 
 | Command | What it runs | Where |
 |---|---|---|
-| `npm test` | Unit tests, the control-room contract suite, the skill lint, the manifest checks, the package-contents check and the forbidden-folders check | CI and locally |
+| `npm test` | Unit tests, the control-room contract suite, the skill lint, the manifest checks, the package-contents check and the forbidden-folders check. Also fails when coverage of `src/` drops below the thresholds in `vitest.config.ts` | CI and locally |
 | `node plugin/scripts/hum.js validate hum/` | Checks Hum's own specs and plans | CI and locally |
 | `npm run test:tools` | Runs each skill from your working copy in every agent tool you have installed, and checks that it called the CLI. Then checks the hooks in a session on an item's branch: the agent sees the budget line, and a tool call is refused at a limit | Locally only |
 | `npm run test:github` | Runs the control-room contract suite against a real GitHub repository, named in a local `.env` | Locally only |

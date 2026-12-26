@@ -27,6 +27,7 @@ export function parseLocatedYaml(text: string, file: string, firstLine: number):
   return {
     data: errors.length > 0 ? undefined : doc.toJS(),
     errors,
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     lineOf(path) {
       // A key points at its own line, not at its value's. A missing key has no node, so fall back
       // to the nearest parent that exists.

@@ -15,7 +15,10 @@
   },
   "linter": {
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "complexity": { "noExcessiveCognitiveComplexity": "error" },
+      "suspicious": { "noImportCycles": "error" },
+      "nursery": { "noFloatingPromises": "error", "noMisusedPromises": "error" }
     }
   }
 }

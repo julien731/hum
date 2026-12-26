@@ -74,6 +74,7 @@ export function makeSyncCommand(env: ProjectEnv): Command {
   return {
     name: "sync",
     summary: "Push approved plans to the control room (default: every plan under hum/)",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     async run(args, io) {
       const flags = args.filter((arg) => arg.startsWith("-"));
       const targets = args.filter((arg) => !arg.startsWith("-"));

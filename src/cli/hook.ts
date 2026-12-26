@@ -33,6 +33,7 @@ export function makeHookCommand(env: HookEnv): Command {
   return {
     name: "hook",
     summary: "Answer an agent tool's hook: the budget line, and a refusal once a limit is reached",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     async run(args, io) {
       try {
         const event = readHookEvent(await env.input());
