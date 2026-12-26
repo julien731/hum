@@ -51,5 +51,5 @@ export function deriveState(facts: ItemFacts): ItemState {
   else if (facts.runActive || facts.pullRequest === "draft") state = "running";
   else if (facts.dependenciesAccepted) state = "ready";
   else return "approved";
-  return facts.blockedReason ? "blocked" : state;
+  return facts.blockedReason === undefined ? state : "blocked";
 }

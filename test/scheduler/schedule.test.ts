@@ -326,8 +326,54 @@ describe("the scheduler", () => {
       expect(reasons(await next(), "D-1")).toEqual([{ kind: "hold", by: "colin", on: "item" }]);
     });
 
-    it("doesn't list a hold among the reasons of an item that is blocked", async () => {
+    it("lists a hold after the block of an item that hasn't started", async () => {
+      const { tracker, pull, next, record } = await world(diamond());
+      tracker.label("colin", await record("D-1"), LABELS.blocked);
+      tracker.label("colin", await record("D-1"), LABELS.hold);
+      const both = [
+        { kind: "blocked", by: "colin" },
+        { kind: "hold", by: "colin", on: "item" },
+      ];
+
+      expect(reasons(await next(), "D-1")).toEqual(both);
+      pull("D-1", "closed");
+      expect(reasons(await next(), "D-1")).toEqual(both);
+    });
+
+    it("lists the hold of a feature after the block of an item that hasn't started", async () => {
       const { tracker, next, record } = await world(diamond());
+      tracker.label("colin", await record("D-1"), LABELS.blocked);
+      tracker.label("olive", await record("diamond"), LABELS.hold);
+
+      expect(reasons(await next(), "D-1")).toEqual([
+        { kind: "blocked", by: "colin" },
+        { kind: "hold", by: "olive", on: "feature" },
+      ]);
+    });
+
+    it.each(["draft", "ready"] as const)(
+      "lists only the block of a held item whose pull request is open (%s)",
+      async (state) => {
+        const { tracker, pull, next, record } = await world(diamond());
+        pull("D-1", state);
+        tracker.label("colin", await record("D-1"), LABELS.blocked);
+        tracker.label("colin", await record("D-1"), LABELS.hold);
+
+        expect(reasons(await next(), "D-1")).toEqual([{ kind: "blocked", by: "colin" }]);
+      },
+    );
+
+    it("lists only the block of a held item that a run is building", async () => {
+      const { tracker, room, next, record } = await world(diamond());
+      await room.postRunReport(
+        await record("diamond"),
+        RunRecordSchema.parse({
+          id: "run-1",
+          plan: "diamond",
+          startedAt: "2026-01-05T09:00:00Z",
+          items: [{ item: "D-1", startedAt: "2026-01-05T09:00:00Z" }],
+        }),
+      );
       tracker.label("colin", await record("D-1"), LABELS.blocked);
       tracker.label("colin", await record("D-1"), LABELS.hold);
 
@@ -390,6 +436,16 @@ describe("the scheduler", () => {
       tracker.label("colin", await record("D-1"), LABELS.blocked);
 
       expect(reasons(await next(), "D-1")).toEqual([{ kind: "blocked", by: "colin" }]);
+    });
+
+    it("keeps an item blocked with an empty reason out of ready", async () => {
+      const { room, next, record } = await world(diamond());
+      await room.setStatus(await record("D-1"), { status: "blocked", reason: "" });
+      const answer = await next();
+
+      expect(answer.ready).toEqual([]);
+      expect(states(answer)["D-1"]).toBe("blocked");
+      expect(reasons(answer, "D-1")).toEqual([{ kind: "blocked", by: "olive", reason: "" }]);
     });
 
     it("works without a record, for a plan that isn't synced yet", async () => {

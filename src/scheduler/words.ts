@@ -18,8 +18,10 @@ export function reasonText(reason: BlockedReason): string {
   switch (reason.kind) {
     case "dependency":
       return `waits on ${list(reason.items)}: ${reason.items.length === 1 ? "its pull request isn't" : "their pull requests aren't"} merged`;
-    case "blocked":
-      return `blocked by ${reason.by}${reason.reason === undefined ? ", with no reason given" : `: ${oneLine(reason.reason)}`}`;
+    case "blocked": {
+      const why = oneLine(reason.reason ?? "");
+      return `blocked by ${reason.by}${why === "" ? ", with no reason given" : `: ${why}`}`;
+    }
     case "hold":
       return `held by ${reason.by}${reason.on === "feature" ? ", with its whole feature" : ""}`;
     case "collision": {

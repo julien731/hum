@@ -17,6 +17,7 @@ const marker = (item: string) => `<!-- hum:evidence item=${item} -->\n## Intent\
 const FEATURE = 1;
 const SL1 = 2;
 const SL2 = 3;
+const SL3 = 4;
 
 /**
  * The fixture project in a repository olive administers, where tess triages and mallory is nobody.
@@ -150,6 +151,36 @@ Blocked
         collides with SL-1, which is running, on the area lists
   SL-3  Spike on unit conversion
         held by olive
+`);
+  });
+
+  it("prints the block and the hold of an item, and says when the block's reason is empty", async () => {
+    const { github, room, next } = await setup();
+    const olive = github.as("olive");
+    for (const [number, reason] of [
+      [SL1, ""],
+      [SL3, " "],
+    ] as const) {
+      await room.setStatus(String(number), { status: "blocked", reason: "Needs a key." });
+      const { body } = github.issue(number);
+      const edited = body.replace('"blocked":"Needs a key."', `"blocked":"${reason}"`);
+      expect(edited).not.toBe(body);
+      await olive.updateIssue(number, { body: edited });
+    }
+    await olive.addLabels(SL1, [LABELS.hold]);
+
+    const { stdout } = await next();
+
+    expect(stdout).toContain("Ready now\n  nothing\n");
+    expect(stdout).toContain(`
+Blocked
+  SL-1  Build a list from recipes
+        blocked by olive, with no reason given
+        held by olive
+  SL-2  Tick items off
+        waits on SL-1: its pull request isn't merged
+  SL-3  Spike on unit conversion
+        blocked by olive, with no reason given
 `);
   });
 
