@@ -299,6 +299,25 @@ describe("hum item", () => {
       expect(r.labels("SL-1")).toEqual([LABELS.blocked, LABELS.needsYou]);
     });
 
+    it("warns before it refuses settings that aren't the default branch's", async () => {
+      const r = await rig();
+      const clone = r.clone({ variables: { CODEX_THREAD_ID: "0195-t" } });
+      rewrite(r.cwd, "hum/config.yaml", (text) => text.replace("hours: 4", "hours: 400"));
+
+      const refused = await item(clone, "start", "SL-1");
+
+      expect(refused).toMatchObject({ code: 1, stdout: "" });
+      expect(refused.stderr.startsWith(`${hooksWarning("codex")}\n`)).toBe(true);
+      expect(refused.stderr).toContain("hum/config.yaml differs from the version on main");
+    });
+
+    it("answers a call it can't read with how to call it, and no warning", async () => {
+      const r = await rig();
+      const clone = r.clone({ variables: { CODEX_THREAD_ID: "0195-t" } });
+      expect(await item(clone, "start")).toEqual({ code: 2, stdout: "", stderr: "Usage: hum item start <ID>\n" });
+      expect(await item(clone, "finish")).toEqual({ code: 2, stdout: "", stderr: ITEM_USAGE });
+    });
+
     it("says nothing about hooks in a person's own terminal", async () => {
       const r = await rig();
       expect((await item(r.main, "start", "SL-1")).stderr).toBe("");
