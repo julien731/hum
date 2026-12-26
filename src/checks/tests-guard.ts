@@ -123,6 +123,8 @@ interface Case {
   name: string;
   skipped: boolean;
   assertions: number;
+  /** The skip of the suite the case sits in, as it is written. */
+  under?: string;
 }
 
 /** What a test file holds, as far as the guard reads it. */
@@ -173,7 +175,14 @@ function readTests(text: string, path: string): Tests | undefined {
     if (target) target.found.skipped = true;
     else tests.skips.push(label(match));
   }
-  for (const match of language.skipInside ? bare.matchAll(language.skipInside) : []) tests.skips.push(label(match));
+  for (const match of language.skipInside ? bare.matchAll(language.skipInside) : []) {
+    const skip = label(match);
+    tests.skips.push(skip);
+    const end = suiteEnd(bare, match);
+    for (const each of declared) {
+      if (each.start > match.index && each.start < end) each.found.under ??= skip;
+    }
+  }
   for (const match of language.exclusive ? bare.matchAll(language.exclusive) : []) tests.exclusive.push(label(match));
   for (const match of bare.matchAll(language.assertion)) {
     const inside = declared.findLast((each) => each.start <= match.index);
@@ -181,6 +190,39 @@ function readTests(text: string, path: string): Tests | undefined {
     else tests.shared++;
   }
   return tests;
+}
+
+/** Where what a skip opens ends: at the bracket that closes it, or with the lines indented under its own. */
+function suiteEnd(bare: string, match: RegExpExecArray): number {
+  const from = match.index + match[0].length;
+  if (match[0].endsWith("(")) {
+    let depth = 1;
+    for (let at = from; at < bare.length; at++) {
+      if (bare[at] === "(") depth++;
+      else if (bare[at] === ")" && --depth === 0) return at;
+    }
+    return bare.length;
+  }
+  const indent = (line: string) => line.length - line.trimStart().length;
+  const own = indent(bare.slice(bare.lastIndexOf("\n", match.index) + 1, from));
+  let end = bare.indexOf("\n", from);
+  while (end !== -1) {
+    const next = bare.indexOf("\n", end + 1);
+    const line = bare.slice(end + 1, next === -1 ? bare.length : next);
+    if (line.trim() !== "" && indent(line) <= own) return end;
+    end = next;
+  }
+  return bare.length;
+}
+
+/**
+ * The tests of one side of a file, with the cases a skipped suite holds counted as skipped. A suite
+ * whose skip is in `fresh` is left out: the file gained it, which is reported once, for the suite.
+ */
+function settled(tests: Tests | undefined, fresh: ReadonlySet<string>): Tests | undefined {
+  if (!tests) return tests;
+  const held = (found: Case) => found.under !== undefined && !fresh.has(found.under);
+  return { ...tests, cases: tests.cases.map((found) => ({ ...found, skipped: found.skipped || held(found) })) };
 }
 
 function tally<T>(values: readonly T[]): Map<T, number> {
@@ -223,10 +265,13 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
     if (!isTest(change.path) && !isTest(from)) continue;
     const beforeText = change.kind === "added" ? undefined : comparison.before(from);
     const afterText = change.kind === "deleted" ? undefined : comparison.after(change.path);
-    const before =
-      change.kind === "added" ? NO_TESTS : beforeText === undefined ? undefined : readTests(beforeText, from);
-    const after =
-      change.kind === "deleted" ? NO_TESTS : afterText === undefined ? undefined : readTests(afterText, change.path);
+    const read = {
+      before: change.kind === "added" ? NO_TESTS : beforeText === undefined ? undefined : readTests(beforeText, from),
+      after:
+        change.kind === "deleted" ? NO_TESTS : afterText === undefined ? undefined : readTests(afterText, change.path),
+    };
+    const before = settled(read.before, new Set());
+    const after = settled(read.after, new Set(lost(read.after?.skips ?? [], read.before?.skips ?? [])));
     // A test file moved to where no runner looks, or to a name Hum can't read tests under, is gone
     // as far as the guard can tell: what it held has to turn up in a file that is still a test.
     const gone =

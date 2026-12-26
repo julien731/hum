@@ -309,6 +309,45 @@ describe("the guard on tests", () => {
     ]);
   });
 
+  it("reports a test moved under a suite that was skipped already", () => {
+    const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
+    const two = 'it("removes", () => {\n  expect(2).toBe(2);\n});\n';
+    const skipped = (text: string, call = "describe.skip") => `${call}("old ones", () => {\n${text}});\n`;
+    const changed = (before: string, after: string) => found({ "a.test.ts": before }, { "a.test.ts": after });
+
+    expect(changed(one + skipped(two), skipped(one + two))).toEqual(['a.test.ts: the test "adds" is now skipped']);
+    expect(changed(one + skipped(two, "xdescribe"), skipped(one + two, "xdescribe"))).toEqual([
+      'a.test.ts: the test "adds" is now skipped',
+    ]);
+    expect(changed(one + skipped(two), skipped(`describe("inner", () => {\n${one}});\n${two}`))).toEqual([
+      'a.test.ts: the test "adds" is now skipped',
+    ]);
+    // From another file, it is reported where it arrives.
+    expect(found({ "a.test.ts": one, "b.test.ts": skipped(two) }, { "b.test.ts": skipped(one + two) })).toEqual([
+      'b.test.ts: the test "adds", moved from `a.test.ts`, is now skipped',
+    ]);
+    // A suite the file gains is reported once, for the suite. One that stays skipped is no news, and
+    // a test that leaves it runs again.
+    expect(changed(one + two, one + skipped(two))).toEqual(["a.test.ts: a new skip: `describe.skip`"]);
+    expect(changed(one + skipped(two), `${one.replace("toBe(1)", "toBe(1.0)")}${skipped(two)}`)).toEqual([]);
+    expect(changed(skipped(one + two), one + skipped(two))).toEqual([]);
+    // What follows the suite isn't in it.
+    expect(changed(skipped(two) + one, skipped(two) + one.replace("toBe(1)", "toBe(1.0)"))).toEqual([]);
+    expect(changed(one + skipped(two), skipped(two) + one)).toEqual([]);
+  });
+
+  it("reports an example moved under a group that was skipped already, in Ruby", () => {
+    const path = "spec/list_spec.rb";
+    const example = (name: string, indent = "  ") =>
+      `${indent}it "${name}" do\n${indent}  expect(1).to eq(1)\n${indent}end\n`;
+    const before = `describe List do\n${example("adds")}  xcontext "old ones" do\n${example("removes", "    ")}  end\nend\n`;
+    const after = `describe List do\n  xcontext "old ones" do\n${example("adds", "    ")}${example("removes", "    ")}  end\nend\n`;
+    const below = `describe List do\n  xcontext "old ones" do\n${example("removes", "    ")}  end\n${example("adds")}end\n`;
+
+    expect(found({ [path]: before }, { [path]: after })).toEqual([`${path}: the test "adds" is now skipped`]);
+    expect(found({ [path]: before }, { [path]: below })).toEqual([]);
+  });
+
   it("reports a test that skips itself from its body, in the ways the runners give", () => {
     const before = 'test("adds", async ({ page }) => {\n  expect(1).toBe(1);\n});\n';
     const inside = (line: string) =>
