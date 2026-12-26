@@ -301,6 +301,12 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
     }
   }
 
+  // Assertions outside any test may move with the tests of a deleted file: to a file that gained some.
+  let spare = 0;
+  for (const { kind, before, after } of compared) {
+    if (kind !== "deleted") spare += Math.max(0, (after?.shared ?? 0) - (before?.shared ?? 0));
+  }
+
   const findings: Finding[] = [];
   const report = (path: string, message: string, subject?: string) =>
     findings.push({ check: "tests", path, message, ...(subject === undefined ? {} : { subject }) });
@@ -338,6 +344,10 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
       for (const { left, arrived } of moves) {
         if (arrived) reportWeaker(left.name, { path, skipped: left.skipped, assertions: left.assertions }, arrived);
       }
+      const shared = before?.shared ?? 0;
+      if (shared > spare)
+        report(path, `the file's ${shared} \`${SHARED}\` went with it, and no file gained them`, SHARED);
+      else spare -= shared;
       continue;
     }
     if (!before || !after) continue;

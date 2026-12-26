@@ -348,6 +348,33 @@ describe("the guard on tests", () => {
     expect(found({ [path]: before }, { [path]: below })).toEqual([]);
   });
 
+  it("reports the assertions outside any test that a deleted file held, unless a file gained them", () => {
+    const hook = "beforeEach(() => {\n  expect(ready()).toBe(true);\n});\n";
+    const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
+    const lostThem = "a.test.ts: the file's 1 `assertions outside its tests` went with it, and no file gained them";
+
+    expect(found({ "a.test.ts": hook + one }, { "b.test.ts": one })).toEqual([lostThem]);
+    expect(found({ "a.test.ts": hook + one }, { "b.test.ts": hook + one })).toEqual([]);
+    expect(found({ "a.test.ts": hook + one, "b.test.ts": "" }, { "b.test.ts": hook + one })).toEqual([]);
+    // What one file gained pays for one file's loss only.
+    expect(
+      found(
+        { "a.test.ts": hook + one, "c.test.ts": hook + one.replace("adds", "removes") },
+        { "b.test.ts": hook + one + one.replace("adds", "removes") },
+      ),
+    ).toEqual([lostThem.replace("a.test.ts", "c.test.ts")]);
+    expect(
+      unexplained(
+        { "a.test.ts": hook + one },
+        { "b.test.ts": one },
+        "- `a.test.ts`: its `assertions outside its tests` checked a setup the server does now.",
+      ),
+    ).toEqual([]);
+    expect(
+      unexplained({ "a.test.ts": hook + one }, { "b.test.ts": one }, "- `a.test.ts` moved to `b.test.ts`."),
+    ).toHaveLength(1);
+  });
+
   it("reports a test that skips itself from its body, in the ways the runners give", () => {
     const before = 'test("adds", async ({ page }) => {\n  expect(1).toBe(1);\n});\n';
     const inside = (line: string) =>
