@@ -151,12 +151,12 @@ function listProblems(section: ItemSection, file: string): Diagnostic[] {
 
 /** Dependencies on items the plan doesn't have, then dependency cycles. */
 function dependencyProblems(items: readonly WorkItem[], file: string): Diagnostic[] {
-  const byId = new Map(items.map((item) => [item.id, item]));
-  const unknown = unknownDependencies(items).map(({ item, dependency }) => ({
+  const unknown = unknownDependencies(items).map(({ item, dependency, line }) => ({
     file,
-    line: byId.get(item)?.dependsOn.find((dep) => dep.item === dependency)?.line ?? 1,
+    line,
     message: `${item} depends on unknown item ${dependency}`,
   }));
+  const byId = new Map(items.map((item) => [item.id, item]));
   const cycles = dependencyCycles(items).map((cycle) => ({
     file,
     line: byId.get(cycle[0] ?? "")?.line ?? 1,
