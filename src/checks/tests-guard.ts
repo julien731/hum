@@ -142,13 +142,17 @@ function readTests(text: string, path: string): Tests | undefined {
   const language = languageOf(path);
   const syntax = syntaxOf(path);
   if (!language || !syntax) return undefined;
-  const code = scan(text, syntax)
-    .map((line) => line.code)
-    .join("\n");
+  const lines = scan(text, syntax);
+  const code = lines.map((line) => line.code).join("\n");
+  // What a string holds is no code. Only a test's name is read from one, so declarations are
+  // looked for in `code`, and everything else where the strings are blanked.
+  const bare = lines.map((line) => line.bare).join("\n");
 
   const spans = new Map<number, { end: number; found: Case }>();
   for (const { pattern, skips } of language.declarations) {
     for (const match of code.matchAll(pattern)) {
+      const start = match.index + match[0].search(/\S/);
+      if (bare[start] !== code[start]) continue;
       const name = match.groups?.name ?? "";
       const found = { name, skipped: skips?.test(match[0].trimStart()) ?? false, assertions: 0 };
       if (!spans.has(match.index)) spans.set(match.index, { end: match.index + match[0].length, found });
@@ -158,14 +162,14 @@ function readTests(text: string, path: string): Tests | undefined {
   const tests: Tests = { cases: declared.map((each) => each.found), shared: 0, skips: [], exclusive: [] };
   const label = (match: RegExpMatchArray) => match[0].trim().replace(/\s+/g, " ");
 
-  for (const match of language.skipAbove ? code.matchAll(language.skipAbove) : []) {
+  for (const match of language.skipAbove ? bare.matchAll(language.skipAbove) : []) {
     const target = declared.find((each) => each.end > match.index);
     if (target) target.found.skipped = true;
     else tests.skips.push(label(match));
   }
-  for (const match of language.skipInside ? code.matchAll(language.skipInside) : []) tests.skips.push(label(match));
-  for (const match of language.exclusive ? code.matchAll(language.exclusive) : []) tests.exclusive.push(label(match));
-  for (const match of code.matchAll(language.assertion)) {
+  for (const match of language.skipInside ? bare.matchAll(language.skipInside) : []) tests.skips.push(label(match));
+  for (const match of language.exclusive ? bare.matchAll(language.exclusive) : []) tests.exclusive.push(label(match));
+  for (const match of bare.matchAll(language.assertion)) {
     const inside = declared.findLast((each) => each.start <= match.index);
     if (inside) inside.found.assertions++;
     else tests.shared++;

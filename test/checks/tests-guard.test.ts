@@ -261,6 +261,40 @@ describe("the guard on tests", () => {
     expect(found({ "a.test.ts": before }, { "a.test.ts": quoted })).toEqual([]);
   });
 
+  it("takes no text in a string for an assertion, a skip or a test", () => {
+    const before = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
+    const changed = (after: string, from = before) => found({ "a.test.ts": from }, { "a.test.ts": after });
+    const sampled = before.replace("expect(1).toBe(1);", 'expect(1).toBe(1);\n  const sample = "expect(2)";');
+
+    expect(changed(before.replace("expect(1).toBe(1);", 'const sample = "expect(";'))).toEqual([
+      'a.test.ts: the test "adds" has fewer assertions: 1 before, 0 now',
+    ]);
+    expect(changed(before.replace("expect(1).toBe(1);", "const sample = `\n  expect(1).toBe(1);\n`;"))).toEqual([
+      'a.test.ts: the test "adds" has fewer assertions: 1 before, 0 now',
+    ]);
+    expect(changed(before.replace("expect(1).toBe(1);", "const sample = /expect(1)/;"))).toEqual([
+      'a.test.ts: the test "adds" has fewer assertions: 1 before, 0 now',
+    ]);
+    // A sample that goes takes no assertion with it, and a name may look like one.
+    expect(changed(before, sampled)).toEqual([]);
+    expect(changed('it("expect(x) holds", () => {});\n', 'it("expect(x) holds", () => {});\n')).toEqual([]);
+    expect(changed(sampled.replace('"expect(2)"', '"describe.skip(" + "it.only("'))).toEqual([]);
+    expect(changed(`const sample = 'it("adds", () => { expect(1).toBe(1); })';\n`)).toEqual([
+      'a.test.ts: the test "adds" is gone',
+    ]);
+  });
+
+  it("takes no text in a Python string for an assertion", () => {
+    const hollow = apart.replace(
+      '    assert add("2 g", "1 cup") == "2 g + 1 cup"\n',
+      '    sample = """\n    assert True\n    """\n',
+    );
+
+    expect(found({ [APART]: apart }, { [APART]: hollow })).toEqual([
+      `${APART}: the test "test_keeps_different_units_apart" has fewer assertions: 1 before, 0 now`,
+    ]);
+  });
+
   it("reports a suite that is newly skipped, and assertions lost outside any test", () => {
     const before =
       'function same(a, b) {\n  expect(a).toEqual(b);\n}\ndescribe("a list", () => {\n  it("adds", () => same(1, 1));\n});\n';

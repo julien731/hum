@@ -91,6 +91,8 @@ export function syntaxOf(path: string): Syntax | undefined {
 export interface ScannedLine {
   /** The line without its comments. Strings are kept. */
   code: string;
+  /** `code` with what its strings and regular expressions hold blanked, character for character. */
+  bare: string;
   /** The comments on the line, with what opens and closes them. Empty when it has none. */
   comment: string;
 }
@@ -122,15 +124,19 @@ type State =
 /** Splits a file into its lines, each as its code and its comments. */
 export function scan(text: string, syntax: Syntax): ScannedLine[] {
   const source = text.replace(/\r\n?/g, "\n");
-  let current: ScannedLine = { code: "", comment: "" };
+  let current: ScannedLine = { code: "", bare: "", comment: "" };
   const lines = [current];
   let state: State = { in: "code" };
+  const write = (code: string, held = false) => {
+    current.code += code;
+    current.bare += held ? " ".repeat(code.length) : code;
+  };
 
   for (let at = 0; at < source.length; ) {
     const char = source[at] ?? "";
     if (char === "\n") {
       if (state.in === "line-comment" || (state.in === "string" && !state.multiline)) state = { in: "code" };
-      current = { code: "", comment: "" };
+      current = { code: "", bare: "", comment: "" };
       lines.push(current);
       at++;
       continue;
@@ -149,12 +155,12 @@ export function scan(text: string, syntax: Syntax): ScannedLine[] {
     }
     if (state.in === "string") {
       if (char === "\\" && source[at + 1] !== undefined && source[at + 1] !== "\n") {
-        current.code += source.slice(at, at + 2);
+        write(source.slice(at, at + 2), true);
         at += 2;
         continue;
       }
       const closes = source.startsWith(state.close, at);
-      current.code += closes ? state.close : char;
+      write(closes ? state.close : char, !closes);
       at += closes ? state.close.length : 1;
       if (closes) state = { in: "code" };
       continue;
@@ -182,7 +188,7 @@ export function scan(text: string, syntax: Syntax): ScannedLine[] {
         current.comment += quote.open;
         state = { in: "block-comment", close: quote.close };
       } else {
-        current.code += quote.open;
+        write(quote.open);
         state = { in: "string", close: quote.close, multiline: quote.multiline ?? false };
       }
       at += quote.open.length;
@@ -191,12 +197,14 @@ export function scan(text: string, syntax: Syntax): ScannedLine[] {
     if (syntax.slashPatterns && char === "/" && BEFORE_PATTERN.test(current.code)) {
       const end = patternEnd(source, at);
       if (end !== undefined) {
-        current.code += source.slice(at, end);
+        write("/");
+        write(source.slice(at + 1, end - 1), true);
+        write("/");
         at = end;
         continue;
       }
     }
-    current.code += char;
+    write(char);
     at++;
   }
   return lines;
