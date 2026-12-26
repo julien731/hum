@@ -21,6 +21,8 @@ interface TestLanguage {
   skipAbove?: RegExp;
   /** Skips a whole suite, or the case it is called in. */
   skipInside?: RegExp;
+  /** Marks a case or a suite to run alone: the runner leaves the others out, in every file with some. */
+  exclusive?: RegExp;
   assertion: RegExp;
 }
 
@@ -39,7 +41,9 @@ const JAVASCRIPT: TestLanguage = {
     },
   ],
   skipInside:
-    /(?<![.\w$])(?:x(?:describe|context)|(?:describe|context|suite|test\.describe)(?:\.\w+)*\.(?:skip|todo))\s*\(|(?<![.\w$])(?:it|test)\.skip\s*\(\s*\)|\bthis\.skip\s*\(|(?<![.\w$])(?:f(?:it|describe)|(?:it|test|specify|describe|context|suite)(?:\.\w+)*\.only(?:\.\w+)*)\s*[(`]/g,
+    /(?<![.\w$])(?:x(?:describe|context)|(?:describe|context|suite|test\.describe)(?:\.\w+)*\.(?:skip|todo))\s*\(|(?<![.\w$])(?:it|test)\.skip\s*\(\s*\)|\bthis\.skip\s*\(/g,
+  exclusive:
+    /(?<![.\w$])(?:f(?:it|describe)|(?:it|test|specify|describe|context|suite)(?:\.\w+)*\.only(?:\.\w+)*)\s*[(`]/g,
   assertion: /(?<![.\w$])(?:expect|assert|expectTypeOf|assertType)(?:\.\w+)*\s*[(<]|\.should\b/g,
 };
 
@@ -63,12 +67,14 @@ const GO: TestLanguage = {
 const RUBY: TestLanguage = {
   declarations: [
     {
-      pattern: new RegExp(`^[ \\t]*x?(?:it|specify|scenario|example|test)[ \\t]*\\(?[ \\t]*${NAME}`, "gm"),
+      pattern: new RegExp(`^[ \\t]*[xf]?(?:it|specify|scenario|example|test)[ \\t]*\\(?[ \\t]*${NAME}`, "gm"),
       skips: /^\s*x/,
     },
     { pattern: /^[ \t]*def[ \t]+(?<name>test_\w+)/gm },
   ],
   skipInside: /^[ \t]*(?:skip|pending)\b|^[ \t]*x(?:describe|context|feature)\b/gm,
+  exclusive:
+    /^[ \t]*f(?:describe|context|feature)\b|^[ \t]*f(?:it|specify|scenario|example)\b(?=[ \t]*\(?[ \t]*["'])/gm,
   assertion: /\bexpect\s*[({]|\b(?:assert|refute)\w*\b|\.should(?:_not)?\b|\.must_\w+/g,
 };
 
@@ -126,9 +132,11 @@ interface Tests {
   shared: number;
   /** Skips that sit on no case, as they are written. */
   skips: string[];
+  /** What marks a case or a suite to run alone, as it is written. */
+  exclusive: string[];
 }
 
-const NO_TESTS: Tests = { cases: [], shared: 0, skips: [] };
+const NO_TESTS: Tests = { cases: [], shared: 0, skips: [], exclusive: [] };
 
 function readTests(text: string, path: string): Tests | undefined {
   const language = languageOf(path);
@@ -147,7 +155,7 @@ function readTests(text: string, path: string): Tests | undefined {
     }
   }
   const declared = [...spans.entries()].sort(([a], [b]) => a - b).map(([start, span]) => ({ start, ...span }));
-  const tests: Tests = { cases: declared.map((each) => each.found), shared: 0, skips: [] };
+  const tests: Tests = { cases: declared.map((each) => each.found), shared: 0, skips: [], exclusive: [] };
   const label = (match: RegExpMatchArray) => match[0].trim().replace(/\s+/g, " ");
 
   for (const match of language.skipAbove ? code.matchAll(language.skipAbove) : []) {
@@ -156,6 +164,7 @@ function readTests(text: string, path: string): Tests | undefined {
     else tests.skips.push(label(match));
   }
   for (const match of language.skipInside ? code.matchAll(language.skipInside) : []) tests.skips.push(label(match));
+  for (const match of language.exclusive ? code.matchAll(language.exclusive) : []) tests.exclusive.push(label(match));
   for (const match of code.matchAll(language.assertion)) {
     const inside = declared.findLast((each) => each.start <= match.index);
     if (inside) inside.found.assertions++;
@@ -249,9 +258,17 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
     }
   };
 
+  const reportAlone = (path: string, markers: Iterable<string>) => {
+    for (const marker of markers) report(path, `a new \`${marker}\`, which keeps other tests from running`);
+  };
+
   for (const { path, kind, movedTo, before, after } of compared) {
-    // A new file has nothing to lose. Its tests only count as where others may have moved to.
-    if (kind === "added") continue;
+    // A new file has nothing of its own to lose, and its tests only count as where others may have
+    // moved to. A test it marks to run alone still costs the tests of the other files.
+    if (kind === "added") {
+      reportAlone(path, new Set(after?.exclusive ?? []));
+      continue;
+    }
     if (kind === "deleted") {
       // A file Hum can read and finds no test in is a helper: deleting it weakens nothing by itself.
       if (before !== undefined && before.cases.length === 0 && before.shared === 0) continue;
@@ -288,6 +305,7 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
       }
     }
     for (const skip of lost(after.skips, before.skips)) report(path, `a new skip: \`${skip}\``);
+    reportAlone(path, lost(after.exclusive, before.exclusive));
     if (after.shared < before.shared) {
       report(path, `fewer assertions outside its tests: ${before.shared} before, ${after.shared} now`);
     }

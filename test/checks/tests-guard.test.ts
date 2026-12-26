@@ -10,6 +10,8 @@ const isTest = pathMatcher(DEFAULT_TEST_FILES);
 const found = (before: Files, after: Files, moved: Files = {}) =>
   guardTests(comparisonOf(before, after, moved), isTest).map(describeFinding);
 
+const alone = (path: string, marker: string) => `${path}: a new \`${marker}\`, which keeps other tests from running`;
+
 /** What the guard leaves standing once the evidence has said `deviations`. */
 function unexplained(before: Files, after: Files, deviations: string): string[] {
   const settings = { tests: DEFAULT_TEST_FILES, comments: false, itemIds: [] };
@@ -195,13 +197,13 @@ describe("the guard on tests", () => {
     const two = 'it("removes", () => {\n  expect(2).toBe(2);\n});\n';
     const changed = (after: string) => found({ "a.test.ts": one + two }, { "a.test.ts": after });
 
-    expect(changed(one.replace("it(", "it.only(") + two)).toEqual(["a.test.ts: a new skip: `it.only(`"]);
+    expect(changed(one.replace("it(", "it.only(") + two)).toEqual([alone("a.test.ts", "it.only(")]);
     expect(changed(`describe.only("a list", () => {\n${one}});\n${two}`)).toEqual([
-      "a.test.ts: a new skip: `describe.only(`",
+      alone("a.test.ts", "describe.only("),
     ]);
-    expect(changed(one.replace("it(", "fit(") + two)).toEqual(["a.test.ts: a new skip: `fit(`"]);
+    expect(changed(one.replace("it(", "fit(") + two)).toEqual([alone("a.test.ts", "fit(")]);
     expect(changed(`${one}it.only.each([1, 2])("removes", (n) => {\n  expect(n).toBe(n);\n});\n`)).toEqual([
-      "a.test.ts: a new skip: `it.only.each(`",
+      alone("a.test.ts", "it.only.each("),
     ]);
     expect(changed(one.replace("it(", "it.skipIf(true)(") + two)).toEqual([
       'a.test.ts: the test "adds" is now skipped',
@@ -209,6 +211,41 @@ describe("the guard on tests", () => {
     expect(changed(one + two.replace("it(", "it.runIf(false)("))).toEqual([
       'a.test.ts: the test "removes" is now skipped',
     ]);
+  });
+
+  it("reports a test that runs alone in a new file, since it stops the tests of the others", () => {
+    const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
+    const two = 'it("removes", () => {\n  expect(2).toBe(2);\n});\n';
+    const added = (text: string) => found({ "a.test.ts": one }, { "a.test.ts": one, "b.test.ts": text });
+
+    expect(added(two)).toEqual([]);
+    expect(added(two.replace("it(", "it.only("))).toEqual([alone("b.test.ts", "it.only(")]);
+    expect(added(`describe.only("a list", () => {\n${two}});\n`)).toEqual([alone("b.test.ts", "describe.only(")]);
+    expect(added(`fdescribe("a list", () => {\n${two}});\n`)).toEqual([alone("b.test.ts", "fdescribe(")]);
+    // Once per file and marker, and with what a test moved under a skipped suite reports.
+    expect(added(two.replace("it(", "it.only(") + one.replace("it(", "it.only("))).toEqual([
+      alone("b.test.ts", "it.only("),
+    ]);
+    expect(
+      found(
+        { "a.test.ts": one },
+        { "b.test.ts": `describe.skip("a list", () => {\n${one}});\nit.only("x", () => {});\n` },
+      ),
+    ).toEqual([alone("b.test.ts", "it.only("), "b.test.ts: a new skip: `describe.skip(`"]);
+  });
+
+  it("reads a focused example or group in Ruby as one that runs alone", () => {
+    const spec = 'describe List do\n  it "adds" do\n    expect(add(1, 2)).to eq(3)\n  end\nend\n';
+    const path = "spec/list_spec.rb";
+
+    expect(found({ [path]: spec }, { [path]: spec.replace('  it "adds"', '  fit "adds"') })).toEqual([
+      alone(path, "fit"),
+    ]);
+    expect(
+      found({ [path]: spec }, { [path]: spec, "spec/new_spec.rb": spec.replace("describe", "fdescribe") }),
+    ).toEqual([alone("spec/new_spec.rb", "fdescribe")]);
+    // A method that happens to be called `fit` is no example.
+    expect(found({ [path]: spec }, { [path]: spec.replace("    expect", "    fit model\n    expect") })).toEqual([]);
   });
 
   it("lets a helper among the tests go, since it holds none", () => {
