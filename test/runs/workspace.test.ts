@@ -368,6 +368,12 @@ describe("one of the project's check commands", () => {
     expect(result.timedOut).toBe(false);
   });
 
+  it("runs a command given more time than a timer can hold", async () => {
+    const result = await workspace(repository()).run(node("console.log('done')"), 1000 * 3_600_000);
+
+    expect(result).toEqual({ passed: true, output: "done\n", timedOut: false });
+  });
+
   it("is stopped when it takes longer than it is given", async () => {
     const result = await workspace(repository()).run(node("console.log('started'); setTimeout(() => {}, 60000)"), 1500);
 

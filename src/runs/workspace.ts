@@ -207,7 +207,7 @@ export function localWorkspace(cwd: () => string): Workspace {
             timedOut = true;
             stopTree(child);
           },
-          Math.max(1, Math.floor(timeoutMs)),
+          Math.min(LONGEST_TIMER_MS, Math.max(1, Math.floor(timeoutMs))),
         );
         const finish = (code: number | null, failed = "") => {
           if (settled) return;
@@ -236,6 +236,9 @@ export function localWorkspace(cwd: () => string): Workspace {
 }
 
 const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/** A timer set for longer fires at once. */
+const LONGEST_TIMER_MS = 2_147_483_647;
 
 /** Stops a command started in a group of its own, and everything it started. */
 function stopTree(child: ChildProcess): void {
