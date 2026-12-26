@@ -5,7 +5,7 @@ import { relative, resolve } from "node:path";
 import type { Comparison } from "../checks/comparison.js";
 import { describeOwnCheck, type OwnSettings, runOwnChecks } from "../checks/own.js";
 import { deviationsIn } from "../formats/evidence.js";
-import { type ChecksRun, checksPassed, type RunItem } from "../model/records.js";
+import { type ChecksRun, checksPassed, type RunItem, type RunRecord } from "../model/records.js";
 import type { Project } from "../project/project.js";
 import { allowanceOf, exhausted, leftOf, usageOf } from "./budget.js";
 import { branchOf } from "./cache.js";
@@ -117,99 +117,133 @@ export function isFile(root: string, given: GivenEvidence | undefined, path: str
   return relative(root, resolve(root, given.file)).split("\\").join("/") === path;
 }
 
-/**
- * Runs every check on the commit the checkout is on and records the answer. A run that fails after a
- * fix to a run that failed counts as a local fix round, and stops the item at the limit (M2/BR-8).
- */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
-export async function checkItem(project: Project, env: RunEnv, id: string, given?: GivenEvidence): Promise<StepResult> {
-  const found = await underWay(project, env, id);
-  if (!found.ok) return found.result;
-  const { open, run } = found;
-  let item: RunItem = found.item;
+/** What the checks answered, as it is recorded and as it is printed. */
+interface Tally {
+  results: ChecksRun["results"];
+  marks: string[];
+  failures: string[];
+}
+
+/** Runs the project's own check commands, each within the run time the item has left. */
+async function runCommands(open: OpenItem, item: RunItem, tally: Tally): Promise<void> {
+  const { env, project } = open;
   const { limits, checks: settings } = project.config;
-  const started = env.now();
-  const spent = exhausted(usageOf(item, started), allowanceOf(item, limits));
-  if (spent) return stopOnLimit(open, run, item, spent, started);
-  const refused = (message: string) => refusal(message, budgetOf(open, item, started));
-
-  const workspace = env.workspace();
-  const placed = headOf(open);
-  if (!placed.ok) return refused(placed.message);
-  const { head } = placed;
-  const loose = () => listed(workspace.uncommitted().filter((path) => !isFile(project.root, given, path)));
-  const dirty = loose();
-  if (dirty.length > 0) {
-    return refused(
-      [
-        "These files have changes that aren't committed:",
-        ...dirty,
-        "Commit them first, or remove them: the checks run on what a push would send. The evidence file is left out when it is passed with --evidence.",
-      ].join("\n"),
-    );
-  }
-  const compared = await compare(open);
-  if (!compared.ok) return refused(compared.message);
-  const pull = open.work.pullRequests.get(id);
-  const deviations = deviationsIn(given?.text ?? pull?.description ?? "") ?? "";
-
-  const results: ChecksRun["results"] = [];
-  const marks: string[] = [];
-  const failures: string[] = [];
   for (const command of settings.commands) {
     const left = allowanceOf(item, limits).hours * HOUR - usageOf(item, env.now()).elapsedMs;
-    const result = await workspace.run(command.run, Math.max(left, 1000));
-    results.push({ name: command.name, passed: result.passed });
-    marks.push(`  ${result.passed ? "✓" : "✗"} ${command.name} (${command.run})`);
+    const result = await env.workspace().run(command.run, Math.max(left, 1000));
+    tally.results.push({ name: command.name, passed: result.passed });
+    tally.marks.push(`  ${result.passed ? "✓" : "✗"} ${command.name} (${command.run})`);
     if (result.passed) continue;
     const why = result.timedOut ? ", stopped when the item's run time ran out" : "";
-    failures.push("", `${command.name} failed (${command.run})${why}. It ended with:`, ...ending(result));
+    tally.failures.push("", `${command.name} failed (${command.run})${why}. It ended with:`, ...ending(result));
   }
-  if (settings.commands.length === 0) marks.push("  No check command is set under `checks` in hum/config.yaml.");
-  // A command that passed after it changed the files it tests, or moved the checkout, says nothing
-  // of the commit: a pass is only recorded for a checkout the commands left as they found it.
-  if (failures.length === 0) {
-    const moved = movedBy(open, head, loose());
-    if (moved !== undefined) return refused(moved);
+  if (settings.commands.length === 0) {
+    tally.marks.push("  No check command is set under `checks` in hum/config.yaml.");
   }
-  for (const check of runOwnChecks(compared.comparison, ownSettings(open), deviations)) {
+}
+
+function runOwn(open: OpenItem, comparison: Comparison, deviations: string, tally: Tally): void {
+  for (const check of runOwnChecks(comparison, ownSettings(open), deviations)) {
     const passed = check.findings.length === 0;
     const explained = check.explained === 0 ? "" : ` (${check.explained} explained in the evidence)`;
-    results.push({ name: check.name, passed });
-    marks.push(`  ${passed ? "✓" : "✗"} ${check.name}${explained}`);
-    if (!passed) failures.push("", ...describeOwnCheck(check));
+    tally.results.push({ name: check.name, passed });
+    tally.marks.push(`  ${passed ? "✓" : "✗"} ${check.name}${explained}`);
+    if (!passed) tally.failures.push("", ...describeOwnCheck(check));
   }
+}
 
-  const now = env.now();
-  const before = item.checks;
-  const checks: ChecksRun = { commit: head, at: stamp(now), results };
-  item = { ...item, checks };
-  const report = [`Checks for ${id} on ${short(head)}:`, ...marks, ...failures, ""].join("\n");
-  if (checksPassed(checks)) {
-    await save(open, run, item);
-    return {
-      ok: true,
-      out: `${report}\nEvery check passed. \`hum item push ${id}\` pushes this commit.\n`,
-      err: "",
-      budget: budgetOf(open, item, now),
-    };
+/** The commit to check and what it changes, or why the checkout can't be checked as it is. */
+async function ready(
+  open: OpenItem,
+  loose: () => string[],
+): Promise<{ ok: true; head: string; comparison: Comparison } | { ok: false; message: string }> {
+  const placed = headOf(open);
+  if (!placed.ok) return placed;
+  const dirty = loose();
+  if (dirty.length > 0) {
+    const message = [
+      "These files have changes that aren't committed:",
+      ...dirty,
+      "Commit them first, or remove them: the checks run on what a push would send. The evidence file is left out when it is passed with --evidence.",
+    ].join("\n");
+    return { ok: false, message };
   }
+  const compared = await compare(open);
+  return compared.ok ? { ok: true, head: placed.head, comparison: compared.comparison } : compared;
+}
 
-  const usage = usageOf(item, now);
-  const allowance = allowanceOf(item, limits);
-  const afterFix = before !== undefined && !checksPassed(before) && before.commit !== head;
+/**
+ * Records a run of the checks that failed. One that fails after a fix to a run that failed counts
+ * as a local fix round, and stops the item at the limit (M2/BR-8).
+ */
+async function recordFailure(
+  open: OpenItem,
+  run: RunRecord,
+  checked: RunItem,
+  before: ChecksRun | undefined,
+  report: string,
+  now: Date,
+): Promise<StepResult> {
+  const checks = checked.checks as ChecksRun;
+  const usage = usageOf(checked, now);
+  const allowance = allowanceOf(checked, open.project.config.limits);
+  const afterFix = before !== undefined && !checksPassed(before) && before.commit !== checks.commit;
   const reached =
     exhausted(usage, allowance) ??
     (afterFix && leftOf("local-fix-rounds", usage, allowance) === 0 ? "local-fix-rounds" : undefined);
-  if (reached) return stopOnLimit(open, run, item, reached, now, report);
-  if (afterFix) item = count(item, "local-fix-rounds");
+  if (reached) return stopOnLimit(open, run, checked, reached, now, report);
+  const item = afterFix ? count(checked, "local-fix-rounds") : checked;
   await save(open, run, item);
-  const failed = results.filter((result) => !result.passed).length;
+  const failed = checks.results.filter((result) => !result.passed).length;
   const counted = afterFix ? " They failed after a fix, which counts as a local fix round." : "";
   return {
     ok: false,
     out: report,
-    err: `${failed} of ${results.length} checks failed on ${short(head)}.${counted}\n`,
+    err: `${failed} of ${checks.results.length} checks failed on ${short(checks.commit)}.${counted}\n`,
+    budget: budgetOf(open, item, now),
+  };
+}
+
+/** Runs every check on the commit the checkout is on and records the answer. */
+export async function checkItem(project: Project, env: RunEnv, id: string, given?: GivenEvidence): Promise<StepResult> {
+  const found = await underWay(project, env, id);
+  if (!found.ok) return found.result;
+  const { open, run } = found;
+  const started = env.now();
+  const spent = exhausted(usageOf(found.item, started), allowanceOf(found.item, project.config.limits));
+  if (spent) return stopOnLimit(open, run, found.item, spent, started);
+  const refused = (message: string) => refusal(message, budgetOf(open, found.item, started));
+
+  const loose = () =>
+    listed(
+      env
+        .workspace()
+        .uncommitted()
+        .filter((path) => !isFile(project.root, given, path)),
+    );
+  const checkout = await ready(open, loose);
+  if (!checkout.ok) return refused(checkout.message);
+  const { head } = checkout;
+  const deviations = deviationsIn(given?.text ?? open.work.pullRequests.get(id)?.description ?? "") ?? "";
+
+  const tally: Tally = { results: [], marks: [], failures: [] };
+  await runCommands(open, found.item, tally);
+  // A command that passed after it changed the files it tests, or moved the checkout, says nothing
+  // of the commit: a pass is only recorded for a checkout the commands left as they found it.
+  const moved = tally.failures.length === 0 ? movedBy(open, head, loose()) : undefined;
+  if (moved !== undefined) return refused(moved);
+  runOwn(open, checkout.comparison, deviations, tally);
+
+  const now = env.now();
+  const checks: ChecksRun = { commit: head, at: stamp(now), results: tally.results };
+  const item: RunItem = { ...found.item, checks };
+  const report = [`Checks for ${id} on ${short(head)}:`, ...tally.marks, ...tally.failures, ""].join("\n");
+  if (!checksPassed(checks)) return recordFailure(open, run, item, found.item.checks, report, now);
+  await save(open, run, item);
+  return {
+    ok: true,
+    out: `${report}\nEvery check passed. \`hum item push ${id}\` pushes this commit.\n`,
+    err: "",
     budget: budgetOf(open, item, now),
   };
 }
