@@ -5,11 +5,12 @@ import { validatePath } from "../formats/project.js";
 import type { Command } from "./io.js";
 import { EXIT_USAGE } from "./main.js";
 
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
 export function makeValidateCommand(cwd: () => string): Command {
   return {
     name: "validate",
     summary: "Check specs, plans and hum/config.yaml (default: the hum/ folder)",
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
     async run(args, io) {
       if (args.length > 1 || args[0]?.startsWith("-")) {
         io.err("Usage: hum validate [path]\n");
@@ -26,13 +27,12 @@ export function makeValidateCommand(cwd: () => string): Command {
       }
       const { files, diagnostics } = validatePath(target, cwd());
       for (const diagnostic of diagnostics) io.out(`${formatDiagnostic(diagnostic)}\n`);
-      const checked = `${files.length} file${files.length === 1 ? "" : "s"}`;
+      const checked = count(files.length, "file");
       if (diagnostics.length === 0) {
         io.out(`Checked ${checked}: no problems found.\n`);
         return 0;
       }
-      const count = `${diagnostics.length} problem${diagnostics.length === 1 ? "" : "s"}`;
-      io.out(`\n${count} in ${checked}.\n`);
+      io.out(`\n${count(diagnostics.length, "problem")} in ${checked}.\n`);
       return 1;
     },
   };

@@ -33,13 +33,28 @@ export function rulesTouching(footprint: Footprint, rules: readonly SharedFileRu
   return rules.filter((rule) => paths.some((path) => holds(clean(rule.path), path) || holds(path, clean(rule.path))));
 }
 
+/** The narrower of two paths when one is, or holds, the other. */
+function overlapOf(first: string, second: string): string | undefined {
+  if (holds(first, second)) return second;
+  return holds(second, first) ? first : undefined;
+}
+
+/** Whether the rules let two items both change this path. */
+function mayShare(path: string, rules: readonly SharedFileRule[]): boolean {
+  const covers = (rule: SharedFileRule) => holds(clean(rule.path), path);
+  const touches = (rule: SharedFileRule) => covers(rule) || holds(path, clean(rule.path));
+  return (
+    rules.some((rule) => rule.rule === "add-only" && covers(rule)) &&
+    !rules.some((rule) => rule.rule === "serial" && touches(rule))
+  );
+}
+
 /**
  * Paths are compared when both footprints list some, areas otherwise. Two paths overlap when one is,
  * or holds, the other; what they share is then the narrower of the two. An `add-only` rule lets them
  * share it when its own path is, or holds, the overlap. A `serial` rule forbids it when its path
  * touches the overlap at all: above it, or anywhere inside it.
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export function collision(a: Footprint, b: Footprint, rules: readonly SharedFileRule[]): Collision {
   if (a.paths.length === 0 || b.paths.length === 0) {
     const areas = a.areas.filter((area) => b.areas.includes(area));
@@ -49,12 +64,9 @@ export function collision(a: Footprint, b: Footprint, rules: readonly SharedFile
   const shared = new Set<string>();
   for (const first of a.paths.map(clean)) {
     for (const second of b.paths.map(clean)) {
-      const overlap = holds(first, second) ? second : holds(second, first) ? first : undefined;
+      const overlap = overlapOf(first, second);
       if (overlap === undefined) continue;
-      const touching = (rule: SharedFileRule) => holds(clean(rule.path), overlap) || holds(overlap, clean(rule.path));
-      const serial = rules.some((rule) => rule.rule === "serial" && touching(rule));
-      const addOnly = rules.some((rule) => rule.rule === "add-only" && holds(clean(rule.path), overlap));
-      (addOnly && !serial ? shared : on).add(overlap === "" ? "." : overlap);
+      (mayShare(overlap, rules) ? shared : on).add(overlap || ".");
     }
   }
   return { on: [...on].map((name) => ({ kind: "path", name })), shared: [...shared] };

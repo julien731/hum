@@ -39,6 +39,24 @@ describe("dependency graph", () => {
     expect(topologicalOrder(graph)).toBeUndefined();
   });
 
+  it("reports cycles that share an item in the order it finds them, and one per set of items", () => {
+    const shared = items({ A: ["B", "C"], B: ["A"], C: ["A"] });
+    expect(dependencyCycles(shared)).toEqual([
+      ["A", "B", "A"],
+      ["A", "C", "A"],
+    ]);
+    const bothWays = items({ A: ["B", "C"], B: ["C", "A"], C: ["A", "B"] });
+    expect(dependencyCycles(bothWays)).toEqual([
+      ["A", "B", "C", "A"],
+      ["B", "C", "B"],
+      ["A", "B", "A"],
+    ]);
+  });
+
+  it("ignores a dependency the plan doesn't have when looking for cycles", () => {
+    expect(dependencyCycles(items({ A: ["Z", "B"], B: ["A"] }))).toEqual([["A", "B", "A"]]);
+  });
+
   it("finds a cycle reached from an item outside it", () => {
     expect(dependencyCycles(items({ A: ["B"], B: ["C"], C: ["B"] }))).toEqual([["B", "C", "B"]]);
   });
