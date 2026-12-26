@@ -312,25 +312,25 @@ describe("headings that look like an item's", () => {
   });
 });
 
-describe("problems between items that share an ID", () => {
-  it("point at the last one, or at line 1 when it doesn't have the dependency", () => {
+describe("problems with unknown dependencies", () => {
+  it("are each on the line of the unknown dependency itself", () => {
     const missing = "depends_on: [{ item: X-9, reason: r }]";
     expect(problems([...draft, ...item("X-1", missing), ...item("X-1", missing)])).toEqual([
       [15, "Duplicate work item X-1 (first used on line 4)"],
-      [20, "X-1 depends on unknown item X-9"],
+      [9, "X-1 depends on unknown item X-9"],
       [20, "X-1 depends on unknown item X-9"],
     ]);
     expect(problems([...draft, ...item("X-1", missing), ...item("X-1")])).toEqual([
       [15, "Duplicate work item X-1 (first used on line 4)"],
-      [1, "X-1 depends on unknown item X-9"],
+      [9, "X-1 depends on unknown item X-9"],
     ]);
   });
 
-  it("point at the first of two dependencies on the same unknown item", () => {
+  it("are each on their own line when one item names the same unknown item twice", () => {
     const twice = ["depends_on:", "  - { item: X-9, reason: r }", "  - { item: X-9, reason: r }"];
     expect(problems([...draft, ...item("X-1", ...twice)])).toEqual([
       [10, "X-1 depends on unknown item X-9"],
-      [10, "X-1 depends on unknown item X-9"],
+      [11, "X-1 depends on unknown item X-9"],
     ]);
   });
 });
