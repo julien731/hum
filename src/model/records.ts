@@ -103,6 +103,12 @@ export function isRunActive(run: RunRecord, item: string): boolean {
   return run.endedAt === undefined && entry !== undefined && entry.startedAt !== undefined && !entry.outcome;
 }
 
+/** Whether the item's work started and waits on a person, to go on from where it stands. */
+export function isRunStopped(run: RunRecord, item: string): boolean {
+  const entry = run.items.find((i) => i.item === item);
+  return run.endedAt === undefined && entry?.startedAt !== undefined && entry.outcome === "blocked";
+}
+
 /** What the tools reported spending on an item. Undefined when none reported anything, which isn't zero. */
 export function spendOf(item: RunItem): number | undefined {
   const reported = item.steps.flatMap((step) => (step.costUsd === undefined ? [] : [step.costUsd]));

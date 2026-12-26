@@ -389,6 +389,79 @@ describe("the scheduler", () => {
     });
   });
 
+  describe("a run that stopped to ask a person", () => {
+    const plan = () =>
+      feature("lists", "L", [
+        item("L-1", { paths: ["src/a/"] }),
+        item("L-2", { paths: ["src/a/list.ts"] }),
+        item("L-3", { paths: ["src/b/"] }),
+      ]);
+
+    /** L-1's run, stopped, with the block it records on L-1 unless a person removed it. */
+    async function stopped(options: { block?: boolean; run?: object } = {}) {
+      const made = await world(plan());
+      const ref = await made.record("L-1");
+      await made.room.postRunReport(
+        await made.record("lists"),
+        RunRecordSchema.parse({
+          id: "run-1",
+          plan: "lists",
+          startedAt: "2026-01-05T09:00:00Z",
+          items: [{ item: "L-1", startedAt: "2026-01-05T09:00:00Z", outcome: "blocked", blockedReason: "Which unit?" }],
+          ...options.run,
+        }),
+      );
+      if (options.block ?? true) await made.room.setStatus(ref, { status: "blocked", reason: "Which unit?" });
+      return { ...made, hold: () => made.tracker.label("colin", ref, LABELS.hold) };
+    }
+
+    it("keeps holding the item's files", async () => {
+      const { next } = await stopped();
+      const answer = await next();
+
+      expect(ids(answer.ready)).toEqual(["L-3"]);
+      expect(reasons(answer, "L-2")).toEqual([
+        { kind: "collision", with: "L-1", state: "blocked", on: [{ kind: "path", name: "src/a/list.ts" }] },
+      ]);
+    });
+
+    it("isn't stopped by a hold: only the item's block is listed", async () => {
+      const { next, hold } = await stopped();
+      hold();
+
+      expect(reasons(await next(), "L-1")).toEqual([{ kind: "blocked", by: "olive", reason: "Which unit?" }]);
+    });
+
+    it("can go on once a person removes the block, held or not, and still holds the item's files", async () => {
+      const { next, hold } = await stopped({ block: false });
+      hold();
+      const answer = await next();
+
+      expect(ids(answer.ready)).toEqual(["L-1", "L-3"]);
+      expect(ids(answer.together)).toEqual(["L-1", "L-3"]);
+      expect(reasons(answer, "L-2")).toMatchObject([{ kind: "collision", with: "L-1", state: "ready" }]);
+    });
+
+    it("counts for nothing once the run has ended", async () => {
+      const { next, hold } = await stopped({ run: { endedAt: "2026-01-05T10:00:00Z" } });
+      hold();
+      const answer = await next();
+
+      expect(ids(answer.ready)).toEqual(["L-2", "L-3"]);
+      expect(reasons(answer, "L-1")).toMatchObject([{ kind: "blocked" }, { kind: "hold" }]);
+    });
+
+    it("isn't assumed of an item that is only blocked, which holds no files", async () => {
+      const { room, tracker, next, record } = await world(plan());
+      await room.setStatus(await record("L-1"), { status: "blocked", reason: "Needs a key." });
+      tracker.label("colin", await record("L-1"), LABELS.hold);
+      const answer = await next();
+
+      expect(ids(answer.ready)).toEqual(["L-2", "L-3"]);
+      expect(reasons(answer, "L-1")).toMatchObject([{ kind: "blocked" }, { kind: "hold" }]);
+    });
+  });
+
   describe("states", () => {
     it("works every state out from the pull requests and the control room", async () => {
       const plan = feature("lists", "L", [
