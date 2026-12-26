@@ -1,6 +1,7 @@
 // Sync cases beyond the ones every adapter runs in the contract suite.
 
 import { describe, expect, it } from "vitest";
+import type { ControlRoom } from "../../src/control-room/contract.js";
 import { MemoryRoom } from "../../src/control-room/memory/room.js";
 import { syncPlan } from "../../src/control-room/sync.js";
 import type { Plan, WorkItem } from "../../src/model/documents.js";
@@ -19,6 +20,31 @@ const dependOn = (item: WorkItem, ...ids: string[]): WorkItem => ({
 
 const summary = (changes: Array<{ action: string; id: string }>) =>
   changes.map((change) => `${change.action} ${change.id}`);
+
+/** The room, with the changes sync makes to its records listed in order. */
+function recording(room: ControlRoom) {
+  const writes: string[] = [];
+  const recorded: ControlRoom = {
+    ...room,
+    updateRecord: (ref, content) => {
+      writes.push(`updateRecord ${ref}`);
+      return room.updateRecord(ref, content);
+    },
+    closeRecord: (ref, reason) => {
+      writes.push(`closeRecord ${ref} ${reason}`);
+      return room.closeRecord(ref, reason);
+    },
+    reopenRecord: (ref) => {
+      writes.push(`reopenRecord ${ref}`);
+      return room.reopenRecord(ref);
+    },
+    comment: (ref, body) => {
+      writes.push(`comment ${ref}`);
+      return room.comment(ref, body);
+    },
+  };
+  return { writes, recorded };
+}
 
 describe("syncPlan", () => {
   describe("refuses a plan it can't sync, before writing anything", () => {
@@ -315,6 +341,117 @@ describe("syncPlan", () => {
     const before = tracker.writes;
     expect((await syncPlan(room, { spec, plan })).changes).toEqual([]);
     expect(tracker.writes).toBe(before);
+  });
+
+  it("puts back and reopens a record in one notice, then closes its copies, then the accepted work", async () => {
+    const { room, spec, plan } = setup();
+    await syncPlan(room, { spec, plan });
+    const state = await readTrusted(room);
+    const first = itemRecord(state, "SL-1");
+    const third = itemRecord(state, "SL-3");
+    await room.updateRecord(third.ref, { ...third.content, title: "Edited by hand" });
+    await room.closeRecord(third.ref, "not-planned");
+    await room.updateRecord(first.ref, { ...first.content, title: "Edited too" });
+    const closedCopy = await room.createRecord(first.content);
+    await room.closeRecord(closedCopy, "not-planned");
+    const openCopy = await room.createRecord(first.content);
+    const { writes, recorded } = recording(room);
+
+    const { changes } = await syncPlan(recorded, { spec, plan, accepted: new Set(["SL-1"]) });
+
+    expect(writes).toEqual([
+      `updateRecord ${first.ref}`,
+      `comment ${first.ref}`,
+      `closeRecord ${openCopy} not-planned`,
+      `comment ${openCopy}`,
+      `closeRecord ${first.ref} completed`,
+      `updateRecord ${third.ref}`,
+      `reopenRecord ${third.ref}`,
+      `comment ${third.ref}`,
+    ]);
+    expect(changes).toEqual([
+      { action: "restored", kind: "item", id: "SL-1", what: ["the title"] },
+      { action: "closed", kind: "item", id: "SL-1", what: ["a second record"] },
+      { action: "closed", kind: "item", id: "SL-1", what: ["its pull request is merged"] },
+      { action: "restored", kind: "item", id: "SL-3", what: ["the title", "closed as not planned"] },
+    ]);
+    expect(itemRecord(await readTrusted(room), "SL-3").comments).toMatchObject([
+      {
+        body: expect.stringMatching(
+          /^Hum put back what was changed here: the title\. Hum reopened this record: SL-3 is still planned\. The plan in git/,
+        ),
+      },
+    ]);
+  });
+
+  it("reopens a record without a notice when the plan changed too", async () => {
+    const { room, spec, plan } = setup();
+    await syncPlan(room, { spec, plan });
+    await room.closeRecord(itemRecord(await readTrusted(room), "SL-3").ref, "not-planned");
+    const changed: Plan = {
+      ...plan,
+      items: plan.items.map((item) => (item.id === "SL-3" ? { ...item, title: "New" } : item)),
+    };
+
+    const { changes } = await syncPlan(room, { spec, plan: changed });
+
+    expect(changes).toEqual([
+      { action: "updated", kind: "item", id: "SL-3", what: ["the title", "closed as not planned"] },
+    ]);
+    const after = itemRecord(await readTrusted(room), "SL-3");
+    expect(after.closed).toBeUndefined();
+    expect(after.comments).toEqual([]);
+  });
+
+  it("puts back the content of a completed record, and leaves it closed", async () => {
+    const { room, spec, plan } = setup();
+    await syncPlan(room, { spec, plan });
+    const first = itemRecord(await readTrusted(room), "SL-1");
+    await room.updateRecord(first.ref, { ...first.content, title: "Edited by hand" });
+    await room.closeRecord(first.ref, "completed");
+
+    const { changes } = await syncPlan(room, { spec, plan, accepted: new Set(["SL-1"]) });
+
+    expect(changes).toEqual([{ action: "restored", kind: "item", id: "SL-1", what: ["the title"] }]);
+    expect(itemRecord(await readTrusted(room), "SL-1")).toMatchObject({
+      closed: "completed",
+      content: { title: "Build a list from recipes" },
+    });
+  });
+
+  it("updates a record whose only difference is the plan it was last synced with", async () => {
+    const { tracker, room, spec, plan } = setup();
+    await syncPlan(room, { spec, plan });
+    const first = itemRecord(await readTrusted(room), "SL-1");
+    await room.updateRecord(first.ref, { ...first.content, synced: "older" });
+
+    expect((await syncPlan(room, { spec, plan })).changes).toEqual([
+      { action: "updated", kind: "item", id: "SL-1", what: [] },
+    ]);
+    const before = tracker.writes;
+    expect((await syncPlan(room, { spec, plan })).changes).toEqual([]);
+    expect(tracker.writes).toBe(before);
+  });
+
+  it("restores the feature's key, named before its title", async () => {
+    const { room, spec, plan } = setup();
+    await syncPlan(room, { spec, plan });
+    const parent = featureRecord(await readTrusted(room));
+    await room.updateRecord(parent.ref, { ...parent.content, key: "XX", title: "Groceries" });
+
+    expect((await syncPlan(room, { spec, plan })).changes).toEqual([
+      { action: "restored", kind: "feature", id: "shopping-list", what: ["the key", "the title"] },
+    ]);
+    expect(featureRecord(await readTrusted(room)).content).toEqual(parent.content);
+  });
+
+  it("leaves the feature open when its plan has no item", async () => {
+    const { room, spec, plan } = setup();
+
+    const { changes } = await syncPlan(room, { spec, plan: { ...plan, items: [] } });
+
+    expect(summary(changes)).toEqual(["created shopping-list"]);
+    expect(featureRecord(await readTrusted(room)).closed).toBeUndefined();
   });
 
   it("keeps labels, statuses and comments through an update", async () => {
