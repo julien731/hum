@@ -37,15 +37,20 @@ describe("the changes a reviewer is always shown", () => {
     ]);
   });
 
-  it.each(["requirements.txt", "services/api/pyproject.toml", "go.mod", "Cargo.toml", "Gemfile", "pom.xml"])(
-    "flag a %s that gained lines",
-    (path) => {
-      expect(shown({ [path]: "one\n" }, { [path]: "one\ntwo\n" })).toEqual([
-        `\`${path}\` gained lines: it may add a dependency.`,
-      ]);
-      expect(shown({ [path]: "one\ntwo\n" }, { [path]: "one\n" })).toEqual([]);
-    },
-  );
+  it.each([
+    "requirements.txt",
+    "requirements/dev.txt",
+    "services/api/pyproject.toml",
+    "go.mod",
+    "Cargo.toml",
+    "Gemfile",
+    "pom.xml",
+  ])("flag a %s that gained lines", (path) => {
+    expect(shown({ [path]: "one\n" }, { [path]: "one\ntwo\n" })).toEqual([
+      `\`${path}\` gained lines: it may add a dependency.`,
+    ]);
+    expect(shown({ [path]: "one\ntwo\n" }, { [path]: "one\n" })).toEqual([]);
+  });
 
   it("name each migration, added, changed or deleted", () => {
     const before = { "db/migrations/003_units.sql": "a\n", "db/migrations/002_old.sql": "a\n" };

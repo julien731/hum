@@ -10,6 +10,7 @@ const DEPENDENCY_MAPS = ["dependencies", "devDependencies", "peerDependencies", 
 /** Files that list what a project depends on, in the formats Hum can't read name by name. */
 const MANIFESTS = pathMatcher([
   "**/requirements*.txt",
+  "**/requirements/**/*.txt",
   "**/pyproject.toml",
   "**/Pipfile",
   "**/setup.py",
