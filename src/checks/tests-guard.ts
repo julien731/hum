@@ -28,6 +28,8 @@ interface TestLanguage {
   skipInside?: RegExp;
   /** Marks a case or a suite to run alone: the runner leaves the others out, in every file with some. */
   exclusive?: RegExp;
+  /** Tells, in a skip as it is written, one that depends on a condition: the case may still run. */
+  conditional?: RegExp;
   assertion: RegExp;
 }
 
@@ -50,6 +52,7 @@ const JAVASCRIPT: TestLanguage = {
     /(?<![.\w$])(?:x(?:describe|context)|(?:describe|context|suite|test\.describe)(?:\.\w+)*\.(?:skip|skipIf|runIf|todo|fixme)(?:\.\w+)*(?:\s*\((?:[^()]|\([^()]*\))*\)(?=\s*\()|\s*`[^`]*`)?)\s*\(|(?<![.\w$])(?:it|test)\.(?:skip|fixme|fail)\s*\((?!\s*["'`])|\b(?:this|ctx|t)\.skip\s*\(/g,
   exclusive:
     /(?<![.\w$])(?:f(?:it|describe)|(?:it|test|specify|describe|context|suite)(?:\.\w+)*\.only(?:\.\w+)*)\s*[(`]/g,
+  conditional: /\.(?:skipIf|runIf)\b/,
   assertion: /(?<![.\w$])(?:expect|assert|expectTypeOf|assertType)(?:\.\w+)*\s*[(<]|\.should\b/g,
 };
 
@@ -58,6 +61,7 @@ const PYTHON: TestLanguage = {
   skipAbove:
     /^[ \t]*@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.(?:skip|skipIf|skipUnless|expectedFailure)|skip(?:If|Unless)?|expectedFailure)\b/gm,
   skipInside: /\b(?:pytest\.(?:skip|xfail)|self\.skipTest)\s*\(/g,
+  conditional: /\b(?:skipif|skipIf|skipUnless)\b/,
   assertion: /^[ \t]*assert\b|\bself\.assert\w+\s*\(|\bpytest\.(?:raises|warns)\s*\(/gm,
 };
 
@@ -134,6 +138,8 @@ interface Case {
   assertions: number;
   /** The skip of the suite the case sits in, as it is written. */
   under?: string;
+  /** The case's own skip, as it is written, when it depends on a condition. */
+  on?: string;
 }
 
 /** What a test file holds, as far as the guard reads it. */
@@ -165,8 +171,12 @@ function declaredIn(language: TestLanguage, code: string, bare: string): Declare
     for (const match of code.matchAll(pattern)) {
       const start = match.index + match[0].search(/\S/);
       if (bare[start] !== code[start] || spans.has(match.index)) continue;
-      const skipped = skips?.test(match[0].trimStart()) ?? false;
-      const found = { name: match.groups?.name ?? "", skipped, assertions: 0 };
+      const name = match.groups?.name ?? "";
+      const written = match[0].trim();
+      const skipped = skips?.test(written) ?? false;
+      const found: Case = { name, skipped, assertions: 0 };
+      // Both patterns that can skip end with the name between its quotes.
+      if (skipped && language.conditional?.test(written)) found.on = inOneLine(written.slice(0, -name.length - 2));
       const end = match.index + match[0].length;
       spans.set(match.index, { start: match.index, end, closes: bodyEnd[body](bare, match.index, end), found });
     }
@@ -174,7 +184,25 @@ function declaredIn(language: TestLanguage, code: string, bare: string): Declare
   return [...spans.values()].sort((a, b) => a.start - b.start);
 }
 
+/** Without the bracket that opens what follows. */
+const inOneLine = (text: string) =>
+  text
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/\s*[(`]$/, "");
+
 const matches = (pattern: RegExp | undefined, text: string) => (pattern ? [...text.matchAll(pattern)] : []);
+
+function restOfLine(text: string, from: number): string {
+  const end = text.indexOf("\n", from);
+  return text.slice(from, end === -1 ? text.length : end);
+}
+
+/** Marks a case as skipped by what is written above it, on the line `skip` starts. */
+function skipFromAbove(found: Case, skip: string, language: TestLanguage): void {
+  found.skipped = true;
+  if (language.conditional?.test(skip)) found.on = inOneLine(skip);
+}
 
 function readTests(text: string, path: string): Tests | undefined {
   const language = languageOf(path);
@@ -186,13 +214,7 @@ function readTests(text: string, path: string): Tests | undefined {
   // looked for in `code`, and everything else where the strings are blanked.
   const bare = lines.map((line) => line.bare).join("\n");
   const declared = declaredIn(language, code, bare);
-  // As it is written, without the bracket that opens its arguments.
-  const label = (match: RegExpExecArray) =>
-    code
-      .slice(match.index, match.index + match[0].length)
-      .trim()
-      .replace(/\s+/g, " ")
-      .replace(/\s*[(`]$/, "");
+  const label = (match: RegExpExecArray) => inOneLine(code.slice(match.index, match.index + match[0].length));
 
   const tests: Tests = {
     cases: declared.map((each) => each.found),
@@ -202,7 +224,7 @@ function readTests(text: string, path: string): Tests | undefined {
   };
   for (const match of matches(language.skipAbove, bare)) {
     const target = declared.find((each) => each.end > match.index);
-    if (target) target.found.skipped = true;
+    if (target) skipFromAbove(target.found, restOfLine(bare, match.index), language);
     else tests.skips.push(label(match));
   }
   for (const match of matches(language.skipInside, bare)) {
@@ -391,11 +413,17 @@ function guardDeleted(guard: Guard, { path, movedTo, before }: Compared): void {
 interface Side {
   skipped: number;
   assertions: number;
+  /** The condition one test's skip depends on, as it is written. */
+  on?: string;
 }
 
 const sideOf = (cases: readonly Case[]): Side => ({
   skipped: cases.filter((found) => found.skipped).length,
   assertions: cases.reduce((total, found) => total + found.assertions, 0),
+});
+const sideOfOne = (found: Case | undefined): Side => ({
+  ...sideOf(found ? [found] : []),
+  ...(found?.on === undefined ? {} : { on: found.on }),
 });
 
 /**
@@ -407,12 +435,17 @@ function weakened(before: Tests, after: Tests, name: string): Set<string> {
   const now = after.cases.filter((found) => found.name === name);
   const pairs: Array<[Side, Side]> =
     was.length === now.length
-      ? was.map((found, at) => [sideOf([found]), sideOf(now.slice(at, at + 1))])
+      ? was.map((found, at) => [sideOfOne(found), sideOfOne(now[at])])
       : [[sideOf(was), sideOf(now)]];
   const words = new Set<string>();
   for (const [had, has] of pairs) {
     if (has.skipped > had.skipped) words.add("is now skipped");
-    else if (has.assertions < had.assertions) {
+    // A test skipped on a condition may have run: skipped on another, it may have stopped.
+    else if (has.skipped > 0 && had.on !== undefined && has.on !== had.on) {
+      words.add(
+        `is skipped another way: \`${had.on}\` before, ${has.on === undefined ? "whatever happens" : `\`${has.on}\``} now`,
+      );
+    } else if (has.assertions < had.assertions) {
       words.add(`has fewer assertions: ${had.assertions} before, ${has.assertions} now`);
     }
   }

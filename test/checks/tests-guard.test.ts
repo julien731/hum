@@ -398,6 +398,31 @@ describe("the guard on tests", () => {
     expect(changed(adds("lists", one + one) + adds("recipes", one))).toEqual([]);
   });
 
+  it("reports a test skipped on a condition when the condition changes", () => {
+    const one = (call: string) => `${call}("adds", () => {\n  expect(1).toBe(1);\n});\n`;
+    const changed = (before: string, after: string) => found({ "a.test.ts": before }, { "a.test.ts": after });
+
+    expect(changed(one("it.skipIf(false)"), one("it.skipIf(true)"))).toEqual([
+      'a.test.ts: the test "adds" is skipped another way: `it.skipIf(false)` before, `it.skipIf(true)` now',
+    ]);
+    expect(changed(one("it.runIf(isLinux)"), one("it.skip"))).toEqual([
+      'a.test.ts: the test "adds" is skipped another way: `it.runIf(isLinux)` before, whatever happens now',
+    ]);
+    // The same condition is no news, and neither is a skip that gains one or goes.
+    expect(changed(one("it.skipIf(isCI)"), one("it.skipIf(isCI)").replace("toBe(1)", "toBe(1.0)"))).toEqual([]);
+    expect(changed(one("it.skip"), one("it.skipIf(isCI)"))).toEqual([]);
+    expect(changed(one("it.skipIf(isCI)"), one("it"))).toEqual([]);
+
+    const python = (condition: string) =>
+      apart.replace("def test_adds", `@pytest.mark.skipif(${condition}, reason="slow")\ndef test_adds`);
+    expect(found({ [APART]: python('sys.platform == "win32"') }, { [APART]: python("True") })).toEqual([
+      `${APART}: the test "test_adds_quantities_with_the_same_unit" is skipped another way: \`@pytest.mark.skipif(sys.platform == " ", reason=" ")\` before, \`@pytest.mark.skipif(True, reason=" ")\` now`,
+    ]);
+    expect(
+      found({ [APART]: python("True") }, { [APART]: python("True").replace('reason="slow"', 'reason="too slow"') }),
+    ).toEqual([]);
+  });
+
   it("counts an assertion for the test whose body holds it, and for no test after that body ends", () => {
     const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
     const hollow = 'it("adds", () => {});\nfunction unused() {\n  expect(1).toBe(1);\n}\n';
