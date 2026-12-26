@@ -732,6 +732,23 @@ The block is lifted: the question on its record is answered.
     await r.github.as("colin").removeLabel(ISSUES["SL-1"], LABELS.blocked);
     expect((await r.main.start("SL-1")).ok).toBe(true);
   });
+
+  it.each([
+    ["empty", ""],
+    ["blank", " "],
+  ])("says no reason was given when the one on the issue is %s", async (_, reason) => {
+    const r = await rig();
+    await r.main.start("SL-1");
+    await r.main.block("SL-1", why);
+    const { body } = r.github.issue(ISSUES["SL-1"]);
+    const edited = body.replace(`"blocked":"${why.reason}"`, `"blocked":"${reason}"`);
+    expect(edited).not.toBe(body);
+    await r.github.as("olive").updateIssue(ISSUES["SL-1"], { body: edited });
+
+    expect((await r.main.start("SL-1")).err).toBe(
+      "SL-1 is blocked by olive, with no reason given. It waits on an answer to the question on its record, from someone this project trusts.\n",
+    );
+  });
 });
 
 describe("limits", () => {

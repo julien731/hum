@@ -20,7 +20,7 @@ import type { ApprovedPlan } from "../project/plans.js";
 import type { Project } from "../project/project.js";
 import { readWork, type Work } from "../scheduler/read.js";
 import type { ScheduledItem } from "../scheduler/schedule.js";
-import { reasonText } from "../scheduler/words.js";
+import { givenReason, reasonText } from "../scheduler/words.js";
 import { renderBrief, renderStanding } from "./brief.js";
 import { allowanceOf, budgetLine, type CountedLimit, exhausted, leftOf, limitWords, usageOf } from "./budget.js";
 import { branchOf, dropCachedItem, readMark, writeCachedItem } from "./cache.js";
@@ -272,10 +272,9 @@ function stillBlocked(
   now: Date,
 ): StepResult {
   const { id } = open.item;
+  const given = givenReason(status.reason);
   const why =
-    status.reason === undefined
-      ? `${id} is blocked by ${status.by}, with no reason given.`
-      : `${id} is blocked: ${status.reason}`;
+    given === undefined ? `${id} is blocked by ${status.by}, with no reason given.` : `${id} is blocked: ${given}`;
   const waits =
     openQuestions(open).length > 0
       ? "It waits on an answer to the question on its record, from someone this project trusts."
