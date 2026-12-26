@@ -65,6 +65,12 @@ const KINDS: Record<Marker["record"], string> = {
   discovered: "discovered work",
 };
 
+/** An issue that is one of Hum's records. */
+interface FoundRecord {
+  issue: Issue;
+  section: Section;
+}
+
 /**
  * Make one for each sync, or each run of a command: it remembers who can write for as long as it
  * lives, so someone who gains or loses access is seen by the next one.
@@ -122,9 +128,18 @@ export class GitHubRoom implements ControlRoom {
     }
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
   async readState(scope?: ReadScope): Promise<RoomState> {
-    const found: Array<{ issue: Issue; section: Section }> = [];
+    const found = await this.findRecords(scope);
+    const parents = await this.parentsIn(found);
+    const records: RoomRecord[] = [];
+    for (const { issue, section } of found) {
+      records.push(await this.record(issue, section, parents.get(issue.number) ?? null));
+    }
+    return { records };
+  }
+
+  private async findRecords(scope: ReadScope | undefined): Promise<FoundRecord[]> {
+    const found: FoundRecord[] = [];
     for (const issue of await this.client.listIssues()) {
       this.ids.set(issue.number, issue.id);
       const section = readSection(issue.body);
@@ -133,8 +148,11 @@ export class GitHubRoom implements ControlRoom {
       if (scope && (marker.record === "discovered" || marker.feature !== scope.feature)) continue;
       found.push({ issue, section });
     }
+    return found;
+  }
 
-    // An item's parent is the feature that lists it among its sub-issues.
+  /** By item: its parent is the feature that lists it among its sub-issues. */
+  private async parentsIn(found: readonly FoundRecord[]): Promise<Map<number, Ref>> {
     const parents = new Map<number, Ref>();
     for (const { issue, section } of found) {
       if (section.marker.record !== "feature") continue;
@@ -142,12 +160,7 @@ export class GitHubRoom implements ControlRoom {
         if (this.isHere(child)) parents.set(child.number, String(issue.number));
       }
     }
-
-    const records: RoomRecord[] = [];
-    for (const { issue, section } of found) {
-      records.push(await this.record(issue, section, parents.get(issue.number) ?? null));
-    }
-    return { records };
+    return parents;
   }
 
   private async record(issue: Issue, section: Section, parent: Ref | null): Promise<RoomRecord> {
@@ -218,7 +231,6 @@ export class GitHubRoom implements ControlRoom {
     return String(issue.number);
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
   async updateRecord(ref: Ref, content: PlanContent): Promise<void> {
     const issue = await this.issue(ref);
     const section = this.sectionOf(issue, content.kind);
@@ -229,25 +241,29 @@ export class GitHubRoom implements ControlRoom {
     const changes = { ...(title === issue.title ? {} : { title }), ...(body === issue.body ? {} : { body }) };
     if (Object.keys(changes).length > 0) await this.client.updateIssue(issue.number, changes);
     if (content.kind !== "item") return;
+    await this.putUnder(issue, content.parent);
+    await this.linkBlockers(issue, content.dependsOn);
+  }
 
+  /** Makes an item's issue a sub-issue of `wanted`, or of no issue here when that is null. */
+  private async putUnder(issue: Issue, wanted: Ref | null): Promise<void> {
     const parent = await this.client.parentOf(issue.number);
-    if (content.parent !== null) {
-      if (!parent || this.refOf(parent) !== content.parent) {
-        await this.client.addSubIssue(this.numberOf(content.parent), issue.id);
-      }
-    } else if (parent && this.isHere(parent)) {
-      await this.client.removeSubIssue(parent.number, issue.id);
+    if (wanted === null) {
+      if (parent && this.isHere(parent)) await this.client.removeSubIssue(parent.number, issue.id);
+      return;
     }
+    if (parent && this.refOf(parent) === wanted) return;
+    await this.client.addSubIssue(this.numberOf(wanted), issue.id);
+  }
 
+  private async linkBlockers(issue: Issue, wanted: readonly Ref[]): Promise<void> {
     const blockers = await this.client.listBlockedBy(issue.number);
     // Remove before adding: GitHub refuses a link that would close a circle, even for a moment.
     for (const blocker of blockers) {
-      if (!content.dependsOn.includes(this.refOf(blocker))) {
-        await this.client.removeBlockedBy(issue.number, blocker.id);
-      }
+      if (!wanted.includes(this.refOf(blocker))) await this.client.removeBlockedBy(issue.number, blocker.id);
     }
     const linked = new Set(blockers.map((blocker) => this.refOf(blocker)));
-    for (const dependency of content.dependsOn) {
+    for (const dependency of wanted) {
       if (!linked.has(dependency)) await this.client.addBlockedBy(issue.number, await this.idOf(dependency));
     }
   }
