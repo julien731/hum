@@ -387,6 +387,15 @@ describe("the guard on tests", () => {
     expect(
       found({ "a.spec.ts": before }, { "a.spec.ts": `test.describe.fixme("a list", () => {\n${before}});\n` }),
     ).toEqual(["a.spec.ts: a new skip: `test.describe.fixme`"]);
+    const suite = (call: string) =>
+      found(
+        { "a.spec.ts": `describe("a list", () => {\n${before}});\n` },
+        { "a.spec.ts": `${call}("a list", () => {\n${before}});\n` },
+      );
+    expect(suite("describe.skipIf(true)")).toEqual(["a.spec.ts: a new skip: `describe.skipIf(true)`"]);
+    expect(suite("describe.runIf(false)")).toEqual(["a.spec.ts: a new skip: `describe.runIf(false)`"]);
+    expect(suite("describe.skip.each([1, 2])")).toEqual(["a.spec.ts: a new skip: `describe.skip.each([1, 2])`"]);
+    expect(suite("describe.each([1, 2])")).toEqual([]);
     // A test skipped where it is declared is reported once, by its name.
     expect(found({ "a.spec.ts": before }, { "a.spec.ts": before.replace("test(", "test.skip(") })).toEqual([
       'a.spec.ts: the test "adds" is now skipped',
