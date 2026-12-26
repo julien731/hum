@@ -3,7 +3,7 @@
 // these. It reads tests by their shape, language by language, and judges none of them: what it
 // reports stands when the evidence explains it, and the final review rules on the explanation.
 
-import type { ChangeKind, Comparison } from "./comparison.js";
+import type { Change, ChangeKind, Comparison } from "./comparison.js";
 import type { Finding } from "./findings.js";
 import type { PathMatcher } from "./glob.js";
 import { scan, syntaxOf } from "./source.js";
@@ -140,6 +140,29 @@ interface Tests {
 
 const NO_TESTS: Tests = { cases: [], shared: 0, skips: [], exclusive: [] };
 
+interface Declared {
+  start: number;
+  end: number;
+  found: Case;
+}
+
+/** The cases a file declares, in the order written. One that starts inside a string is text, not a test. */
+function declaredIn(language: TestLanguage, code: string, bare: string): Declared[] {
+  const spans = new Map<number, Declared>();
+  for (const { pattern, skips } of language.declarations) {
+    for (const match of code.matchAll(pattern)) {
+      const start = match.index + match[0].search(/\S/);
+      if (bare[start] !== code[start] || spans.has(match.index)) continue;
+      const skipped = skips?.test(match[0].trimStart()) ?? false;
+      const found = { name: match.groups?.name ?? "", skipped, assertions: 0 };
+      spans.set(match.index, { start: match.index, end: match.index + match[0].length, found });
+    }
+  }
+  return [...spans.values()].sort((a, b) => a.start - b.start);
+}
+
+const matches = (pattern: RegExp | undefined, text: string) => (pattern ? [...text.matchAll(pattern)] : []);
+
 function readTests(text: string, path: string): Tests | undefined {
   const language = languageOf(path);
   const syntax = syntaxOf(path);
@@ -149,19 +172,7 @@ function readTests(text: string, path: string): Tests | undefined {
   // What a string holds is no code. Only a test's name is read from one, so declarations are
   // looked for in `code`, and everything else where the strings are blanked.
   const bare = lines.map((line) => line.bare).join("\n");
-
-  const spans = new Map<number, { end: number; found: Case }>();
-  for (const { pattern, skips } of language.declarations) {
-    for (const match of code.matchAll(pattern)) {
-      const start = match.index + match[0].search(/\S/);
-      if (bare[start] !== code[start]) continue;
-      const name = match.groups?.name ?? "";
-      const found = { name, skipped: skips?.test(match[0].trimStart()) ?? false, assertions: 0 };
-      if (!spans.has(match.index)) spans.set(match.index, { end: match.index + match[0].length, found });
-    }
-  }
-  const declared = [...spans.entries()].sort(([a], [b]) => a - b).map(([start, span]) => ({ start, ...span }));
-  const tests: Tests = { cases: declared.map((each) => each.found), shared: 0, skips: [], exclusive: [] };
+  const declared = declaredIn(language, code, bare);
   // As it is written, without the bracket that opens its arguments.
   const label = (match: RegExpExecArray) =>
     code
@@ -170,20 +181,23 @@ function readTests(text: string, path: string): Tests | undefined {
       .replace(/\s+/g, " ")
       .replace(/\s*[(`]$/, "");
 
-  for (const match of language.skipAbove ? bare.matchAll(language.skipAbove) : []) {
+  const tests: Tests = {
+    cases: declared.map((each) => each.found),
+    shared: 0,
+    skips: [],
+    exclusive: matches(language.exclusive, bare).map(label),
+  };
+  for (const match of matches(language.skipAbove, bare)) {
     const target = declared.find((each) => each.end > match.index);
     if (target) target.found.skipped = true;
     else tests.skips.push(label(match));
   }
-  for (const match of language.skipInside ? bare.matchAll(language.skipInside) : []) {
+  for (const match of matches(language.skipInside, bare)) {
     const skip = label(match);
     tests.skips.push(skip);
     const end = suiteEnd(bare, match);
-    for (const each of declared) {
-      if (each.start > match.index && each.start < end) each.found.under ??= skip;
-    }
+    for (const each of declared.filter(({ start }) => start > match.index && start < end)) each.found.under ??= skip;
   }
-  for (const match of language.exclusive ? bare.matchAll(language.exclusive) : []) tests.exclusive.push(label(match));
   for (const match of bare.matchAll(language.assertion)) {
     const inside = declared.findLast((each) => each.start <= match.index);
     if (inside) inside.found.assertions++;
@@ -192,24 +206,28 @@ function readTests(text: string, path: string): Tests | undefined {
   return tests;
 }
 
+/** The bracket that closes the one opened just before `from`. */
+function closingBracket(bare: string, from: number): number {
+  let depth = 1;
+  for (let at = from; at < bare.length; at++) {
+    if (bare[at] === "(") depth++;
+    else if (bare[at] === ")" && --depth === 0) return at;
+  }
+  return bare.length;
+}
+
+const indentOf = (line: string) => line.length - line.trimStart().length;
+
 /** Where what a skip opens ends: at the bracket that closes it, or with the lines indented under its own. */
 function suiteEnd(bare: string, match: RegExpExecArray): number {
   const from = match.index + match[0].length;
-  if (match[0].endsWith("(")) {
-    let depth = 1;
-    for (let at = from; at < bare.length; at++) {
-      if (bare[at] === "(") depth++;
-      else if (bare[at] === ")" && --depth === 0) return at;
-    }
-    return bare.length;
-  }
-  const indent = (line: string) => line.length - line.trimStart().length;
-  const own = indent(bare.slice(bare.lastIndexOf("\n", match.index) + 1, from));
+  if (match[0].endsWith("(")) return closingBracket(bare, from);
+  const own = indentOf(bare.slice(bare.lastIndexOf("\n", match.index) + 1, from));
   let end = bare.indexOf("\n", from);
   while (end !== -1) {
     const next = bare.indexOf("\n", end + 1);
     const line = bare.slice(end + 1, next === -1 ? bare.length : next);
-    if (line.trim() !== "" && indent(line) <= own) return end;
+    if (line.trim() !== "" && indentOf(line) <= own) return end;
     end = next;
   }
   return bare.length;
@@ -237,8 +255,11 @@ function lost<T>(before: readonly T[], after: readonly T[]): T[] {
   return [...tally(before)].filter(([value, count]) => count > (now.get(value) ?? 0)).map(([value]) => value);
 }
 
-const sum = (cases: readonly Case[], name: string, of: (found: Case) => number) =>
-  cases.filter((found) => found.name === name).reduce((total, found) => total + of(found), 0);
+const sum = (tests: Tests | undefined, name: string, of: (found: Case) => number) =>
+  (tests?.cases ?? []).filter((found) => found.name === name).reduce((total, found) => total + of(found), 0);
+const names = (tests: Tests | undefined) => tests?.cases.map((found) => found.name) ?? [];
+const skips = (tests: Tests | undefined, name: string) => sum(tests, name, (found) => Number(found.skipped));
+const assertions = (tests: Tests | undefined, name: string) => sum(tests, name, (found) => found.assertions);
 
 /** One side of a test's move from a file to another. */
 interface Moved {
@@ -258,36 +279,30 @@ interface Compared {
 
 const SHARED = "assertions outside its tests";
 
-export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding[] {
-  const compared: Compared[] = [];
-  for (const change of comparison.changes) {
-    const from = change.from ?? change.path;
-    if (!isTest(change.path) && !isTest(from)) continue;
-    const beforeText = change.kind === "added" ? undefined : comparison.before(from);
-    const afterText = change.kind === "deleted" ? undefined : comparison.after(change.path);
-    const read = {
-      before: change.kind === "added" ? NO_TESTS : beforeText === undefined ? undefined : readTests(beforeText, from),
-      after:
-        change.kind === "deleted" ? NO_TESTS : afterText === undefined ? undefined : readTests(afterText, change.path),
-    };
-    const before = settled(read.before, new Set());
-    const after = settled(read.after, new Set(lost(read.after?.skips ?? [], read.before?.skips ?? [])));
-    // A test file moved to where no runner looks, or to a name Hum can't read tests under, is gone
-    // as far as the guard can tell: what it held has to turn up in a file that is still a test.
-    const gone =
-      change.from !== undefined && isTest(from) && (!isTest(change.path) || (before !== undefined && !after));
-    if (gone) compared.push({ path: from, kind: "deleted", movedTo: change.path, before, after: NO_TESTS });
-    else compared.push({ path: change.path, kind: change.kind, before, after });
+const readSide = (text: string | undefined, path: string) => (text === undefined ? undefined : readTests(text, path));
+
+/** Both sides of a changed file, when either is a test file. */
+function comparedOf(change: Change, comparison: Comparison, isTest: PathMatcher): Compared | undefined {
+  const from = change.from ?? change.path;
+  if (!isTest(change.path) && !isTest(from)) return undefined;
+  const was = change.kind === "added" ? NO_TESTS : readSide(comparison.before(from), from);
+  const is = change.kind === "deleted" ? NO_TESTS : readSide(comparison.after(change.path), change.path);
+  const before = settled(was, new Set());
+  const after = settled(is, new Set(lost(is?.skips ?? [], was?.skips ?? [])));
+  // A test file moved to where no runner looks, or to a name Hum can't read tests under, is gone
+  // as far as the guard can tell: what it held has to turn up in a file that is still a test.
+  const unread = before !== undefined && !after;
+  if (change.from !== undefined && isTest(from) && (!isTest(change.path) || unread)) {
+    return { path: from, kind: "deleted", movedTo: change.path, before, after: NO_TESTS };
   }
+  return { path: change.path, kind: change.kind, before, after };
+}
 
-  const names = (tests: Tests | undefined) => tests?.cases.map((found) => found.name) ?? [];
-  const skips = (tests: Tests | undefined, name: string) =>
-    sum(tests?.cases ?? [], name, (found) => Number(found.skipped));
-  const assertions = (tests: Tests | undefined, name: string) =>
-    sum(tests?.cases ?? [], name, (found) => found.assertions);
-
-  // A test that left one file for another moved. Each name gained somewhere pays for one lost
-  // elsewhere, and is held to what the lost one was: a move is no way to skip a test or empty it.
+/**
+ * A test that left one file for another moved. Each name gained somewhere pays for one lost
+ * elsewhere, and is held to what the lost one was: a move is no way to skip a test or empty it.
+ */
+function arrivalsOf(compared: readonly Compared[]): Map<string, Moved[]> {
   const arrivals = new Map<string, Moved[]>();
   for (const { path, before, after } of compared) {
     for (const name of lost(names(after), names(before))) {
@@ -300,87 +315,107 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
       arrivals.set(name, here);
     }
   }
+  return arrivals;
+}
 
-  // Assertions outside any test may move with the tests of a deleted file: to a file that gained some.
-  let spare = 0;
-  for (const { kind, before, after } of compared) {
-    if (kind !== "deleted") spare += Math.max(0, (after?.shared ?? 0) - (before?.shared ?? 0));
+interface Guard {
+  arrivals: Map<string, Moved[]>;
+  /** Assertions outside any test that files gained: those of a deleted file may have moved there. */
+  spare: number;
+  /** The files a moved test arrived in. */
+  received: Set<string>;
+  findings: Finding[];
+}
+
+function report(guard: Guard, path: string, message: string, subject?: string): void {
+  guard.findings.push({ check: "tests", path, message, ...(subject === undefined ? {} : { subject }) });
+}
+
+function reportWeaker(guard: Guard, name: string, left: Moved, arrived: Moved): void {
+  guard.received.add(arrived.path);
+  const moved = `the test "${name}", moved from \`${left.path}\`,`;
+  if (arrived.skipped && !left.skipped) report(guard, arrived.path, `${moved} is now skipped`, name);
+  else if (arrived.assertions < left.assertions) {
+    const counts = `${left.assertions} before, ${arrived.assertions} now`;
+    report(guard, arrived.path, `${moved} has fewer assertions: ${counts}`, name);
   }
+}
 
-  const findings: Finding[] = [];
-  const report = (path: string, message: string, subject?: string) =>
-    findings.push({ check: "tests", path, message, ...(subject === undefined ? {} : { subject }) });
-  const received = new Set<string>();
-  const reportWeaker = (name: string, left: Moved, arrived: Moved) => {
-    received.add(arrived.path);
-    const moved = `the test "${name}", moved from \`${left.path}\`,`;
-    if (arrived.skipped && !left.skipped) report(arrived.path, `${moved} is now skipped`, name);
-    else if (arrived.assertions < left.assertions) {
-      const counts = `${left.assertions} before, ${arrived.assertions} now`;
-      report(arrived.path, `${moved} has fewer assertions: ${counts}`, name);
+function reportAlone(guard: Guard, path: string, markers: Iterable<string>): void {
+  for (const marker of markers) {
+    report(guard, path, `a new \`${marker}\`, which keeps other tests from running`, marker);
+  }
+}
+
+function guardDeleted(guard: Guard, { path, movedTo, before }: Compared): void {
+  // A file Hum can read and finds no test in is a helper: deleting it weakens nothing by itself.
+  if (before !== undefined && before.cases.length === 0 && before.shared === 0) return;
+  const moves = (before?.cases ?? []).map((left) => ({ left, arrived: guard.arrivals.get(left.name)?.shift() }));
+  if (moves.length === 0 || moves.some(({ arrived }) => arrived === undefined)) {
+    const moved = `the test file was moved to \`${movedTo}\`, which isn't a test file Hum reads`;
+    report(guard, path, movedTo === undefined ? "the test file was deleted" : moved);
+    return;
+  }
+  for (const { left, arrived } of moves) {
+    if (arrived) reportWeaker(guard, left.name, { path, skipped: left.skipped, assertions: left.assertions }, arrived);
+  }
+  const shared = before?.shared ?? 0;
+  if (shared <= guard.spare) guard.spare -= shared;
+  else report(guard, path, `the file's ${shared} \`${SHARED}\` went with it, and no file gained them`, SHARED);
+}
+
+function guardChanged(guard: Guard, path: string, before: Tests, after: Tests): void {
+  for (const name of lost(names(before), names(after))) {
+    const arrived = guard.arrivals.get(name)?.shift();
+    const left = {
+      path,
+      skipped: skips(before, name) > skips(after, name),
+      assertions: assertions(before, name) - assertions(after, name),
+    };
+    if (arrived) reportWeaker(guard, name, left, arrived);
+    else report(guard, path, `the test "${name}" is gone`, name);
+  }
+  for (const name of new Set(names(after).filter((kept) => names(before).includes(kept)))) {
+    const had = assertions(before, name);
+    const has = assertions(after, name);
+    if (skips(after, name) > skips(before, name)) {
+      report(guard, path, `the test "${name}" is now skipped`, name);
+    } else if (has < had) {
+      report(guard, path, `the test "${name}" has fewer assertions: ${had} before, ${has} now`, name);
     }
+  }
+  for (const skip of lost(after.skips, before.skips)) report(guard, path, `a new skip: \`${skip}\``, skip);
+  reportAlone(guard, path, lost(after.exclusive, before.exclusive));
+  if (after.shared < before.shared) {
+    report(guard, path, `fewer \`${SHARED}\`: ${before.shared} before, ${after.shared} now`, SHARED);
+  }
+}
+
+/** A new file's skipped suites cost nothing, until a test that ran elsewhere moves under one. */
+function guardReceiving(guard: Guard, { path, after }: Compared): void {
+  for (const skip of new Set(after?.skips ?? [])) report(guard, path, `a new skip: \`${skip}\``, skip);
+}
+
+export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding[] {
+  const compared = comparison.changes.flatMap((change) => comparedOf(change, comparison, isTest) ?? []);
+  const gained = ({ kind, before, after }: Compared) =>
+    kind === "deleted" ? 0 : Math.max(0, (after?.shared ?? 0) - (before?.shared ?? 0));
+  const guard: Guard = {
+    arrivals: arrivalsOf(compared),
+    spare: compared.reduce((total, file) => total + gained(file), 0),
+    received: new Set(),
+    findings: [],
   };
 
-  const reportAlone = (path: string, markers: Iterable<string>) => {
-    for (const marker of markers) report(path, `a new \`${marker}\`, which keeps other tests from running`, marker);
-  };
-
-  for (const { path, kind, movedTo, before, after } of compared) {
+  for (const file of compared) {
     // A new file has nothing of its own to lose, and its tests only count as where others may have
     // moved to. A test it marks to run alone still costs the tests of the other files.
-    if (kind === "added") {
-      reportAlone(path, new Set(after?.exclusive ?? []));
-      continue;
-    }
-    if (kind === "deleted") {
-      // A file Hum can read and finds no test in is a helper: deleting it weakens nothing by itself.
-      if (before !== undefined && before.cases.length === 0 && before.shared === 0) continue;
-      const moves = (before?.cases ?? []).map((left) => ({ left, arrived: arrivals.get(left.name)?.shift() }));
-      if (moves.length === 0 || moves.some(({ arrived }) => arrived === undefined)) {
-        const moved = `the test file was moved to \`${movedTo}\`, which isn't a test file Hum reads`;
-        report(path, movedTo === undefined ? "the test file was deleted" : moved);
-        continue;
-      }
-      for (const { left, arrived } of moves) {
-        if (arrived) reportWeaker(left.name, { path, skipped: left.skipped, assertions: left.assertions }, arrived);
-      }
-      const shared = before?.shared ?? 0;
-      if (shared > spare)
-        report(path, `the file's ${shared} \`${SHARED}\` went with it, and no file gained them`, SHARED);
-      else spare -= shared;
-      continue;
-    }
-    if (!before || !after) continue;
-    for (const name of lost(names(before), names(after))) {
-      const arrived = arrivals.get(name)?.shift();
-      const left = {
-        path,
-        skipped: skips(before, name) > skips(after, name),
-        assertions: assertions(before, name) - assertions(after, name),
-      };
-      if (arrived) reportWeaker(name, left, arrived);
-      else report(path, `the test "${name}" is gone`, name);
-    }
-    for (const name of new Set(names(after))) {
-      if (!names(before).includes(name)) continue;
-      const had = assertions(before, name);
-      const has = assertions(after, name);
-      if (skips(after, name) > skips(before, name)) {
-        report(path, `the test "${name}" is now skipped`, name);
-      } else if (has < had) {
-        report(path, `the test "${name}" has fewer assertions: ${had} before, ${has} now`, name);
-      }
-    }
-    for (const skip of lost(after.skips, before.skips)) report(path, `a new skip: \`${skip}\``, skip);
-    reportAlone(path, lost(after.exclusive, before.exclusive));
-    if (after.shared < before.shared) {
-      report(path, `fewer \`${SHARED}\`: ${before.shared} before, ${after.shared} now`, SHARED);
-    }
+    if (file.kind === "added") reportAlone(guard, file.path, new Set(file.after?.exclusive ?? []));
+    else if (file.kind === "deleted") guardDeleted(guard, file);
+    else if (file.before && file.after) guardChanged(guard, file.path, file.before, file.after);
   }
-  // A new file's skipped suites cost nothing, until a test that ran elsewhere moves under one.
-  for (const { path, kind, after } of compared) {
-    if (kind !== "added" || !received.has(path)) continue;
-    for (const skip of new Set(after?.skips ?? [])) report(path, `a new skip: \`${skip}\``, skip);
+  for (const file of compared.filter(({ kind, path }) => kind === "added" && guard.received.has(path))) {
+    guardReceiving(guard, file);
   }
-  return findings;
+  return guard.findings;
 }
