@@ -205,6 +205,47 @@ Every check passed. \`hum item push SL-1\` pushes this commit.
     expect((await r.run()).item.checks).toBeUndefined();
   });
 
+  it("records nothing when a command that passed changed the files it tested, or moved the checkout", async () => {
+    const { r, clone } = await started();
+    const head = clone.head() as string;
+    clone.commands["npm test"] = () => {
+      clone.loose.push("test/fixtures/list.json");
+      return {};
+    };
+
+    const changed = await clone.check("SL-1");
+
+    expect(changed.ok).toBe(false);
+    expect(changed.err).toBe(
+      `The check commands changed these files, so they didn't run on ${head.slice(0, 9)} as it was committed:\n  test/fixtures/list.json\nNothing is recorded. Make the command leave the checkout as it finds it, or commit what it changes, then run the checks again.\n`,
+    );
+    expect((await r.run()).item.checks).toBeUndefined();
+
+    clone.loose.length = 0;
+    clone.commands["npm test"] = () => {
+      clone.commit({ "test/fixtures/list.json": "[]\n" });
+      return {};
+    };
+    const moved = await clone.check("SL-1");
+
+    expect(moved.ok).toBe(false);
+    expect(moved.err).toContain(`A check command moved the checkout off ${head.slice(0, 9)}, so the checks didn't run`);
+    expect((await r.run()).item.checks).toBeUndefined();
+  });
+
+  it("still reports a command that failed when it changed files too", async () => {
+    const { r, clone } = await started();
+    clone.commands["npm test"] = () => {
+      clone.loose.push("test/fixtures/list.json");
+      return { passed: false, output: "1 failed\n" };
+    };
+
+    const result = await clone.check("SL-1");
+
+    expect(result.out).toContain("Tests failed (npm test). It ended with:\n  1 failed");
+    expect((await r.run()).item.checks?.results[0]).toEqual({ name: "Tests", passed: false });
+  });
+
   it("refuses an item that isn't started, and one that waits on a person", async () => {
     const r = await rig();
 

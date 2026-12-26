@@ -54,7 +54,7 @@ The comment check found:
 A comment says what the code can't, not which item, criterion or pull request it came from. Take these out, or say why one stays under "## Deviations" in the evidence, in an entry that names the file and what the comment cites.
 ```
 
-For a failing command, Hum prints the end of what it wrote, at most 60 lines. A command is given the run time the item has left, and no more: past it, Hum stops the command and every process it started.
+For a failing command, Hum prints the end of what it wrote, at most 60 lines. A command is given the run time the item has left, and no more: past it, Hum stops the command and every process it started. A command has to leave the checkout as it finds it: when the commands pass but changed files that aren't ignored, or moved the branch, Hum records nothing, because they didn't run on the commit as it would be pushed.
 
 A check that fails for the first time counts for nothing. A check that fails again on a new commit, after a failure, is a fix that didn't work: it counts as a local fix round. With none left, the item is [blocked and a person is asked](item.md#limits-and-the-budget).
 

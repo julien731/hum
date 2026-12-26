@@ -89,6 +89,28 @@ function ending(result: CommandResult): string[] {
   ];
 }
 
+/** The first files of a list, one to a line, and how many more there are. */
+function listed(paths: readonly string[]): string[] {
+  const shown = paths.slice(0, 10).map((path) => `  ${path}`);
+  return paths.length > shown.length ? [...shown, `  and ${paths.length - shown.length} more`] : shown;
+}
+
+/** Why the check commands didn't run on `head` after all, or undefined when they left the checkout alone. */
+function movedBy(open: OpenItem, head: string, changed: readonly string[]): string | undefined {
+  const placed = headOf(open);
+  const again =
+    "Nothing is recorded. Make the command leave the checkout as it finds it, or commit what it changes, then run the checks again.";
+  if (!placed.ok || placed.head !== head) {
+    return `A check command moved the checkout off ${short(head)}, so the checks didn't run on that commit.\n${again}`;
+  }
+  if (changed.length === 0) return undefined;
+  return [
+    `The check commands changed these files, so they didn't run on ${short(head)} as it was committed:`,
+    ...changed,
+    again,
+  ].join("\n");
+}
+
 /** Whether the file a command was given is this one of the project's. */
 export function isFile(root: string, given: GivenEvidence | undefined, path: string): boolean {
   if (given === undefined || given.file === "-") return false;
@@ -115,15 +137,13 @@ export async function checkItem(project: Project, env: RunEnv, id: string, given
   const placed = headOf(open);
   if (!placed.ok) return refused(placed.message);
   const { head } = placed;
-  const loose = workspace.uncommitted().filter((path) => !isFile(project.root, given, path));
-  if (loose.length > 0) {
-    const listed = loose.slice(0, 10).map((path) => `  ${path}`);
-    const more = loose.length > listed.length ? [`  and ${loose.length - listed.length} more`] : [];
+  const loose = () => listed(workspace.uncommitted().filter((path) => !isFile(project.root, given, path)));
+  const dirty = loose();
+  if (dirty.length > 0) {
     return refused(
       [
         "These files have changes that aren't committed:",
-        ...listed,
-        ...more,
+        ...dirty,
         "Commit them first, or remove them: the checks run on what a push would send. The evidence file is left out when it is passed with --evidence.",
       ].join("\n"),
     );
@@ -146,6 +166,12 @@ export async function checkItem(project: Project, env: RunEnv, id: string, given
     failures.push("", `${command.name} failed (${command.run})${why}. It ended with:`, ...ending(result));
   }
   if (settings.commands.length === 0) marks.push("  No check command is set under `checks` in hum/config.yaml.");
+  // A command that passed after it changed the files it tests, or moved the checkout, says nothing
+  // of the commit: a pass is only recorded for a checkout the commands left as they found it.
+  if (failures.length === 0) {
+    const moved = movedBy(open, head, loose());
+    if (moved !== undefined) return refused(moved);
+  }
   for (const check of runOwnChecks(compared.comparison, ownSettings(open), deviations)) {
     const passed = check.findings.length === 0;
     const explained = check.explained === 0 ? "" : ` (${check.explained} explained in the evidence)`;
