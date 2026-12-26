@@ -11,7 +11,7 @@ import { validatePath } from "../../src/formats/project.js";
 import { SpecFrontmatterSchema } from "../../src/formats/spec.js";
 import { FEATURE_NAME } from "../../src/model/documents.js";
 import { repoRoot } from "../helpers.js";
-import { namespaced, openSandbox, planTrials, readSandbox, trialFiles } from "./trial.mjs";
+import { namespaced, openSandbox, planTrials, readSandbox, trialFiles, wrongInRuns } from "./trial.mjs";
 
 const temps: string[] = [];
 afterEach(() => {
@@ -106,6 +106,41 @@ describe("the trials of a run", () => {
 
   it("has no handover with one tool", () => {
     expect(planTrials(["codex"])).toMatchObject({ builds: [{ tool: "codex" }], handover: undefined });
+  });
+});
+
+describe("what CI says of a build's last commit", () => {
+  const run = (name: string, status: string, conclusion: string | null = null) => ({ name, status, conclusion });
+
+  it("is nothing wrong when every run ended and passed, was skipped or stayed neutral, or when there is none", () => {
+    expect(wrongInRuns([])).toBeUndefined();
+    expect(
+      wrongInRuns([
+        run("test", "completed", "success"),
+        run("deploy", "completed", "skipped"),
+        run("lint", "completed", "neutral"),
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("is unfinished while a run is queued or going, whatever the others answered", () => {
+    expect(wrongInRuns([run("test", "in_progress"), run("lint", "completed", "success"), run("build", "queued")])).toBe(
+      "CI hasn't finished on the last commit: test, build",
+    );
+    expect(wrongInRuns([run("test", "queued"), run("lint", "completed", "failure")])).toBe(
+      "CI hasn't finished on the last commit: test",
+    );
+  });
+
+  it("fails for a run that ended any other way than passing", () => {
+    expect(
+      wrongInRuns([
+        run("test", "completed", "failure"),
+        run("lint", "completed", "success"),
+        run("build", "completed", "cancelled"),
+        run("scan", "completed", "action_required"),
+      ]),
+    ).toBe("CI fails on the last commit: test, build, scan");
   });
 });
 

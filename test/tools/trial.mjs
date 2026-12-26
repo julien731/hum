@@ -35,6 +35,9 @@ const SANDBOX_README = [
 ].join("\n");
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const CI_PASSED = ["success", "neutral", "skipped"];
+const CI_WAIT_MS = 5 * 60_000;
+const CI_POLL_MS = 10_000;
 
 /**
  * The sandbox `.env` asks for, or undefined when it asks for none. Only the file in this checkout
@@ -81,6 +84,18 @@ export function namespaced(files, { key, feature, repository }) {
       .replace(new RegExp(`(?<![\\w-])${KEY}(?![\\w])`, "g"), key);
   }
   return renamed;
+}
+
+/**
+ * What CI's runs on a commit say is wrong, or undefined. A run that hasn't ended hasn't passed, so a
+ * build isn't taken for one with passing checks while one is still going.
+ */
+export function wrongInRuns(runs) {
+  const named = (some) => some.map((one) => one.name).join(", ");
+  const going = runs.filter((one) => one.status !== "completed");
+  if (going.length > 0) return `CI hasn't finished on the last commit: ${named(going)}`;
+  const failing = runs.filter((one) => !CI_PASSED.includes(one.conclusion));
+  return failing.length > 0 ? `CI fails on the last commit: ${named(failing)}` : undefined;
 }
 
 /** A run's ID and the projects it will build: one for each tool, and one that changes hands. */
@@ -234,10 +249,15 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
     return unnamed === undefined ? undefined : `the evidence doesn't say ${TOOL_NAMES[unnamed]} built it`;
   }
 
-  async function failingCi(pull) {
-    const { check_runs: runs } = await api("GET", `/commits/${pull.head.sha}/check-runs?per_page=100`);
-    const failing = runs.filter((one) => ["failure", "timed_out", "cancelled"].includes(one.conclusion));
-    return failing.length > 0 ? `CI fails on the last commit: ${failing.map((one) => one.name).join(", ")}` : undefined;
+  /** What is wrong with CI on a build's last commit, or undefined. Runs still going are waited for. */
+  async function wrongInCi(pull) {
+    let runs = [];
+    for (let waited = 0; ; waited += CI_POLL_MS) {
+      ({ check_runs: runs } = await api("GET", `/commits/${pull.head.sha}/check-runs?per_page=100`));
+      if (runs.every((one) => one.status === "completed") || waited >= CI_WAIT_MS) break;
+      await wait(CI_POLL_MS);
+    }
+    return wrongInRuns(runs);
   }
 
   /** What is wrong with the code a build pushed: the item's file is there, and the project's tests pass. */
@@ -334,7 +354,7 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
       const pulls = await pullsOf(trial, "open");
       if (pulls.length !== 1) return `${trial.item} has ${pulls.length} open pull requests, not one`;
       const [pull] = pulls;
-      return wrongInEvidence(trial, pull, builders) ?? (await failingCi(pull)) ?? wrongOnBranch(trial, pull);
+      return wrongInEvidence(trial, pull, builders) ?? (await wrongInCi(pull)) ?? wrongOnBranch(trial, pull);
     },
 
     /** Takes the run out of the sandbox. Returns what it couldn't remove. */

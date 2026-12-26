@@ -163,7 +163,7 @@ Build first (`npm run build`), then:
 Whether a tool can build an item with the `build` skill is only known by letting it build one. When `.env` names a sandbox repository ([below](#testing-against-the-real-github)), `npm run test:tools` goes on with a trial:
 
 1. It puts a copy of the made-up project in `test/fixtures/trial-project/` on the sandbox's default branch for each installed tool, under `trials/<run>/`, through a pull request it merges itself, and syncs each copy. Every copy has its own spec key and feature name, so runs never share an item, a branch or an issue. A sandbox with no commit yet first gets a README on its default branch, since a pull request needs a branch to merge into.
-2. Each tool builds its copy's item with the `build` skill, in a fresh clone. The trial then looks for itself: one open draft pull request, whose description is the evidence for the last commit with every check passed, and the project's tests passing on that commit.
+2. Each tool builds its copy's item with the `build` skill, in a fresh clone. The trial then looks for itself: one open draft pull request, whose description is the evidence for the last commit with every check passed, CI's runs on that commit finished with none failing, which it waits for up to five minutes, and the project's tests passing on that commit.
 3. One more copy changes hands. The first tool's session is ended as soon as its pull request exists, the last tool carries on in another clone, and the evidence must name both.
 4. It closes its pull requests and issues, deletes its branches and takes its folder off the default branch. `--keep` leaves them for you to look at.
 

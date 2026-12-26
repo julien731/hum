@@ -20,6 +20,10 @@ export function openSandbox(options: {
   script: string;
   temp(name: string): string;
 }): { env: Record<string, string | undefined>; scrub(text: string): string };
+export function wrongInRuns(
+  runs: readonly { name: string; status: string; conclusion: string | null }[],
+): string | undefined;
+
 export function planTrials(tools: string[]): {
   run: string;
   builds: (Trial & { tool: string })[];
