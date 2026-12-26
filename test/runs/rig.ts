@@ -149,17 +149,19 @@ export async function rig(options: RigOptions = {}) {
       pushRefuses: undefined,
       stdin: undefined,
     };
+    // A branch another clone pushed arrives as it was pushed. A new one starts where the checkout is.
+    const arrive = (name: string) => {
+      if (!local.has(name)) local.set(name, { ...(pushed.get(name) ?? tip()) });
+      if (!pushed.has(name)) pushed.set(name, { ...(local.get(name) as Tip) });
+    };
     const workspace: Workspace = {
       branch: () => branch,
       cacheDir: () => cache,
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
       switchTo(name) {
         if (branch === name) return "already";
         if (gitRefuses !== undefined) throw new Error(gitRefuses);
         const known = local.has(name) || pushed.has(name);
-        // A branch another clone pushed arrives as it was pushed. A new one starts where the checkout is.
-        if (!local.has(name)) local.set(name, { ...(pushed.get(name) ?? tip()) });
-        if (!pushed.has(name)) pushed.set(name, { ...(local.get(name) as Tip) });
+        arrive(name);
         branch = name;
         branchHolds?.(cwd);
         return known ? "switched" : "created";
