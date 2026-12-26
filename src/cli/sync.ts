@@ -1,16 +1,13 @@
 // Syncing a plan opens, changes and closes work, so the copies on disk of the plan and of its spec must
 // both be the approved ones: see `approvalOfCopy`.
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { currentPullRequest, readItemPullRequests } from "../code-host/items.js";
 import { type SyncAction, type SyncResult, syncPlan } from "../control-room/sync.js";
 import { type Diagnostic, formatDiagnostic } from "../formats/diagnostics.js";
-import { parsePlan } from "../formats/plan.js";
 import { validatePath } from "../formats/project.js";
-import { parseSpec } from "../formats/spec.js";
-import type { DocumentStatus, Plan, Spec } from "../model/documents.js";
-import { approvalCheck, planFiles } from "../project/plans.js";
+import { approvalCheck, type PlanOnDisk, planFiles, readPlan } from "../project/plans.js";
 import { localProjectEnv, openProject, type Project, type ProjectEnv, readSettings } from "../project/project.js";
 import { trustPolicy } from "../trust/trust.js";
 import type { Command, Io } from "./io.js";
@@ -92,34 +89,6 @@ function problemsOnDisk(root: string, files: readonly string[]): Diagnostic[] {
   ];
 }
 
-interface PlanOnDisk {
-  /** The plan's file, from the project's root. */
-  shown: string;
-  feature: string;
-  spec: Spec;
-  plan: Plan;
-  /** The spec and the plan, as the approval check takes them. */
-  documents: Array<{ file: string; text: string; status: DocumentStatus | undefined }>;
-}
-
-/** Reads a plan that passed validation, with its spec. */
-function readPlan(root: string, file: string): PlanOnDisk {
-  const folder = dirname(file);
-  const feature = basename(folder);
-  const specFile = join(folder, "spec.md");
-  const shown = relative(root, file);
-  const specText = readFileSync(specFile, "utf8");
-  const planText = readFileSync(file, "utf8");
-  const spec = parseSpec(specText, relative(root, specFile), feature).value;
-  const plan = parsePlan(planText, shown, feature).value;
-  if (!spec || !plan) throw new Error(`${shown} passed validation but couldn't be read.`);
-  const documents = [
-    { file: specFile, text: specText, status: spec.status },
-    { file, text: planText, status: plan.status },
-  ];
-  return { shown, feature, spec, plan, documents };
-}
-
 async function acceptedItems({ codeHost, room, config }: Project): Promise<Set<string>> {
   const pulls = await readItemPullRequests(codeHost, trustPolicy(room, config.trustedPeople));
   return new Set(
@@ -139,9 +108,9 @@ async function syncApproved(project: Project, plans: readonly PlanOnDisk[], dryR
   const refusal = approvalCheck(project);
   const accepted = await acceptedItems(project);
   const outcome: Outcome = { synced: 0, totals: new Map(), unapproved: [] };
-  for (const { feature, spec, plan, documents } of plans) {
-    let refused: string | undefined;
-    for (const document of documents) refused ??= await refusal(document);
+  for (const read of plans) {
+    const { feature, spec, plan } = read;
+    const refused = await refusal(read);
     if (refused !== undefined) {
       outcome.unapproved.push({ feature, refused });
       continue;
@@ -174,7 +143,7 @@ async function syncFromDisk(env: ProjectEnv, plans: readonly PlanOnDisk[], optio
   const drafts = plans.filter(({ plan }) => plan.status !== "approved");
   const [draft] = drafts;
   if (named && draft) {
-    io.err(`${draft.shown} is a draft. Hum syncs a plan once it's approved: merge it with \`status: approved\`.\n`);
+    io.err(`${draft.file} is a draft. Hum syncs a plan once it's approved: merge it with \`status: approved\`.\n`);
     return 1;
   }
 

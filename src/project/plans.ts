@@ -35,14 +35,43 @@ export function planFiles(root: string): string[] {
     .sort();
 }
 
-/** Tells why a document on disk isn't the approved one, or resolves to undefined when it is. */
+/** A plan as read from disk with its spec, approved or not. */
+export interface PlanOnDisk {
+  feature: string;
+  /** The plan's file, from the project's root. */
+  file: string;
+  spec: Spec;
+  plan: Plan;
+  specText: string;
+  planText: string;
+}
+
+/** Reads a plan that passed validation, with its spec. */
+export function readPlan(root: string, path: string): PlanOnDisk {
+  const folder = dirname(path);
+  const feature = basename(folder);
+  const file = relative(root, path);
+  const specText = readFileSync(join(folder, "spec.md"), "utf8");
+  const planText = readFileSync(path, "utf8");
+  const spec = parseSpec(specText, join(dirname(file), "spec.md"), feature).value;
+  const plan = parsePlan(planText, file, feature).value;
+  if (!spec || !plan) throw new Error(`${file} passed validation but couldn't be read.`);
+  return { feature, file, spec, plan, specText, planText };
+}
+
+/**
+ * Tells why a plan on disk doesn't count, or resolves to undefined when its spec and itself are the
+ * approved ones. The plan isn't looked up when its spec is refused.
+ */
 export function approvalCheck(project: Project) {
   const { isTrusted } = trustPolicy(project.room, project.config.trustedPeople);
-  return async (document: { file: string; text: string; status: DocumentStatus | undefined }) => {
-    const file = relative(project.root, document.file);
-    const approval = await approvalOfCopy(document, await project.published(file), isTrusted);
+  const refusal = async (file: string, copy: { text: string; status: DocumentStatus | undefined }) => {
+    const approval = await approvalOfCopy(copy, await project.published(file), isTrusted);
     return approval.approved ? undefined : `${file} isn't approved: ${approval.reason}`;
   };
+  return async ({ file, spec, plan, specText, planText }: PlanOnDisk) =>
+    (await refusal(join(dirname(file), "spec.md"), { text: specText, status: spec.status })) ??
+    (await refusal(file, { text: planText, status: plan.status }));
 }
 
 export async function readApprovedPlans(
@@ -52,26 +81,14 @@ export async function readApprovedPlans(
   const refusal = approvalCheck(project);
   const approved: ApprovedPlan[] = [];
   const leftOut: LeftOutPlan[] = [];
-  for (const file of planFiles(root)) {
-    const folder = dirname(file);
-    const feature = basename(folder);
-    const specFile = join(folder, "spec.md");
-    if (validatePath(relative(root, file), root).diagnostics.length > 0) {
-      leftOut.push({ feature, reason: "it has errors: run `hum validate`" });
+  for (const path of planFiles(root)) {
+    if (validatePath(relative(root, path), root).diagnostics.length > 0) {
+      leftOut.push({ feature: basename(dirname(path)), reason: "it has errors: run `hum validate`" });
       continue;
     }
-    const specText = readFileSync(specFile, "utf8");
-    const planText = readFileSync(file, "utf8");
-    const spec = parseSpec(specText, relative(root, specFile), feature).value;
-    const plan = parsePlan(planText, relative(root, file), feature).value;
-    if (!spec || !plan) throw new Error(`${relative(root, file)} passed validation but couldn't be read.`);
-    if (plan.status !== "approved") {
-      leftOut.push({ feature, reason: "the plan is a draft" });
-      continue;
-    }
-    const refused =
-      (await refusal({ file: specFile, text: specText, status: spec.status })) ??
-      (await refusal({ file, text: planText, status: plan.status }));
+    const read = readPlan(root, path);
+    const { feature, spec, plan, planText } = read;
+    const refused = plan.status === "approved" ? await refusal(read) : "the plan is a draft";
     if (refused !== undefined) leftOut.push({ feature, reason: refused });
     else approved.push({ feature, spec, plan, planText });
   }
