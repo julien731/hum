@@ -164,7 +164,7 @@ describe("the guard on tests", () => {
     const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
     const under = `describe.skip("a list", () => {\n${one}});\n`;
 
-    expect(found({ "a.test.ts": one }, { "b.test.ts": under })).toEqual(["b.test.ts: a new skip: `describe.skip(`"]);
+    expect(found({ "a.test.ts": one }, { "b.test.ts": under })).toEqual(["b.test.ts: a new skip: `describe.skip`"]);
     expect(found({}, { "b.test.ts": under })).toEqual([]);
   });
 
@@ -197,13 +197,13 @@ describe("the guard on tests", () => {
     const two = 'it("removes", () => {\n  expect(2).toBe(2);\n});\n';
     const changed = (after: string) => found({ "a.test.ts": one + two }, { "a.test.ts": after });
 
-    expect(changed(one.replace("it(", "it.only(") + two)).toEqual([alone("a.test.ts", "it.only(")]);
+    expect(changed(one.replace("it(", "it.only(") + two)).toEqual([alone("a.test.ts", "it.only")]);
     expect(changed(`describe.only("a list", () => {\n${one}});\n${two}`)).toEqual([
-      alone("a.test.ts", "describe.only("),
+      alone("a.test.ts", "describe.only"),
     ]);
-    expect(changed(one.replace("it(", "fit(") + two)).toEqual([alone("a.test.ts", "fit(")]);
+    expect(changed(one.replace("it(", "fit(") + two)).toEqual([alone("a.test.ts", "fit")]);
     expect(changed(`${one}it.only.each([1, 2])("removes", (n) => {\n  expect(n).toBe(n);\n});\n`)).toEqual([
-      alone("a.test.ts", "it.only.each("),
+      alone("a.test.ts", "it.only.each"),
     ]);
     expect(changed(one.replace("it(", "it.skipIf(true)(") + two)).toEqual([
       'a.test.ts: the test "adds" is now skipped',
@@ -219,19 +219,19 @@ describe("the guard on tests", () => {
     const added = (text: string) => found({ "a.test.ts": one }, { "a.test.ts": one, "b.test.ts": text });
 
     expect(added(two)).toEqual([]);
-    expect(added(two.replace("it(", "it.only("))).toEqual([alone("b.test.ts", "it.only(")]);
-    expect(added(`describe.only("a list", () => {\n${two}});\n`)).toEqual([alone("b.test.ts", "describe.only(")]);
-    expect(added(`fdescribe("a list", () => {\n${two}});\n`)).toEqual([alone("b.test.ts", "fdescribe(")]);
+    expect(added(two.replace("it(", "it.only("))).toEqual([alone("b.test.ts", "it.only")]);
+    expect(added(`describe.only("a list", () => {\n${two}});\n`)).toEqual([alone("b.test.ts", "describe.only")]);
+    expect(added(`fdescribe("a list", () => {\n${two}});\n`)).toEqual([alone("b.test.ts", "fdescribe")]);
     // Once per file and marker, and with what a test moved under a skipped suite reports.
     expect(added(two.replace("it(", "it.only(") + one.replace("it(", "it.only("))).toEqual([
-      alone("b.test.ts", "it.only("),
+      alone("b.test.ts", "it.only"),
     ]);
     expect(
       found(
         { "a.test.ts": one },
         { "b.test.ts": `describe.skip("a list", () => {\n${one}});\nit.only("x", () => {});\n` },
       ),
-    ).toEqual([alone("b.test.ts", "it.only("), "b.test.ts: a new skip: `describe.skip(`"]);
+    ).toEqual([alone("b.test.ts", "it.only"), "b.test.ts: a new skip: `describe.skip`"]);
   });
 
   it("reads a focused example or group in Ruby as one that runs alone", () => {
@@ -302,11 +302,66 @@ describe("the guard on tests", () => {
     const hollow = before.replace("  expect(a).toEqual(b);\n", "");
 
     expect(found({ "a.test.ts": before }, { "a.test.ts": skipped })).toEqual([
-      "a.test.ts: a new skip: `describe.skip(`",
+      "a.test.ts: a new skip: `describe.skip`",
     ]);
     expect(found({ "a.test.ts": before }, { "a.test.ts": hollow })).toEqual([
-      "a.test.ts: fewer assertions outside its tests: 1 before, 0 now",
+      "a.test.ts: fewer `assertions outside its tests`: 1 before, 0 now",
     ]);
+  });
+
+  it("takes an entry of the evidence for what it names, and for nothing else in the file", () => {
+    const path = "src/list.test.ts";
+    const one = 'it("adds", () => {\n  expect(1).toBe(1);\n});\n';
+    const two = 'it("adds two", () => {\n  expect(2).toBe(2);\n});\n';
+    const three = 'it("sorts by aisle", () => {\n  expect(3).toBe(3);\n});\n';
+    const suite = (text: string, call = "describe") => `${call}("a list", () => {\n${text}});\n`;
+    const left = (after: string, deviations: string) =>
+      unexplained({ [path]: suite(one + two + three) }, { [path]: after }, deviations);
+    const gone = `- \`${path}\`: the test "sorts by aisle" is gone, with the sorting it covered.`;
+    const skips = `${path}: a new skip: \`describe.skip\``;
+
+    // One entry for a removed test says nothing of the suite skipped around the others, or of `.only`.
+    const worse = suite(one.replace("it(", "it.only(") + two, "describe.skip");
+    expect(left(worse, gone)).toEqual([skips, alone(path, "it.only")]);
+    expect(left(worse, `${gone}\n- \`${path}\`: \`describe.skip\` until the importer lands.`)).toEqual([
+      alone(path, "it.only"),
+    ]);
+    expect(
+      left(worse, `${gone}\n- \`${path}\`: \`describe.skip\` and \`it.only\` while the importer is rebuilt.`),
+    ).toEqual([]);
+    // Nor does an entry written for the comment check.
+    expect(
+      left(suite(one + two + three, "describe.skip"), `- \`${path}\` cites AC-2: the header is generated.`),
+    ).toEqual([skips]);
+
+    // A name that starts another's is not that other test.
+    expect(left(suite(two + three), `- \`${path}\`: the test "adds two" is gone.`)).toEqual([
+      `${path}: the test "adds" is gone`,
+    ]);
+    expect(left(suite(two + three), `- \`${path}\`: the test adds is gone.`)).toHaveLength(1);
+    expect(left(suite(two + three), `- \`${path}\`: the test \`adds\` is gone.`)).toEqual([]);
+    expect(left(suite(two + three), `- \`${path}\`: 'adds' is gone.`)).toEqual([]);
+
+    // A longer path is another file, and an entry may be wrapped.
+    expect(left(suite(one + two), gone.replace(path, `packages/web/${path}`))).toHaveLength(1);
+    expect(left(suite(one + two), gone.replace(path, `${path}x`))).toHaveLength(1);
+    expect(left(suite(one + two), `- In ${path}. The test "sorts by\n  aisle" is gone.`)).toEqual([]);
+  });
+
+  it("takes an entry that names the file and repeats the words for assertions lost outside any test", () => {
+    const before = 'function same(a, b) {\n  expect(a).toEqual(b);\n}\nit("adds", () => same(1, 1));\n';
+    const after = { "a.test.ts": before.replace("  expect(a).toEqual(b);\n", "") };
+
+    expect(
+      unexplained({ "a.test.ts": before }, after, '- `a.test.ts`: "adds" is checked by the server now.'),
+    ).toHaveLength(1);
+    expect(
+      unexplained(
+        { "a.test.ts": before },
+        after,
+        "- `a.test.ts` has fewer `assertions outside its tests`: the helper moved.",
+      ),
+    ).toEqual([]);
   });
 
   it.each([
@@ -315,7 +370,7 @@ describe("the guard on tests", () => {
       "lists/list_test.go",
       'package lists\n\nfunc TestAdd(t *testing.T) {\n\tif add(1, 2) != 3 {\n\t\tt.Errorf("got %d", add(1, 2))\n\t}\n}\n',
       (text: string) => text.replace("\tif add", '\tt.Skip("flaky")\n\tif add'),
-      ["lists/list_test.go: a new skip: `t.Skip(`"],
+      ["lists/list_test.go: a new skip: `t.Skip`"],
     ],
     [
       "Ruby",

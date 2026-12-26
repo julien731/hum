@@ -56,7 +56,7 @@ export function describeOwnCheck(check: OwnCheck): string[] {
     `${check.name} found:`,
     ...check.findings.map((finding) => `  ${describeFinding(finding)}`),
     `${fix} under "## Deviations" in the evidence, in an entry that names the file and ${
-      check.name === GUARD_ON_TESTS ? "the test" : "what the comment cites"
+      check.name === GUARD_ON_TESTS ? "repeats what its line here has in quotes or backticks" : "what the comment cites"
     }.`,
   ];
 }

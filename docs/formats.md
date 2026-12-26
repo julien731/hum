@@ -221,7 +221,7 @@ metadata:
 
 `SL/BR-2` passes. Text outside comments, lines the branch didn't add, and files of a kind Hum doesn't know are left alone. Comments are recognised by the file's extension.
 
-Either check lets a finding stand when the item's evidence explains it: an entry under [Deviations](#evidence) that names the file and, when there is one, the test or what the comment cites. The final review rules on the reason.
+Either check lets a finding stand when the item's evidence explains it: an entry under [Deviations](#evidence) that names the file and what was found there. For the guard on tests, the entry repeats what the finding has in quotes or backticks, in quotes or backticks: the test's name, or a skip as it is written. For the comment check, it names what the comment cites. An entry speaks only for what it names, so one about a test doesn't explain another test of the same file, and a deleted test file only needs its path. The final review rules on the reason.
 
 #### Path patterns
 

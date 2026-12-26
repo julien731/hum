@@ -160,7 +160,13 @@ function readTests(text: string, path: string): Tests | undefined {
   }
   const declared = [...spans.entries()].sort(([a], [b]) => a - b).map(([start, span]) => ({ start, ...span }));
   const tests: Tests = { cases: declared.map((each) => each.found), shared: 0, skips: [], exclusive: [] };
-  const label = (match: RegExpMatchArray) => match[0].trim().replace(/\s+/g, " ");
+  // As it is written, without the bracket that opens its arguments.
+  const label = (match: RegExpExecArray) =>
+    code
+      .slice(match.index, match.index + match[0].length)
+      .trim()
+      .replace(/\s+/g, " ")
+      .replace(/\s*[(`]$/, "");
 
   for (const match of language.skipAbove ? bare.matchAll(language.skipAbove) : []) {
     const target = declared.find((each) => each.end > match.index);
@@ -207,6 +213,8 @@ interface Compared {
   before: Tests | undefined;
   after: Tests | undefined;
 }
+
+const SHARED = "assertions outside its tests";
 
 export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding[] {
   const compared: Compared[] = [];
@@ -263,7 +271,7 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
   };
 
   const reportAlone = (path: string, markers: Iterable<string>) => {
-    for (const marker of markers) report(path, `a new \`${marker}\`, which keeps other tests from running`);
+    for (const marker of markers) report(path, `a new \`${marker}\`, which keeps other tests from running`, marker);
   };
 
   for (const { path, kind, movedTo, before, after } of compared) {
@@ -308,16 +316,16 @@ export function guardTests(comparison: Comparison, isTest: PathMatcher): Finding
         report(path, `the test "${name}" has fewer assertions: ${had} before, ${has} now`, name);
       }
     }
-    for (const skip of lost(after.skips, before.skips)) report(path, `a new skip: \`${skip}\``);
+    for (const skip of lost(after.skips, before.skips)) report(path, `a new skip: \`${skip}\``, skip);
     reportAlone(path, lost(after.exclusive, before.exclusive));
     if (after.shared < before.shared) {
-      report(path, `fewer assertions outside its tests: ${before.shared} before, ${after.shared} now`);
+      report(path, `fewer \`${SHARED}\`: ${before.shared} before, ${after.shared} now`, SHARED);
     }
   }
   // A new file's skipped suites cost nothing, until a test that ran elsewhere moves under one.
   for (const { path, kind, after } of compared) {
     if (kind !== "added" || !received.has(path)) continue;
-    for (const skip of new Set(after?.skips ?? [])) report(path, `a new skip: \`${skip}\``);
+    for (const skip of new Set(after?.skips ?? [])) report(path, `a new skip: \`${skip}\``, skip);
   }
   return findings;
 }

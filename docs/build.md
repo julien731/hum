@@ -62,7 +62,7 @@ A check that fails for the first time counts for nothing. A check that fails aga
 
 A test that is deleted, skipped or left with fewer assertions can make a failing build pass. The guard compares the branch's test files with the default branch and fails for each of these. A test may move to another file, as long as it arrives as it left: one that is skipped or has fewer assertions where it arrives is reported there. See [which files are tests, and what it reads](formats.md#checks).
 
-When the change is right, because the behaviour the test covered is gone, the evidence says so under Deviations, in an entry that names the file and the test:
+When the change is right, because the behaviour the test covered is gone, the evidence says so under Deviations, in an entry that names the file and gives the test in quotes:
 
 ```markdown
 ## Deviations
@@ -71,7 +71,7 @@ When the change is right, because the behaviour the test covered is gone, the ev
   the plan was approved, and the code it tested with it.
 ```
 
-The check then passes, and says how many findings the evidence explains. Hum doesn't judge the reason: the final review does.
+An entry speaks only for what it names: a second test, or a suite skipped in the same file, needs its own words, as the check prints them. The check then passes, and says how many findings the evidence explains. Hum doesn't judge the reason: the final review does.
 
 ### The comment check
 

@@ -236,7 +236,7 @@ Every check passed. \`hum item push SL-1\` pushes this commit.
 
 The guard on tests found:
   ${TEST}: the test "keeps units apart" has fewer assertions: 1 before, 0 now
-A test that guards behaviour stays, and stays as strict. Put back what was lost, or say why it goes under "## Deviations" in the evidence, in an entry that names the file and the test.
+A test that guards behaviour stays, and stays as strict. Put back what was lost, or say why it goes under "## Deviations" in the evidence, in an entry that names the file and repeats what its line here has in quotes or backticks.
 
 The comment check found:
   src/lists/add.ts:1: a comment cites the work item SL-1
