@@ -330,6 +330,20 @@ Dry run of 1 plan against example-org/recipe-box on GitHub: 4 to create. Nothing
       expect(github.writes).toBe(0);
     });
 
+    it("names the spec when the plan was changed too, and doesn't ask GitHub about the plan", async () => {
+      const cwd = project();
+      const { github, sync } = setup(cwd);
+      for (const file of [spec, plan]) rewrite(cwd, file, (text) => `${text}\nOne more line.\n`);
+
+      expect(await sync(plan)).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: `${spec} isn't approved: it differs from the version on main. ${rule}\n`,
+      });
+      // The settings, then the spec.
+      expect(github.calls.filter((call) => call === "olive publishedFile")).toHaveLength(2);
+    });
+
     it("refuses a plan pushed to the default branch without a pull request", async () => {
       const { github, sync } = setup();
       merge(github, fixture, [plan], { author: "olive" });
@@ -436,6 +450,44 @@ Dry run of 1 plan against example-org/recipe-box on GitHub: 4 to create. Nothing
     expect(result.stdout).toContain("\nFix this problem first. Nothing was synced.\n");
     expect(opened).toEqual([]);
     expect(github.writes).toBe(0);
+  });
+
+  it("syncs no plan at all when one of them has problems", async () => {
+    const cwd = project();
+    cpSync(join(cwd, "hum/specs/shopping-list"), join(cwd, "hum/specs/week-menu"), { recursive: true });
+    rewrite(cwd, "hum/specs/week-menu/spec.md", (text) => text.replace("key: SL", "key: WM"));
+    rewrite(cwd, "hum/specs/week-menu/plan.md", (text) =>
+      text.replaceAll("SL-", "WM-").replace("item: WM-1", "item: WM-9"),
+    );
+    const { opened, sync } = setup(cwd);
+
+    const result = await sync();
+
+    expect(result).toMatchObject({ code: 1, stderr: "" });
+    expect(result.stdout).toMatch(/^hum\/specs\/week-menu\/plan\.md:\d+: .*WM-9/);
+    expect(opened).toEqual([]);
+  });
+
+  it("reads every plan before it opens the project", async () => {
+    const cwd = project();
+    const github = new FakeGitHub({
+      repository: "example-org/recipe-box",
+      ownerKind: "organization",
+      people: { olive: "admin" },
+    });
+    merge(github, cwd);
+    const { env } = machine(cwd, github);
+    const command = makeSyncCommand({
+      ...env,
+      github: (repository) => {
+        rewrite(cwd, "hum/specs/shopping-list/plan.md", () => "Changed while the project opens.\n");
+        return env.github(repository);
+      },
+    });
+    const io = bufferIo();
+
+    expect(await command.run(["--dry-run"], io)).toBe(0);
+    expect(io.stdout).toContain("shopping-list: 4 changes to make");
   });
 
   it("lists the problems of the settings before those of the plans", async () => {
