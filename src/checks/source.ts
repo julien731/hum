@@ -95,6 +95,8 @@ export interface ScannedLine {
   bare: string;
   /** The comments on the line, with what opens and closes them. Empty when it has none. */
   comment: string;
+  /** The line starts inside a string that an earlier line opened. */
+  held: boolean;
 }
 
 /** After one of these, a slash opens a regular expression. After anything else, it divides. */
@@ -125,7 +127,7 @@ type State =
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: scores above the limit of 15
 export function scan(text: string, syntax: Syntax): ScannedLine[] {
   const source = text.replace(/\r\n?/g, "\n");
-  let current: ScannedLine = { code: "", bare: "", comment: "" };
+  let current: ScannedLine = { code: "", bare: "", comment: "", held: false };
   const lines = [current];
   let state: State = { in: "code" };
   const write = (code: string, held = false) => {
@@ -137,7 +139,7 @@ export function scan(text: string, syntax: Syntax): ScannedLine[] {
     const char = source[at] ?? "";
     if (char === "\n") {
       if (state.in === "line-comment" || (state.in === "string" && !state.multiline)) state = { in: "code" };
-      current = { code: "", bare: "", comment: "" };
+      current = { code: "", bare: "", comment: "", held: state.in === "string" };
       lines.push(current);
       at++;
       continue;

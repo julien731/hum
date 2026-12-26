@@ -416,11 +416,33 @@ describe("the guard on tests", () => {
     const python = (condition: string) =>
       apart.replace("def test_adds", `@pytest.mark.skipif(${condition}, reason="slow")\ndef test_adds`);
     expect(found({ [APART]: python('sys.platform == "win32"') }, { [APART]: python("True") })).toEqual([
-      `${APART}: the test "test_adds_quantities_with_the_same_unit" is skipped another way: \`@pytest.mark.skipif(sys.platform == " ", reason=" ")\` before, \`@pytest.mark.skipif(True, reason=" ")\` now`,
+      `${APART}: the test "test_adds_quantities_with_the_same_unit" is skipped another way: \`@pytest.mark.skipif(sys.platform == "win32", reason="slow")\` before, \`@pytest.mark.skipif(True, reason="slow")\` now`,
     ]);
+    const wrapped = (condition: string) =>
+      apart.replace("def test_adds", `@pytest.mark.skipif(\n    ${condition},\n    reason="slow",\n)\ndef test_adds`);
+    expect(found({ [APART]: wrapped("False") }, { [APART]: wrapped("True") })).toHaveLength(1);
     expect(
-      found({ [APART]: python("True") }, { [APART]: python("True").replace('reason="slow"', 'reason="too slow"') }),
-    ).toEqual([]);
+      found({ [APART]: python('os.environ.get("CI") == "0"') }, { [APART]: python('os.environ.get("CI") == "1"') }),
+    ).toHaveLength(1);
+    expect(found({ [APART]: python("True") }, { [APART]: python("True").replace("2 kg", "2000 g") })).toEqual([]);
+  });
+
+  it("reads the body of a Python test whose signature or whose text closes at the test's own indent", () => {
+    const test = (signature: string, body: string) => `def test_adds${signature}:\n${body}`;
+    const two = "    assert add(1, 2) == 3\n    assert add(2, 2) == 4\n";
+    const wrapped = "(\n    client, database_session\n)";
+    const text = '    sample = """\nfirst\n"""\n';
+    const path = "tests/test_add.py";
+    const changed = (before: string, after: string) => found({ [path]: before }, { [path]: after });
+
+    expect(changed(test("(client)", two), test(wrapped, two))).toEqual([]);
+    expect(changed(test(wrapped, two), test(wrapped, two.replace("    assert add(2, 2) == 4\n", "")))).toEqual([
+      `${path}: the test "test_adds" has fewer assertions: 2 before, 1 now`,
+    ]);
+    expect(changed(test("()", two), test("()", text + two))).toEqual([]);
+    expect(changed(test("()", text + two), test("()", `${text}    assert add(1, 2) == 3\n`))).toEqual([
+      `${path}: the test "test_adds" has fewer assertions: 2 before, 1 now`,
+    ]);
   });
 
   it("counts an assertion for the test whose body holds it, and for no test after that body ends", () => {

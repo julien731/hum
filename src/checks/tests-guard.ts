@@ -6,7 +6,7 @@
 import type { Change, ChangeKind, Comparison } from "./comparison.js";
 import type { Finding } from "./findings.js";
 import type { PathMatcher } from "./glob.js";
-import { scan, syntaxOf } from "./source.js";
+import { type ScannedLine, scan, syntaxOf } from "./source.js";
 
 interface Declaration {
   /** Matches where a test case is declared, with its name in the group `name`. */
@@ -165,7 +165,8 @@ interface Declared {
 }
 
 /** The cases a file declares, in the order written. One that starts inside a string is text, not a test. */
-function declaredIn(language: TestLanguage, code: string, bare: string): Declared[] {
+function declaredIn(language: TestLanguage, code: string, text: Bare): Declared[] {
+  const { bare } = text;
   const spans = new Map<number, Declared>();
   for (const { pattern, skips, body } of language.declarations) {
     for (const match of code.matchAll(pattern)) {
@@ -178,7 +179,7 @@ function declaredIn(language: TestLanguage, code: string, bare: string): Declare
       // Both patterns that can skip end with the name between its quotes.
       if (skipped && language.conditional?.test(written)) found.on = inOneLine(written.slice(0, -name.length - 2));
       const end = match.index + match[0].length;
-      spans.set(match.index, { start: match.index, end, closes: bodyEnd[body](bare, match.index, end), found });
+      spans.set(match.index, { start: match.index, end, closes: bodyEnd[body](text, match.index, end), found });
     }
   }
   return [...spans.values()].sort((a, b) => a.start - b.start);
@@ -193,12 +194,13 @@ const inOneLine = (text: string) =>
 
 const matches = (pattern: RegExp | undefined, text: string) => (pattern ? [...text.matchAll(pattern)] : []);
 
-function restOfLine(text: string, from: number): string {
-  const end = text.indexOf("\n", from);
-  return text.slice(from, end === -1 ? text.length : end);
+/** What `match` found, with the arguments it is given when a bracket follows it. */
+function withArguments(code: string, bare: string, match: RegExpExecArray): string {
+  const end = match.index + match[0].length;
+  return code.slice(match.index, bare[end] === "(" ? closing(bare, end + 1, "(", ")") + 1 : end);
 }
 
-/** Marks a case as skipped by what is written above it, on the line `skip` starts. */
+/** Marks a case as skipped by what is written above it. */
 function skipFromAbove(found: Case, skip: string, language: TestLanguage): void {
   found.skipped = true;
   if (language.conditional?.test(skip)) found.on = inOneLine(skip);
@@ -212,8 +214,9 @@ function readTests(text: string, path: string): Tests | undefined {
   const code = lines.map((line) => line.code).join("\n");
   // What a string holds is no code. Only a test's name is read from one, so declarations are
   // looked for in `code`, and everything else where the strings are blanked.
-  const bare = lines.map((line) => line.bare).join("\n");
-  const declared = declaredIn(language, code, bare);
+  const stripped = bareOf(lines);
+  const { bare } = stripped;
+  const declared = declaredIn(language, code, stripped);
   const label = (match: RegExpExecArray) => inOneLine(code.slice(match.index, match.index + match[0].length));
 
   const tests: Tests = {
@@ -224,7 +227,7 @@ function readTests(text: string, path: string): Tests | undefined {
   };
   for (const match of matches(language.skipAbove, bare)) {
     const target = declared.find((each) => each.end > match.index);
-    if (target) skipFromAbove(target.found, restOfLine(bare, match.index), language);
+    if (target) skipFromAbove(target.found, withArguments(code, bare, match), language);
     else tests.skips.push(label(match));
   }
   for (const match of matches(language.skipInside, bare)) {
@@ -232,8 +235,8 @@ function readTests(text: string, path: string): Tests | undefined {
     tests.skips.push(skip);
     const from = match.index + match[0].length;
     const end = match[0].endsWith("(")
-      ? bodyEnd.brackets(bare, match.index, from)
-      : bodyEnd.indent(bare, match.index, from);
+      ? bodyEnd.brackets(stripped, match.index, from)
+      : bodyEnd.indent(stripped, match.index, from);
     for (const each of declared.filter(({ start }) => start > match.index && start < end)) each.found.under ??= skip;
   }
   // An assertion after a case's body isn't that case's: a helper nothing calls checks nothing.
@@ -257,21 +260,40 @@ function closing(bare: string, from: number, open: string, close: string): numbe
 
 const indentOf = (line: string) => line.length - line.trimStart().length;
 
+/** A file's code with its strings blanked, and where the lines that start inside a string start. */
+interface Bare {
+  bare: string;
+  held: ReadonlySet<number>;
+}
+
+function bareOf(lines: readonly ScannedLine[]): Bare {
+  const held = new Set<number>();
+  let offset = 0;
+  for (const line of lines) {
+    if (line.held) held.add(offset);
+    offset += line.bare.length + 1;
+  }
+  return { bare: lines.map((line) => line.bare).join("\n"), held };
+}
+
 /** Where what starts at `start` and is declared up to `from` ends, by what holds it. */
 const bodyEnd = {
-  brackets: (bare: string, _start: number, from: number) => closing(bare, from, "(", ")"),
-  braces(bare: string, _start: number, from: number): number {
+  brackets: ({ bare }: Bare, _start: number, from: number) => closing(bare, from, "(", ")"),
+  braces({ bare }: Bare, _start: number, from: number): number {
     const opens = bare.indexOf("{", from);
     return opens === -1 ? bare.length : closing(bare, opens + 1, "{", "}");
   },
-  /** With the last of the lines indented under the first one. */
-  indent(bare: string, start: number, from: number): number {
+  /**
+   * With the last of the lines indented under the first one. A signature may close on a line of
+   * its own, and a text end on one, both no further in than the first line: neither ends the body.
+   */
+  indent({ bare, held }: Bare, start: number, from: number): number {
     const own = indentOf(bare.slice(bare.lastIndexOf("\n", start) + 1, from));
-    let end = bare.indexOf("\n", from);
+    let end = bare.indexOf("\n", bare[from - 1] === "(" ? closing(bare, from, "(", ")") : from);
     while (end !== -1) {
       const next = bare.indexOf("\n", end + 1);
       const line = bare.slice(end + 1, next === -1 ? bare.length : next);
-      if (line.trim() !== "" && indentOf(line) <= own) return end;
+      if (line.trim() !== "" && !held.has(end + 1) && indentOf(line) <= own) return end;
       end = next;
     }
     return bare.length;
