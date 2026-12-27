@@ -296,4 +296,14 @@ describe("the runs nobody sits in", () => {
     expect(openBlock(back)).toBeUndefined();
     expect(takeBack(item(), at("16:00"))).toEqual(item());
   });
+
+  it("keeps the moment of the first hand-over when an item is handed over again", () => {
+    const handed = handOver(item(), at("10:12"));
+    const again = handOver(handed, at("16:00"));
+
+    expect(again).toEqual(handed);
+    expect(takeBack(again, at("17:00")).blocks).toEqual([
+      { from: "2026-12-01T10:12:00Z", to: "2026-12-01T17:00:00Z", reason: WAITED_ON_REVIEW },
+    ]);
+  });
 });

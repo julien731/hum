@@ -184,9 +184,12 @@ export function withQa(item: RunItem, qa: QaPass): RunItem {
 
 export const WAITED_ON_REVIEW = "It waited on a person's review.";
 
-/** Hands the item to a person: its steps end and its clock stops, and the run stays open for what they ask. */
+/**
+ * Hands the item to a person: its steps end and its clock stops, and the run stays open for what they
+ * ask. An item handed over already keeps the moment its clock stopped, so that the wait isn't counted.
+ */
 export function handOver(item: RunItem, at: Date): RunItem {
-  return { ...item, steps: endSteps(item, at), endedAt: stamp(at) };
+  return { ...item, steps: endSteps(item, at), endedAt: item.endedAt ?? stamp(at) };
 }
 
 /** Takes back an item that was handed to a person. The time it waited doesn't count as run time. */

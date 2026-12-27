@@ -6,6 +6,7 @@ import {
   closeSync,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -60,9 +61,10 @@ export interface Workspace {
   /**
    * Leaves a file at the project's root for an agent to read, where git neither tracks nor reports
    * it, and answers what removes it. An agent without write access reads files and runs nothing, so
-   * what it needs from git is handed to it this way.
+   * what it needs from git is handed to it this way. Undefined when something else is at that path
+   * already, which is left as it is.
    */
-  lend(name: string, text: string): () => void;
+  lend(name: string, text: string): (() => void) | undefined;
 }
 
 const MINUTE = 60_000;
@@ -252,12 +254,21 @@ export function localWorkspace(cwd: () => string): Workspace {
       // Git's own list of files to leave alone, which no commit carries.
       const exclude = resolve(cwd(), git(cwd(), ["rev-parse", "--git-path", "info/exclude"]));
       const listed = existsSync(exclude) ? readFileSync(exclude, "utf8").split("\n") : [];
+      const file = join(cwd(), name);
+      const there = lstatSync(file, { throwIfNoEntry: false });
+      if (there !== undefined) {
+        // An interrupted run leaves its loan behind: a plain file git doesn't track, under a name
+        // the list already holds. Anything else at that path is somebody's own.
+        const left = there.isFile() && listed.includes(name) && git(cwd(), ["ls-files", "--", name]) === "";
+        if (!left) return undefined;
+        rmSync(file);
+      }
       if (!listed.includes(name)) {
         mkdirSync(dirname(exclude), { recursive: true });
         appendFileSync(exclude, `${listed.at(-1) === "" || listed.length === 0 ? "" : "\n"}${name}\n`);
       }
-      const file = join(cwd(), name);
-      writeFileSync(file, text);
+      // Fails where a file has appeared since, a link included, and so never writes through one.
+      writeFileSync(file, text, { flag: "wx" });
       return () => rmSync(file, { force: true });
     },
   };

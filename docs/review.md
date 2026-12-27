@@ -72,7 +72,7 @@ When no installed tool has a `strong-reasoning` model, the command refuses and s
 
 - **Its instructions**: the text of the `review` skill.
 - **The item, as its approved plan states it**: the item's section of the plan, with its acceptance criteria, its tests and its footprint.
-- **The change**, as a diff of the item's branch against where it left the default branch, in a file Hum leaves at the project's root for the time of the run, `.hum-review.diff`. Git neither tracks nor reports that file, and Hum removes it when the run ends.
+- **The change**, as a diff of the item's branch against where it left the default branch, in a file Hum leaves at the project's root for the time of the run, `.hum-review.diff`. Git neither tracks nor reports that file, and Hum removes it when the run ends. Hum writes over that file only when it is its own, left by a review that was interrupted. Anything else at that path is left as it is: a file the project commits, a link, or a file of that name Hum never wrote. The review is then refused until the file is moved or deleted.
 - **The depth**, light or full, and why.
 - **The explanations to rule on**, when the evidence explains something [the checks](build.md#checks) found: each finding, and the Deviations section of the evidence.
 - **The findings the builder contested** in the cycle before, each with the builder's reason.

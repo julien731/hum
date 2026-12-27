@@ -180,6 +180,11 @@ export async function reviewItem(project: Project, env: RunEnv, id: string): Pro
   });
 
   const takeBack = env.workspace().lend(DIFF_FILE, renderDiff(comparison, reviewed));
+  if (takeBack === undefined) {
+    return refused(
+      `\`${DIFF_FILE}\` is already in the checkout, where the review's diff goes, and Hum doesn't write over a file that isn't its own. Move it or delete it, then run \`hum item review ${id}\` again.`,
+    );
+  }
   const asked = await ask<ReviewAnswer>(open, item, {
     step: REVIEW_STEP,
     agent: reviewer,

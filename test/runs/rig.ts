@@ -213,6 +213,7 @@ export async function rig(options: RigOptions = {}) {
         github.push(name, sent.commit);
       },
       lend(name, text) {
+        if (name in state.lent) return undefined;
         state.lent[name] = text;
         state.handed.push({ name, text });
         return () => {

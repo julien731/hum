@@ -4,12 +4,14 @@
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -276,28 +278,80 @@ describe("a file lent to an agent", () => {
     expect(checkout.modified()).toEqual([]);
     expect(git(folder, "status", "--porcelain")).toBe("");
 
-    takeBack();
+    takeBack?.();
 
     expect(existsSync(join(folder, ".hum-review.diff"))).toBe(false);
-    expect(() => takeBack()).not.toThrow();
+    expect(() => takeBack?.()).not.toThrow();
   });
 
   it("is named once in git's own list of files to leave alone, however often it is lent", () => {
     const { folder } = cloned();
     const checkout = workspace(folder);
 
-    checkout.lend(".hum-review.diff", "first\n")();
+    checkout.lend(".hum-review.diff", "first\n")?.();
     checkout.lend(".hum-review.diff", "second\n");
 
     expect(lines(folder)).toHaveLength(1);
     expect(readFileSync(join(folder, ".hum-review.diff"), "utf8")).toBe("second\n");
   });
 
+  it("replaces what a run that was interrupted left behind", () => {
+    const { folder } = cloned();
+    const checkout = workspace(folder);
+    checkout.lend(".hum-review.diff", "first\n");
+
+    const takeBack = checkout.lend(".hum-review.diff", "second\n");
+
+    expect(readFileSync(join(folder, ".hum-review.diff"), "utf8")).toBe("second\n");
+    expect(lines(folder)).toHaveLength(1);
+    takeBack?.();
+    expect(existsSync(join(folder, ".hum-review.diff"))).toBe(false);
+  });
+
+  it("leaves alone a file of that name it never lent, and git goes on reporting it", () => {
+    const { folder } = cloned();
+    writeFileSync(join(folder, ".hum-review.diff"), "mine\n");
+    const checkout = workspace(folder);
+
+    expect(checkout.lend(".hum-review.diff", "diff\n")).toBeUndefined();
+
+    expect(readFileSync(join(folder, ".hum-review.diff"), "utf8")).toBe("mine\n");
+    expect(lines(folder)).toHaveLength(0);
+    expect(checkout.uncommitted()).toEqual([".hum-review.diff"]);
+  });
+
+  it("leaves alone a file of that name the project commits, lent before or not", () => {
+    const { folder } = cloned({ ".hum-review.diff": "committed\n" });
+    const checkout = workspace(folder);
+
+    expect(checkout.lend(".hum-review.diff", "diff\n")).toBeUndefined();
+    writeFileSync(join(folder, ".git/info/exclude"), ".hum-review.diff\n");
+    expect(checkout.lend(".hum-review.diff", "diff\n")).toBeUndefined();
+
+    expect(readFileSync(join(folder, ".hum-review.diff"), "utf8")).toBe("committed\n");
+    expect(checkout.modified()).toEqual([]);
+  });
+
+  it("never writes through a link, lent before or not", () => {
+    const { folder } = cloned();
+    const target = join(scratch(), "notes.txt");
+    writeFileSync(target, "notes\n");
+    symlinkSync(target, join(folder, ".hum-review.diff"));
+    const checkout = workspace(folder);
+
+    expect(checkout.lend(".hum-review.diff", "diff\n")).toBeUndefined();
+    writeFileSync(join(folder, ".git/info/exclude"), ".hum-review.diff\n");
+    expect(checkout.lend(".hum-review.diff", "diff\n")).toBeUndefined();
+
+    expect(readFileSync(target, "utf8")).toBe("notes\n");
+    expect(lstatSync(join(folder, ".hum-review.diff")).isSymbolicLink()).toBe(true);
+  });
+
   it("keeps what the list already holds, with or without a last line break", () => {
     const { folder } = cloned();
     writeFileSync(join(folder, ".git/info/exclude"), "*.log");
 
-    workspace(folder).lend(".hum-review.diff", "diff\n");
+    workspace(folder).lend(".hum-review.diff", "diff\n")?.();
 
     expect(exclude(folder)).toBe("*.log\n.hum-review.diff\n");
 
@@ -326,7 +380,7 @@ describe("a file lent to an agent", () => {
     expect(existsSync(join(folder, "apps/web/.hum-review.diff"))).toBe(true);
     expect(lines(folder)).toHaveLength(1);
     expect(checkout.uncommitted()).toEqual([]);
-    takeBack();
+    takeBack?.();
     expect(existsSync(join(folder, "apps/web/.hum-review.diff"))).toBe(false);
   });
 

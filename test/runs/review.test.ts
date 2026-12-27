@@ -63,6 +63,22 @@ Commit them and push, or put them back: what is judged is ${short(commit)} as it
     expect((await other.review("SL-3")).err).toBe("SL-3 has no pull request yet. Run `hum item push SL-3` first.\n");
   });
 
+  it("is refused when a file that isn't Hum's is where the diff goes, and leaves it there", async () => {
+    const { r, clone } = await pushed();
+    clone.lent[DIFF_FILE] = "mine\n";
+
+    const result = await clone.review("SL-1");
+
+    expect(result.ok).toBe(false);
+    expect(result.err).toBe(
+      "`.hum-review.diff` is already in the checkout, where the review's diff goes, and Hum doesn't write over a file that isn't its own. Move it or delete it, then run `hum item review SL-1` again.\n",
+    );
+    expect(clone.lent[DIFF_FILE]).toBe("mine\n");
+    expect(clone.launcher.requests).toEqual([]);
+    expect(posted(r)).toEqual([]);
+    expect((await r.run()).item).toMatchObject({ reviewCycles: 0, reviews: [] });
+  });
+
   it("hands another family of models the item and the filtered diff, read-only, and posts what it answers", async () => {
     const { r, clone, commit } = await pushed({
       files: {

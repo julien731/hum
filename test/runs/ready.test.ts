@@ -182,6 +182,27 @@ Built by Claude Code with opus (strong-reasoning role). Reviewed by Codex CLI wi
     expect(item.steps.at(-1)).toMatchObject({ step: "build", startedAt: "2026-12-04T09:30:00Z" });
   });
 
+  it("counts none of the wait when the item is handed over a second time", async () => {
+    const { r, clone } = await judged();
+    r.pass(30);
+    await clone.ready("SL-1");
+    r.pass(3 * 24 * 60);
+
+    const again = await clone.ready("SL-1");
+    const waiting = await clone.budget("SL-1");
+    await clone.start("SL-1");
+    r.pass(10);
+    const later = await clone.budget("SL-1");
+
+    expect(again.ok).toBe(true);
+    expect(again.budget).toContain("time 30m of 4h (3h 30m left)");
+    expect(waiting.budget).toContain("time 30m of 4h (3h 30m left)");
+    expect(later.budget).toContain("time 40m of 4h (3h 20m left)");
+    expect((await r.run()).item.blocks).toEqual([
+      { from: "2026-12-01T09:30:00Z", to: "2026-12-04T09:30:00Z", reason: WAITED_ON_REVIEW },
+    ]);
+  });
+
   it("says in the evidence, and on the way out, that a review was not independent", async () => {
     const made = await pushed();
     made.clone.launcher.tools = ["claude-code"];
