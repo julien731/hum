@@ -182,6 +182,40 @@ Built by Claude Code with opus (strong-reasoning role). Reviewed by Codex CLI wi
     expect(item.steps.at(-1)).toMatchObject({ step: "build", startedAt: "2026-12-04T09:30:00Z" });
   });
 
+  it("refuses every other step while the item waits on a person, until it is taken back", async () => {
+    const { r, clone } = await judged();
+    r.pass(30);
+    await clone.ready("SL-1");
+    r.pass(60);
+
+    const refused = [
+      await clone.check("SL-1"),
+      await clone.push("SL-1"),
+      await clone.review("SL-1"),
+      await clone.qa("SL-1"),
+      await clone.contest("SL-1", "F1", "It comes with SL-2."),
+      await clone.block("SL-1", { reason: "The API is down." }),
+      await clone.count("SL-1", "review-cycles"),
+    ];
+
+    for (const result of refused) {
+      expect(result.ok).toBe(false);
+      expect(result.err).toBe(
+        "SL-1 was handed to a person, and waits for their review. `hum item start SL-1` takes it back when they ask for a change.\n",
+      );
+      expect(result.budget).toContain("time 30m of 4h (3h 30m left)");
+    }
+    expect(clone.launcher.requests).toHaveLength(2);
+    const { item } = await r.run();
+    expect(item.outcome).toBeUndefined();
+    expect(item).toMatchObject({ reviewCycles: 1, blocks: [] });
+    expect(r.labels("SL-1")).toEqual([LABELS.inReview]);
+
+    await clone.start("SL-1");
+
+    expect((await clone.check("SL-1")).ok).toBe(true);
+  });
+
   it("counts none of the wait when the item is handed over a second time", async () => {
     const { r, clone } = await judged();
     r.pass(30);

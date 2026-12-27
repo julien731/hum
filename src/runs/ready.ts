@@ -48,7 +48,7 @@ function missing(
 }
 
 export async function readyItem(project: Project, env: RunEnv, id: string): Promise<StepResult> {
-  const found = await underWay(project, env, id);
+  const found = await underWay(project, env, id, { handedOver: true });
   if (!found.ok) return found.result;
   const { open, run, item } = found;
   const { config, codeHost, room } = project;

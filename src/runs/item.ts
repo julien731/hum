@@ -387,10 +387,26 @@ export async function startItem(project: Project, env: RunEnv, id: string): Prom
 const NO_RUN = (id: string) => `${id} has no run under way. Start it with \`hum item start ${id}\`.`;
 
 /** An item with its run, or why a step can't go on: it isn't started, or it waits on a person. */
+/**
+ * The item's run as the control room holds it now. A step that waited on an agent reads it again
+ * before it writes, since another step may have written in the meantime.
+ */
+export async function reread(open: OpenItem): Promise<{ open: OpenItem; run: RunRecord; item: RunItem } | undefined> {
+  const opened = await openItem(open.project, open.env, open.item.id);
+  if (!opened.ok || !opened.item.report) return undefined;
+  const { run } = opened.item.report;
+  return { open: opened.item, run, item: itemOf(run, open.item.id) };
+}
+
+/**
+ * The item's run, for a step to work on. `handedOver` lets through an item that waits on a person,
+ * whose clock is stopped: any other step would run without its time being counted.
+ */
 export async function underWay(
   project: Project,
   env: RunEnv,
   id: string,
+  allow: { handedOver?: boolean } = {},
 ): Promise<{ ok: true; open: OpenItem; run: RunRecord; item: RunItem } | { ok: false; result: StepResult }> {
   const opened = await openItem(project, env, id);
   if (!opened.ok) return { ok: false, result: refusal(opened.message) };
@@ -418,6 +434,16 @@ export async function underWay(
       ok: false,
       result: refusal(
         `${blockedBy(id, status)} Whoever blocked it lifts the block in the control room: run \`hum item start ${id}\` after that.`,
+        budgetOf(open, item, env.now()),
+      ),
+    };
+  }
+  if (item.endedAt !== undefined && !allow.handedOver) {
+    remember(open, run, item);
+    return {
+      ok: false,
+      result: refusal(
+        `${id} was handed to a person, and waits for their review. \`hum item start ${id}\` takes it back when they ask for a change.`,
         budgetOf(open, item, env.now()),
       ),
     };

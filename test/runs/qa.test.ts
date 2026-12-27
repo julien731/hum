@@ -296,4 +296,40 @@ Where the review and the QA pass disagree
     expect(result.ok).toBe(true);
     expect(result.out).not.toContain("disagree");
   });
+
+  it("keeps the review that was recorded while it ran", async () => {
+    const { r, clone } = await pushed();
+    clone.launcher.answer(async () => {
+      await clone.review("SL-1");
+      return answer();
+    }, answer());
+
+    const result = await clone.qa("SL-1");
+
+    expect(result.ok).toBe(true);
+    expect(result.budget).toContain("review cycles 1 of 2 (1 left)");
+    const { item } = await r.run();
+    expect(item.reviews).toHaveLength(1);
+    expect(item.qaPasses).toHaveLength(1);
+    expect(item.steps.map((step) => step.step)).toEqual(["build", "review", "qa"]);
+    expect((await clone.ready("SL-1")).ok).toBe(true);
+  });
+
+  it("is kept by the review it was recorded during", async () => {
+    const { r, clone } = await pushed();
+    clone.launcher.answer(async () => {
+      await clone.qa("SL-1");
+      return answer();
+    }, answer());
+
+    const result = await clone.review("SL-1");
+
+    expect(result.ok).toBe(true);
+    expect(result.out).toContain("`hum item ready SL-1` hands the pull request to a person.");
+    const { item } = await r.run();
+    expect(item.reviews).toHaveLength(1);
+    expect(item.qaPasses).toHaveLength(1);
+    expect(item.steps.map((step) => step.step)).toEqual(["build", "qa", "review"]);
+    expect((await clone.ready("SL-1")).ok).toBe(true);
+  });
 });

@@ -84,7 +84,7 @@ Answer by replying on the issue. Once someone the project trusts has replied, `h
 
 Someone the project trusts can also block an item by hand, with the `hum:blocked` label. While the label is on, every step of the item is refused, `hum item check` and `hum item push` included, so nothing is pushed for it. Taking the label off lifts the block, and `hum item start <ID>` carries on from there. The run record doesn't hold a block set by hand, so the time under it counts as run time: an item blocked for longer than the time it had left stops on its time limit when it starts again, and asks.
 
-The time an item spends blocked by `hum item block` or at a limit doesn't count as run time. Neither does the time it waits on a person once `hum item ready` has handed its pull request over: if the run goes on after that, `hum item start <ID>` records the wait as a block of its own.
+The time an item spends blocked by `hum item block` or at a limit doesn't count as run time. Neither does the time it waits on a person once `hum item ready` has handed its pull request over: if the run goes on after that, `hum item start <ID>` records the wait as a block of its own, and no other step runs before it has.
 
 ## Limits and the budget
 

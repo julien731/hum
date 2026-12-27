@@ -186,25 +186,29 @@ export async function reviewItem(project: Project, env: RunEnv, id: string): Pro
       `\`${DIFF_FILE}\` is already in the checkout, where the review's diff goes, and Hum doesn't write over a file that isn't its own. Move it or delete it, then run \`hum item review ${id}\` again.`,
     );
   }
-  const asked = await ask<ReviewAnswer>(open, item, {
-    step: REVIEW_STEP,
-    agent: reviewer,
-    prompt,
-    write: false,
-    minutes: config.review.minutes,
-    setting: "review.timeout_minutes",
-    shape: REVIEW_SHAPE,
-    read: (message) =>
-      readReviewAnswer(
-        message,
-        criteria,
-        explanations.map((each) => each.id),
-      ),
-  }).finally(takeBack);
+  const asked = await ask<ReviewAnswer>(
+    open,
+    { run, item },
+    {
+      step: REVIEW_STEP,
+      agent: reviewer,
+      prompt,
+      write: false,
+      minutes: config.review.minutes,
+      setting: "review.timeout_minutes",
+      shape: REVIEW_SHAPE,
+      read: (message) =>
+        readReviewAnswer(
+          message,
+          criteria,
+          explanations.map((each) => each.id),
+        ),
+    },
+  ).finally(takeBack);
 
   const now = env.now();
   if (!asked.outcome.ok) {
-    await save(open, run, asked.item);
+    await save(asked.open, asked.run, asked.item);
     return {
       ...refusal(`The review of ${id} gave no result, and no review cycle is counted.\n${asked.outcome.message}`),
       budget: budgetOf(open, asked.item, now),
@@ -214,7 +218,7 @@ export async function reviewItem(project: Project, env: RunEnv, id: string): Pro
   const review = postedReview(
     {
       item: id,
-      cycle: item.reviewCycles + 1,
+      cycle: asked.item.reviewCycles + 1,
       commit: head,
       depth: depth.depth,
       independent: reviewer.independent,
@@ -230,14 +234,14 @@ export async function reviewItem(project: Project, env: RunEnv, id: string): Pro
   const counted = withReview(asked.item, cycleOf(review, reviewer, now));
   const out = report(review, reviewer, depth, pull.number);
   if (review.result === "passes") {
-    await save(open, run, counted);
+    await save(asked.open, asked.run, counted);
     return { ok: true, out: `${out}\n${next(open, counted, head)}\n`, err: "", budget: budgetOf(open, counted, now) };
   }
   // The cycle that doesn't pass with none left stops the item here, not at the next attempt.
   if (leftOf("review-cycles", usageOf(counted, now), allowanceOf(counted, config.limits)) === 0) {
-    return stopOnLimit(open, run, counted, "review-cycles", now, out);
+    return stopOnLimit(asked.open, asked.run, counted, "review-cycles", now, out);
   }
-  await save(open, run, counted);
+  await save(asked.open, asked.run, counted);
   return {
     ok: false,
     out,

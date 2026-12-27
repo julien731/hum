@@ -2,14 +2,14 @@
 // session is asked, asked again and recorded (M2/TD-11).
 
 import type { Launched } from "../agents/launcher.js";
-import type { RunItem } from "../model/records.js";
+import type { RunItem, RunRecord } from "../model/records.js";
 import { reformatPrompt } from "../review/prompt.js";
 import type { Read } from "../review/result.js";
 import { type Agent, toolName } from "../review/reviewer.js";
 import type { CurrentPullRequest } from "../scheduler/read.js";
 import { allowanceOf, usageOf } from "./budget.js";
 import { headOf, short } from "./check.js";
-import type { OpenItem } from "./item.js";
+import { type OpenItem, reread } from "./item.js";
 import { withHeadlessStep } from "./record.js";
 
 const MINUTE = 60_000;
@@ -71,7 +71,12 @@ export interface Question<T> {
 }
 
 export interface Asked<T> {
-  /** The item with the steps the question took, to record whether or not it was answered. */
+  /**
+   * The run as the control room holds it once the question has ended, and its item with the steps the
+   * question took, to record whether or not it was answered.
+   */
+  open: OpenItem;
+  run: RunRecord;
   item: RunItem;
   outcome: { ok: true; answer: T } | Refused;
 }
@@ -85,7 +90,23 @@ function ended(launched: Exclude<Launched, { outcome: "completed" }>, question: 
  * Runs the agent and reads its answer. One that can't be read is asked for once more, with the
  * answer itself and what is wrong with it, then given up on.
  */
-export async function ask<T>(open: OpenItem, start: RunItem, question: Question<T>): Promise<Asked<T>> {
+export async function ask<T>(
+  open: OpenItem,
+  started: { run: RunRecord; item: RunItem },
+  question: Question<T>,
+): Promise<Asked<T>> {
+  const { item, outcome } = await answer(open, started.item, question);
+  const now = await reread(open);
+  if (now === undefined) return { open, run: started.run, item, outcome };
+  const steps = [...now.item.steps, ...item.steps.slice(started.item.steps.length)];
+  return { open: now.open, run: now.run, item: { ...now.item, steps }, outcome };
+}
+
+async function answer<T>(
+  open: OpenItem,
+  start: RunItem,
+  question: Question<T>,
+): Promise<Pick<Asked<T>, "item" | "outcome">> {
   const { env, project } = open;
   const { agent } = question;
   const run = async (item: RunItem, prompt: string, write: boolean, limitMs: number) => {

@@ -110,28 +110,32 @@ export async function qaItem(project: Project, env: RunEnv, id: string): Promise
   if (!compared.ok) return refused(compared.message);
 
   const criteria = open.item.criteria.map((criterion) => criterion.id);
-  const asked = await ask<CriterionVerdict[]>(open, item, {
-    step: QA_STEP,
-    agent: checker,
-    prompt: qaPrompt({
-      skill: env.skill("qa"),
-      item: { id, title: open.item.title, criteria },
-      planSection: planSection(open.feature.planText, open.item),
-      commit: head,
-      changed: filterChanges(compared.comparison, config.review.ignore).kept.map((change) => change.path),
-      commands: config.checks.commands,
-    }),
-    write: true,
-    minutes: config.qa.minutes,
-    setting: "qa.timeout_minutes",
-    shape: QA_SHAPE,
-    read: (message) => readQaAnswer(message, criteria),
-    spoiled: () => spoiledBy(open, head),
-  });
+  const asked = await ask<CriterionVerdict[]>(
+    open,
+    { run, item },
+    {
+      step: QA_STEP,
+      agent: checker,
+      prompt: qaPrompt({
+        skill: env.skill("qa"),
+        item: { id, title: open.item.title, criteria },
+        planSection: planSection(open.feature.planText, open.item),
+        commit: head,
+        changed: filterChanges(compared.comparison, config.review.ignore).kept.map((change) => change.path),
+        commands: config.checks.commands,
+      }),
+      write: true,
+      minutes: config.qa.minutes,
+      setting: "qa.timeout_minutes",
+      shape: QA_SHAPE,
+      read: (message) => readQaAnswer(message, criteria),
+      spoiled: () => spoiledBy(open, head),
+    },
+  );
 
   const now = env.now();
   if (!asked.outcome.ok) {
-    await save(open, run, asked.item);
+    await save(asked.open, asked.run, asked.item);
     return {
       ...refusal(`The QA pass of ${id} gave no result.\n${asked.outcome.message}`),
       budget: budgetOf(open, asked.item, now),
@@ -148,7 +152,7 @@ export async function qaItem(project: Project, env: RunEnv, id: string): Promise
     verdicts: verdicts.map(({ criterion, verdict, evidence }) => ({ criterion, verdict, evidence: kept(evidence) })),
   };
   const checked = withQa(asked.item, qa);
-  await save(open, run, checked);
+  await save(asked.open, asked.run, checked);
   const differ = disagreements(checked);
   const out = [
     report(id, qa, verdicts, by(checker)),

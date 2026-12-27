@@ -188,7 +188,7 @@ Criteria
   ✗ AC-2 fails: Cleared a list with one ticked item and one unticked: both were removed.
 ```
 
-Its verdicts go in the run record, next to the review's, with the role, the tool and the model that ran it. The record keeps every pass that gave a result, and the one that goes with a review cycle is the one on the same commit. A malformed answer is asked for once more, as for the review. The QA pass has no count of its own: it can run again after a fix, and its time and what it reports spending count against the item's limits. The review and the QA pass can run in either order.
+Its verdicts go in the run record, next to the review's, with the role, the tool and the model that ran it. The record keeps every pass that gave a result, and the one that goes with a review cycle is the one on the same commit. A malformed answer is asked for once more, as for the review. The QA pass has no count of its own: it can run again after a fix, and its time and what it reports spending count against the item's limits. The review and the QA pass can run in either order, or at the same time: each reads the run record again when its run ends, and adds to what the other wrote.
 
 **Turning it off.** With `qa.enabled: false` in `hum/config.yaml`, `hum item qa` says the pass is off and runs nothing, and `hum item ready` doesn't ask for one.
 
@@ -231,7 +231,7 @@ When nothing is missing, it:
 
 From there a person reviews and merges. Hum never merges.
 
-If the person asks for a change, `hum item start <ID>` takes the item back. The time it waited on them is recorded as a block and doesn't count as run time. A new commit needs its checks, its review and its QA pass again: the push takes the Review section out of the evidence, since it no longer speaks for the commit.
+If the person asks for a change, `hum item start <ID>` takes the item back. Until it has, every step but `hum item ready` is refused, since the item's clock is stopped. The time it waited on them is recorded as a block and doesn't count as run time. A new commit needs its checks, its review and its QA pass again: the push takes the Review section out of the evidence, since it no longer speaks for the commit.
 
 ## Time and cost
 
