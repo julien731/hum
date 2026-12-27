@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MemoryLauncher } from "../../src/agents/memory.js";
+import { readSkill } from "../../src/agents/skills.js";
 import { makeSyncCommand } from "../../src/cli/sync.js";
 import { type RoomRecord, runReportsOf } from "../../src/control-room/contract.js";
 import { GitHubRoom } from "../../src/control-room/github/room.js";
@@ -14,6 +16,9 @@ import { checkItem } from "../../src/runs/check.js";
 import type { RunEnv } from "../../src/runs/env.js";
 import { blockItem, countAgainstLimit, readBudget, type StepResult, startItem } from "../../src/runs/item.js";
 import { type PushOptions, pushItem } from "../../src/runs/push.js";
+import { qaItem } from "../../src/runs/qa.js";
+import { readyItem } from "../../src/runs/ready.js";
+import { contestFinding, reviewItem } from "../../src/runs/review.js";
 import type { Variables } from "../../src/runs/session.js";
 import type { CommandResult, Workspace } from "../../src/runs/workspace.js";
 import { readTrusted } from "../../src/trust/trust.js";
@@ -87,6 +92,18 @@ export interface Clone {
   pushRefuses: string | undefined;
   /** What the command reads on its standard input. */
   stdin: string | undefined;
+  /** Tracked files with changes that aren't committed. */
+  modified: string[];
+  /** The files lent to an agent that are still in the checkout, by name. */
+  lent: Record<string, string>;
+  /** Every file ever lent, in order, with its text. */
+  handed: Array<{ name: string; text: string }>;
+  /** What stands in for the agent tools. */
+  launcher: MemoryLauncher;
+  review(id: string): Promise<StepResult>;
+  contest(id: string, finding: string, reason: string): Promise<StepResult>;
+  qa(id: string): Promise<StepResult>;
+  ready(id: string): Promise<StepResult>;
   /** `file` is where the evidence was read from, when it wasn't the standard input. */
   check(id: string, evidence?: string, file?: string): Promise<StepResult>;
   push(id: string, options?: { evidence?: string; file?: string; waitMs?: number }): Promise<StepResult>;
@@ -143,12 +160,19 @@ export async function rig(options: RigOptions = {}) {
     const local = new Map<string, Tip>([["main", main]]);
     let branch: string | undefined = "main";
     const tip = (): Tip => local.get(branch ?? "") ?? { commit: undefined, files: {} };
-    const state: Pick<Clone, "loose" | "commands" | "ran" | "pushRefuses" | "stdin"> = {
+    const state: Pick<
+      Clone,
+      "loose" | "commands" | "ran" | "pushRefuses" | "stdin" | "modified" | "lent" | "handed" | "launcher"
+    > = {
       loose: [],
       commands: {},
       ran: [],
       pushRefuses: undefined,
       stdin: undefined,
+      modified: [],
+      lent: {},
+      handed: [],
+      launcher: new MemoryLauncher(),
     };
     // A branch another clone pushed arrives as it was pushed. A new one starts where the checkout is.
     const arrive = (name: string) => {
@@ -168,7 +192,8 @@ export async function rig(options: RigOptions = {}) {
         return known ? "switched" : "created";
       },
       head: () => tip().commit,
-      uncommitted: () => [...state.loose],
+      uncommitted: () => [...state.loose, ...state.modified],
+      modified: () => [...state.modified],
       committed: (path) => path in tip().files,
       compare(against) {
         if (against !== "main") throw new Error(`git knows no branch ${against} to compare this one with.`);
@@ -187,6 +212,13 @@ export async function rig(options: RigOptions = {}) {
         pushed.set(name, { ...sent });
         github.push(name, sent.commit);
       },
+      lend(name, text) {
+        state.lent[name] = text;
+        state.handed.push({ name, text });
+        return () => {
+          delete state.lent[name];
+        };
+      },
     };
     const env: RunEnv = {
       ...machine(cwd, github, login).env,
@@ -202,6 +234,8 @@ export async function rig(options: RigOptions = {}) {
         if (state.stdin === undefined) throw new Error("The standard input is closed.");
         return state.stdin;
       },
+      launcher: () => state.launcher,
+      skill: (name) => readSkill(name),
     };
     const opened = async () => {
       const result = await openProject(env);
@@ -238,6 +272,11 @@ export async function rig(options: RigOptions = {}) {
       count: async (id: string, kind: Parameters<typeof countAgainstLimit>[3]) =>
         countAgainstLimit(await opened(), env, id, kind),
       budget: async (id: string) => readBudget(await opened(), env, id),
+      review: async (id: string) => reviewItem(await opened(), env, id),
+      contest: async (id: string, finding: string, reason: string) =>
+        contestFinding(await opened(), env, id, { finding, reason }),
+      qa: async (id: string) => qaItem(await opened(), env, id),
+      ready: async (id: string) => readyItem(await opened(), env, id),
     });
   };
 

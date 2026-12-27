@@ -329,6 +329,7 @@ describe("the Octokit client", () => {
       isDraft: false,
       baseRefName: "main",
       headRefName: `patch-${number}`,
+      headRefOid: `${number}f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c`,
       isCrossRepository: false,
       headRepositoryOwner: { login: "olive" },
       createdAt: "2026-01-05T09:00:00Z",
@@ -386,14 +387,16 @@ describe("the Octokit client", () => {
         mergedAt: null,
         mergedBy: null,
       };
+      const commit = (number: number) => `${number}f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c`;
       expect(pulls).toEqual([
-        { ...open, number: 1, draft: true, base: "feat/lists", head: "hum/SL-1" },
+        { ...open, number: 1, draft: true, base: "feat/lists", head: "hum/SL-1", headCommit: commit(1) },
         // From a fork: the same branch name in someone else's repository isn't the project's branch.
-        { ...open, number: 2, state: "closed", head: "mallory:hum/SL-1" },
+        { ...open, number: 2, state: "closed", head: "mallory:hum/SL-1", headCommit: commit(2) },
         {
           ...open,
           number: 3,
           head: "patch-3",
+          headCommit: commit(3),
           state: "merged",
           readyAt: "2026-01-05T10:00:00Z",
           mergedAt: "2026-01-05T11:00:00Z",
@@ -404,6 +407,7 @@ describe("the Octokit client", () => {
           ...open,
           number: 4,
           head: "patch-4",
+          headCommit: commit(4),
           author: "",
           state: "merged",
           mergedAt: "2026-01-05T12:00:00Z",
@@ -413,6 +417,7 @@ describe("the Octokit client", () => {
       const asked = sent.map(({ body }) => body as { query: string; variables: object });
       expect(asked[0]?.query).toContain("orderBy: { field: CREATED_AT, direction: ASC }");
       expect(asked[0]?.query).toContain("READY_FOR_REVIEW_EVENT");
+      expect(asked[0]?.query).toContain("headRefOid");
       expect(asked.map(({ variables }) => variables)).toEqual([
         { owner: "olive", name: "recipe-box", after: null },
         { owner: "olive", name: "recipe-box", after: "cursor-1" },
@@ -449,7 +454,7 @@ describe("the Octokit client", () => {
           state: "open",
           draft: true,
           base: { ref: "main" },
-          head: { ref: "hum/SL-1" },
+          head: { ref: "hum/SL-1", sha: "3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c" },
           created_at: "2026-01-05T09:00:00Z",
         },
       }));
@@ -470,6 +475,7 @@ describe("the Octokit client", () => {
         draft: true,
         base: "main",
         head: "hum/SL-1",
+        headCommit: "3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c",
         createdAt: "2026-01-05T09:00:00Z",
         readyAt: null,
         mergedAt: null,
@@ -497,6 +503,48 @@ describe("the Octokit client", () => {
 
       expect(sent.map(({ method, path, body }) => [method, path, body])).toEqual([
         ["PATCH", "/repos/olive/recipe-box/pulls/12", { body: "New evidence." }],
+      ]);
+    });
+
+    it("are marked ready for review through the GraphQL API, by GitHub's own ID", async () => {
+      const { client, sent } = setup(({ method }) =>
+        method === "GET"
+          ? { body: { number: 12, node_id: "PR_kwDOabc", draft: true } }
+          : { body: { data: { markPullRequestReadyForReview: { pullRequest: { number: 12 } } } } },
+      );
+
+      await client.markPullReady(12);
+
+      expect(sent.map(({ method, path }) => [method, path])).toEqual([
+        ["GET", "/repos/olive/recipe-box/pulls/12"],
+        ["POST", "/graphql"],
+      ]);
+      const asked = sent[1]?.body as { query: string; variables: object };
+      expect(asked.query).toContain("markPullRequestReadyForReview(input: { pullRequestId: $id })");
+      expect(asked.variables).toEqual({ id: "PR_kwDOabc" });
+    });
+
+    it("are left alone when asked to be ready and they already are", async () => {
+      const { client, sent } = setup(() => ({ body: { number: 12, node_id: "PR_kwDOabc", draft: false } }));
+
+      await client.markPullReady(12);
+
+      expect(sent.map(({ method, path }) => [method, path])).toEqual([["GET", "/repos/olive/recipe-box/pulls/12"]]);
+    });
+
+    it("have a conversation, read and written as the comments of the issue with their number", async () => {
+      const { client, sent } = setup(({ method }) =>
+        method === "GET"
+          ? { body: [{ id: 9001, user: { login: "olive" }, body: "The review passes." }] }
+          : { status: 201, body: { id: 9002 } },
+      );
+
+      expect(await client.listComments(12)).toEqual([{ id: 9001, author: "olive", body: "The review passes." }]);
+      await client.createComment(12, "Thanks.");
+
+      expect(sent.map(({ method, path, body }) => [method, path, body])).toEqual([
+        ["GET", "/repos/olive/recipe-box/issues/12/comments", undefined],
+        ["POST", "/repos/olive/recipe-box/issues/12/comments", { body: "Thanks." }],
       ]);
     });
   });

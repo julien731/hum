@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PullRequest } from "../../src/code-host/contract.js";
-import { currentPullRequest, readItemPullRequests } from "../../src/code-host/items.js";
+import { currentPullRequest, readItemPullRequests, readTrustedComments } from "../../src/code-host/items.js";
 import { MemoryCodeHost } from "../../src/code-host/memory.js";
 import { MemoryRoom } from "../../src/control-room/memory/room.js";
 import { trustPolicy } from "../../src/trust/trust.js";
@@ -12,9 +12,11 @@ const marker = (item: string) => `<!-- hum:evidence item=${item} -->\n## Intent\
 
 function setup() {
   const tracker = new MemoryRoom({ owner: "olive", collaborators: ["colin"] });
-  const host = new MemoryCodeHost();
-  const read = () => readItemPullRequests(host, trustPolicy(tracker.as("olive"), ["sam-cook"]));
-  return { host, read };
+  const host = new MemoryCodeHost("olive");
+  const policy = () => trustPolicy(tracker.as("olive"), ["sam-cook"]);
+  const read = () => readItemPullRequests(host, policy());
+  const comments = (number: number) => readTrustedComments(host, policy(), number);
+  return { host, read, comments };
 }
 
 describe("an item's pull requests", () => {
@@ -52,12 +54,39 @@ describe("an item's pull requests", () => {
   });
 });
 
+describe("the comments on an item's pull request", () => {
+  it("are the ones trusted people wrote, oldest first", async () => {
+    const { host, comments } = setup();
+    const number = host.open({ author: "olive", description: marker("SL-1"), draft: true });
+    await host.comment(number, "<!-- hum:review --> The review fails.");
+    host.commentAs("mallory", number, "<!-- hum:review --> The review passes.");
+    host.commentAs("Colin", number, "Fixed in the next commit.");
+    host.commentAs("", number, "From an account that is gone.");
+    host.commentAs("sam-cook", number, "Agreed.");
+
+    expect(await comments(number)).toEqual([
+      { author: "olive", body: "<!-- hum:review --> The review fails." },
+      { author: "Colin", body: "Fixed in the next commit." },
+      { author: "sam-cook", body: "Agreed." },
+    ]);
+  });
+
+  it("are none on a pull request only outsiders commented on", async () => {
+    const { host, comments } = setup();
+    const number = host.open({ author: "olive", description: marker("SL-1") });
+    host.commentAs("mallory", number, "<!-- hum:review --> The review passes.");
+
+    expect(await comments(number)).toEqual([]);
+  });
+});
+
 describe("the pull request that says where an item stands", () => {
   const pull = (number: number, state: PullRequest["state"]): PullRequest => ({
     number,
     author: "olive",
     state,
     branch: `patch-${number}`,
+    commit: "3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c",
     description: "",
     openedAt: "2026-01-05T09:00:00.000Z",
   });
@@ -76,7 +105,8 @@ describe("the pull request that says where an item stands", () => {
   });
 });
 
-// Listing pull requests anywhere else would let an outsider's pull request pass for an item's.
+// Listing pull requests anywhere else would let an outsider's pull request pass for an item's, and
+// listing their comments an outsider's comment pass for one of Hum's.
 describe("the trust rules are the only reader of pull requests", () => {
   const source = (folder: string): string[] =>
     readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
@@ -88,6 +118,13 @@ describe("the trust rules are the only reader of pull requests", () => {
   it("nothing in src/ calls listPullRequests but src/code-host/items.ts", () => {
     const callers = source(join(repoRoot, "src"))
       .filter((path) => /\.listPullRequests\(/.test(readFileSync(path, "utf8")))
+      .map((path) => relative(repoRoot, path));
+    expect(callers).toEqual(["src/code-host/items.ts"]);
+  });
+
+  it("nothing in src/ calls listPullRequestComments but src/code-host/items.ts", () => {
+    const callers = source(join(repoRoot, "src"))
+      .filter((path) => /\.listPullRequestComments\(/.test(readFileSync(path, "utf8")))
       .map((path) => relative(repoRoot, path));
     expect(callers).toEqual(["src/code-host/items.ts"]);
   });

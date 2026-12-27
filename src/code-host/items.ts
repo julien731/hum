@@ -4,7 +4,7 @@
 
 import { evidenceItem } from "../formats/evidence.js";
 import type { TrustPolicy } from "../trust/trust.js";
-import type { CodeHost, PullRequest } from "./contract.js";
+import type { CodeHost, PullRequest, PullRequestComment } from "./contract.js";
 
 export interface ItemPullRequests {
   /** Each item's pull requests, oldest first: opened by a trusted person, with the item's evidence marker. */
@@ -26,6 +26,22 @@ export async function readItemPullRequests(host: CodeHost, policy: TrustPolicy):
     byItem.set(item, [...(byItem.get(item) ?? []), pull]);
   }
   return { byItem, ignored };
+}
+
+/**
+ * The comments on a pull request that trusted people wrote, oldest first. Anyone can comment on a
+ * public repository, and copy what a comment of Hum's looks like.
+ */
+export async function readTrustedComments(
+  host: CodeHost,
+  policy: TrustPolicy,
+  number: number,
+): Promise<PullRequestComment[]> {
+  const trusted: PullRequestComment[] = [];
+  for (const comment of await host.listPullRequestComments(number)) {
+    if (await policy.isTrusted(comment.author)) trusted.push(comment);
+  }
+  return trusted;
 }
 
 /**

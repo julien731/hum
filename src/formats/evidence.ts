@@ -27,12 +27,20 @@ export interface Evidence {
     alwaysShown?: string[] | undefined;
   };
   /**
+   * What the final review and the QA pass said of the commit, criterion by criterion. Hum writes it
+   * when it hands the pull request to a person, and a later push takes it out: it no longer speaks
+   * for the commit.
+   */
+  review?: string | undefined;
+  /**
    * Which agents and models wrote and reviewed the change, so a reviewer knows what to watch for.
    * Left out when the project turns it off (`evidence.ai_disclosure: false` in hum/config.yaml).
    */
   aiDisclosure?: string | undefined;
   /** Where a reviewer's attention matters most. */
   reviewFocus: string;
+  /** The criteria the review and the QA pass didn't say the same of, one line each. Hum writes them. */
+  disagreements?: string[] | undefined;
 }
 
 /** In the order a description holds them. */
@@ -41,6 +49,7 @@ const SECTIONS = {
   proof: "Proof",
   deviations: "Deviations",
   risk: "Risk",
+  review: "Review",
   aiDisclosure: "AI disclosure",
   reviewFocus: "Where to look",
 } as const;
@@ -50,9 +59,10 @@ type SectionKey = keyof typeof SECTIONS;
 const KEYS = Object.keys(SECTIONS) as SectionKey[];
 const REQUIRED: readonly SectionKey[] = ["intent", "proof", "risk", "reviewFocus"];
 
-/** The parts of Proof and Risk that Hum writes itself. Each one ends its section. */
+/** The parts of Proof, Risk and Where to look that Hum writes itself. Each one ends its section. */
 const CHECKS = "Checks";
 const ALWAYS_SHOWN = "Always shown";
+const DISAGREEMENTS = "Review and QA disagree";
 
 const MARKER = /<!--\s*hum:evidence\s+item=([A-Z][A-Z0-9]*-\d+)\s*-->/;
 const LEVEL = /^\*\*Level:\*\*\s*(\w+)\s*$/;
@@ -91,8 +101,9 @@ function bodies(evidence: Evidence): Record<SectionKey, string | undefined> {
       evidence.risk.notes.trim(),
       listed(ALWAYS_SHOWN, evidence.risk.alwaysShown),
     ),
+    review: evidence.review?.trim(),
     aiDisclosure: evidence.aiDisclosure?.trim(),
-    reviewFocus: evidence.reviewFocus.trim(),
+    reviewFocus: joined(evidence.reviewFocus.trim(), listed(DISAGREEMENTS, evidence.disagreements)),
   };
 }
 
@@ -177,6 +188,10 @@ function splitOwned(text: string, title: string): { text: string; lines: string[
   };
 }
 
+/** The parts a description holds, without the ones it leaves out. */
+const written = <T extends object>(parts: T): Partial<T> =>
+  Object.fromEntries(Object.entries(parts).filter(([, value]) => value !== undefined)) as Partial<T>;
+
 export type ParsedEvidence = { ok: true; evidence: Evidence } | { ok: false; error: string };
 
 /**
@@ -209,23 +224,24 @@ export function parseEvidence(description: string): ParsedEvidence {
   const [top = "", ...below] = (read("proof") ?? "").split("\n");
   const commit = COMMIT.exec(top.trim())?.[1];
   const proof = splitOwned(commit === undefined ? (read("proof") ?? "") : below.join("\n"), CHECKS);
+  const focus = splitOwned(read("reviewFocus") ?? "", DISAGREEMENTS);
 
   return {
     ok: true,
     evidence: {
       item,
       intent: read("intent") ?? "",
-      ...(commit === undefined ? {} : { commit }),
       proof: proof.text,
-      ...(proof.lines === undefined ? {} : { checks: proof.lines }),
-      ...(read("deviations") === undefined ? {} : { deviations: read("deviations") }),
-      risk: {
-        level: level as RiskLevel,
-        notes: risk.text,
-        ...(risk.lines === undefined ? {} : { alwaysShown: risk.lines }),
-      },
+      risk: { level: level as RiskLevel, notes: risk.text, ...written({ alwaysShown: risk.lines }) },
       aiDisclosure: read("aiDisclosure"),
-      reviewFocus: read("reviewFocus") ?? "",
+      reviewFocus: focus.text,
+      ...written({
+        commit,
+        checks: proof.lines,
+        deviations: read("deviations"),
+        review: read("review"),
+        disagreements: focus.lines,
+      }),
     },
   };
 }

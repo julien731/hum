@@ -3,10 +3,21 @@
 // one after the other. `npm run test:tools` does the same with real agent tools on a real repository.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { MemoryLauncher } from "../../src/agents/memory.js";
+import { readSkill } from "../../src/agents/skills.js";
 import { makeSyncCommand } from "../../src/cli/sync.js";
 import { parseEvidence } from "../../src/formats/evidence.js";
 import { openProject } from "../../src/project/project.js";
@@ -14,6 +25,9 @@ import { checkItem } from "../../src/runs/check.js";
 import type { RunEnv } from "../../src/runs/env.js";
 import { startItem } from "../../src/runs/item.js";
 import { pushItem } from "../../src/runs/push.js";
+import { qaItem } from "../../src/runs/qa.js";
+import { readyItem } from "../../src/runs/ready.js";
+import { DIFF_FILE, reviewItem } from "../../src/runs/review.js";
 import { localWorkspace } from "../../src/runs/workspace.js";
 import { machine, merge } from "../cli/checkout.js";
 import { FakeGitHub } from "../control-room/github/fake-github.js";
@@ -107,6 +121,9 @@ async function trial() {
   git(origin, "init", "--quiet", "--bare", "--initial-branch", "main");
   const seed = scratch();
   cpSync(join(repoRoot, "test/fixtures/trial-project"), seed, { recursive: true });
+  if (!readFileSync(join(seed, "hum/config.yaml"), "utf8").includes("\nroles:")) {
+    appendFileSync(join(seed, "hum/config.yaml"), "roles:\n  strong-reasoning:\n    claude-code: opus\n");
+  }
   git(seed, "init", "--quiet", "--initial-branch", "main");
   git(seed, "add", ".");
   git(seed, "commit", "--quiet", "--message", "The pantry");
@@ -119,6 +136,7 @@ async function trial() {
     const cwd = scratch();
     git(cwd, "clone", "--quiet", origin, ".");
     const real = localWorkspace(() => cwd);
+    const launcher = new MemoryLauncher();
     const env: RunEnv = {
       ...machine(cwd, github).env,
       now: () => new Date(Date.now() + waited),
@@ -135,6 +153,8 @@ async function trial() {
         waited += ms;
       },
       read: (file) => readFileSync(join(cwd, file), "utf8"),
+      launcher: () => launcher,
+      skill: (name) => readSkill(name),
     };
     const project = async () => {
       const opened = await openProject(env);
@@ -145,6 +165,10 @@ async function trial() {
     return {
       cwd,
       env,
+      launcher,
+      review: async () => reviewItem(await project(), env, "PT-1"),
+      qa: async () => qaItem(await project(), env, "PT-1"),
+      ready: async () => readyItem(await project(), env, "PT-1"),
       start: async () => startItem(await project(), env, "PT-1"),
       check: async () => checkItem(await project(), env, "PT-1", given()),
       push: async () => pushItem(await project(), env, "PT-1", { evidence: given() }),
@@ -264,5 +288,71 @@ describe("the trial project, built with real git and its own checks", () => {
     const pulls = await github.as("olive").listPulls();
     expect(pulls).toHaveLength(1);
     expect(pulls[0]?.body).toContain(`**Commit:** ${fix}`);
+  }, 60_000);
+
+  it("is reviewed from a diff git never sees, checked by running, and handed to a person", async () => {
+    const { github, first } = await trial();
+    const { cwd, launcher } = first;
+    const verdicts = (verdict: string) =>
+      `\`\`\`json\n${JSON.stringify({
+        criteria: ["AC-1", "AC-2", "AC-3"].map((id) => ({ id, verdict, evidence: `${id} holds in test/totals.js.` })),
+      })}\n\`\`\``;
+    await first.start();
+    first.write({ "src/totals.js": TOTALS, "test/totals.js": TOTALS_TEST, "evidence.md": EVIDENCE });
+    const head = first.commit("Add up the notes of an ingredient");
+    await first.check();
+    github.report(head, [{ name: "test" }]);
+    expect((await first.push()).ok).toBe(true);
+    const status = () => git(cwd, "status", "--porcelain");
+    const clean = status();
+
+    launcher.answer((request) => {
+      const diff = readFileSync(join(request.cwd, DIFF_FILE), "utf8");
+      expect(diff).toContain("+export function total(notes) {");
+      expect(diff).toContain("test/totals.js");
+      expect(status()).toBe(clean);
+      return verdicts("passes");
+    });
+    const reviewed = await first.review();
+
+    expect(reviewed.err).toBe("");
+    expect(reviewed.out).toContain(`Review of PT-1, cycle 1, on ${head.slice(0, 9)}: passes`);
+    expect(reviewed.out).toContain("  Not independent: no session reported which agent tool built the item.");
+    expect(existsSync(join(cwd, DIFF_FILE))).toBe(false);
+    expect(status()).toBe(clean);
+
+    launcher.answer(
+      (request) => {
+        writeFileSync(join(request.cwd, "src/totals.js"), TOTALS.replace("sum + toGrams", "sum - toGrams"));
+        return verdicts("passes");
+      },
+      (request) => {
+        git(request.cwd, "commit", "--quiet", "--allow-empty", "--message", "A commit nobody asked for");
+        return verdicts("passes");
+      },
+      (request) => {
+        writeFileSync(join(request.cwd, "scratch.txt"), "1250\n");
+        return verdicts("passes");
+      },
+    );
+    const edited = await first.qa();
+    git(cwd, "checkout", "--", "src/totals.js");
+    const committed = await first.qa();
+    git(cwd, "reset", "--quiet", "--hard", head);
+    const checked = await first.qa();
+
+    expect(edited.err).toContain("The QA pass changed files git tracks");
+    expect(edited.err).toContain("\n  src/totals.js\n");
+    expect(committed.err).toContain(`The QA pass moved the checkout off ${head.slice(0, 9)}`);
+    expect(checked.err).toBe("");
+    expect(checked.out).toContain(`QA pass of PT-1 on ${head.slice(0, 9)}: passes`);
+
+    const handed = await first.ready();
+
+    expect(handed.err).toBe("");
+    const [pull] = await github.as("olive").listPulls();
+    expect(pull).toMatchObject({ draft: false, state: "open" });
+    expect(pull?.body).toContain(`## Review\n\n**Commit:** ${head}\n`);
+    expect(pull?.body).toContain("| AC-3 | passes | passes |");
   }, 60_000);
 });

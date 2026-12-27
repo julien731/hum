@@ -219,6 +219,129 @@ describe("the changes that aren't committed", () => {
   });
 });
 
+describe("the tracked files with changes that aren't committed", () => {
+  it("are none in a clean checkout, or in one with only new files", () => {
+    const { folder } = cloned({ "src/list.ts": "a\n" });
+    expect(workspace(folder).modified()).toEqual([]);
+
+    mkdirSync(join(folder, "notes"));
+    writeFileSync(join(folder, "notes/todo.md"), "todo\n");
+    writeFileSync(join(folder, "scratch.txt"), "x\n");
+
+    expect(workspace(folder).modified()).toEqual([]);
+    expect(workspace(folder).uncommitted().sort()).toEqual(["notes/todo.md", "scratch.txt"]);
+  });
+
+  it("are the files changed, staged, moved or gone", () => {
+    const { folder } = cloned({ "src/list.ts": "a\n", "src/old name.ts": "b\n", "src/gone.ts": "c\n" });
+    writeFileSync(join(folder, "src/list.ts"), "changed\n");
+    writeFileSync(join(folder, "src/staged.ts"), "new\n");
+    git(folder, "add", "src/staged.ts");
+    git(folder, "mv", "src/old name.ts", "src/new name.ts");
+    rmSync(join(folder, "src/gone.ts"));
+    writeFileSync(join(folder, "src/loose.ts"), "not tracked\n");
+
+    expect(workspace(folder).modified().sort()).toEqual([
+      "src/gone.ts",
+      "src/list.ts",
+      "src/new name.ts",
+      "src/staged.ts",
+    ]);
+  });
+
+  it("are only the project's, from its root, when the project is a folder of the repository", () => {
+    const { folder } = cloned({ "apps/web/src/list.ts": "a\n", "README.md": "# Box\n" });
+    writeFileSync(join(folder, "apps/web/src/list.ts"), "changed\n");
+    writeFileSync(join(folder, "README.md"), "# Changed\n");
+
+    expect(workspace(join(folder, "apps/web")).modified()).toEqual(["src/list.ts"]);
+  });
+});
+
+describe("a file lent to an agent", () => {
+  const exclude = (folder: string) => readFileSync(join(folder, ".git/info/exclude"), "utf8");
+  const lines = (folder: string) =>
+    exclude(folder)
+      .split("\n")
+      .filter((line) => line === ".hum-review.diff");
+
+  it("is at the project's root, where git neither tracks nor reports it, until it is taken back", () => {
+    const { folder } = cloned({ "src/list.ts": "a\n" });
+    const checkout = workspace(folder);
+
+    const takeBack = checkout.lend(".hum-review.diff", "diff --git a/src/list.ts b/src/list.ts\n");
+
+    expect(readFileSync(join(folder, ".hum-review.diff"), "utf8")).toBe("diff --git a/src/list.ts b/src/list.ts\n");
+    expect(checkout.uncommitted()).toEqual([]);
+    expect(checkout.modified()).toEqual([]);
+    expect(git(folder, "status", "--porcelain")).toBe("");
+
+    takeBack();
+
+    expect(existsSync(join(folder, ".hum-review.diff"))).toBe(false);
+    expect(() => takeBack()).not.toThrow();
+  });
+
+  it("is named once in git's own list of files to leave alone, however often it is lent", () => {
+    const { folder } = cloned();
+    const checkout = workspace(folder);
+
+    checkout.lend(".hum-review.diff", "first\n")();
+    checkout.lend(".hum-review.diff", "second\n");
+
+    expect(lines(folder)).toHaveLength(1);
+    expect(readFileSync(join(folder, ".hum-review.diff"), "utf8")).toBe("second\n");
+  });
+
+  it("keeps what the list already holds, with or without a last line break", () => {
+    const { folder } = cloned();
+    writeFileSync(join(folder, ".git/info/exclude"), "*.log");
+
+    workspace(folder).lend(".hum-review.diff", "diff\n");
+
+    expect(exclude(folder)).toBe("*.log\n.hum-review.diff\n");
+
+    writeFileSync(join(folder, ".git/info/exclude"), "# Mine\n*.log\n");
+    workspace(folder).lend(".hum-review.diff", "diff\n");
+
+    expect(exclude(folder)).toBe("# Mine\n*.log\n.hum-review.diff\n");
+  });
+
+  it("starts the list when the checkout has none", () => {
+    const { folder } = cloned();
+    rmSync(join(folder, ".git/info"), { recursive: true, force: true });
+
+    workspace(folder).lend(".hum-review.diff", "diff\n");
+
+    expect(exclude(folder)).toBe(".hum-review.diff\n");
+    expect(workspace(folder).uncommitted()).toEqual([]);
+  });
+
+  it("is at the project's root when the project is a folder of the repository", () => {
+    const { folder } = cloned({ "apps/web/src/list.ts": "a\n" });
+    const checkout = workspace(join(folder, "apps/web"));
+
+    const takeBack = checkout.lend(".hum-review.diff", "diff\n");
+
+    expect(existsSync(join(folder, "apps/web/.hum-review.diff"))).toBe(true);
+    expect(lines(folder)).toHaveLength(1);
+    expect(checkout.uncommitted()).toEqual([]);
+    takeBack();
+    expect(existsSync(join(folder, "apps/web/.hum-review.diff"))).toBe(false);
+  });
+
+  it("goes in a worktree's own checkout", () => {
+    const folder = repository();
+    const tree = join(scratch(), "tree");
+    git(folder, "worktree", "add", "--quiet", "-b", "hum/SL-3", tree);
+
+    workspace(tree).lend(".hum-review.diff", "diff\n");
+
+    expect(existsSync(join(tree, ".hum-review.diff"))).toBe(true);
+    expect(workspace(tree).uncommitted()).toEqual([]);
+  });
+});
+
 describe("what the commit a checkout is on holds", () => {
   it("is a file that was committed, changed since or not, and no file that is only new or staged", () => {
     const { folder } = cloned({ "package.json": "{}\n", "src/list.ts": "a\n" });
@@ -289,6 +412,63 @@ describe("an item's branch against the default branch", () => {
     expect(comparison.addedLines("src/café.ts")).toEqual([1]);
     expect(comparison.addedLines("src/renamed.ts")).toEqual([]);
     expect(comparison.addedLines("src/old.ts")).toEqual([]);
+  });
+
+  it("gives each file's diff as git writes it, and none for a file that only moved or isn't text", () => {
+    const { folder } = cloned(base);
+    writeFileSync(
+      join(folder, "src/list.ts"),
+      "export const one = 1;\n// Adds.\nexport const two = 2;\nexport const three = 3;\n",
+    );
+    rmSync(join(folder, "src/old.ts"));
+    renameSync(join(folder, "src/moved.ts"), join(folder, "src/renamed.ts"));
+    writeFileSync(join(folder, "src/café.ts"), "export const coffee = true;\n");
+    writeFileSync(join(folder, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x09]));
+    commit(folder);
+
+    const comparison = workspace(folder).compare("main");
+
+    expect(
+      comparison
+        .patch("src/list.ts")
+        ?.split("\n")
+        .filter((line) => !line.startsWith("index ")),
+    ).toEqual([
+      "diff --git a/src/list.ts b/src/list.ts",
+      "--- a/src/list.ts",
+      "+++ b/src/list.ts",
+      "@@ -1,2 +1,4 @@",
+      " export const one = 1;",
+      "+// Adds.",
+      " export const two = 2;",
+      "+export const three = 3;",
+    ]);
+    expect(comparison.patch("src/café.ts")).toMatch(
+      /^diff --git a\/src\/café\.ts b\/src\/café\.ts\n[\s\S]*\n\+export const coffee = true;$/,
+    );
+    expect(comparison.patch("src/old.ts")).toMatch(
+      /\n--- a\/src\/old\.ts\n\+\+\+ \/dev\/null\n[\s\S]*\n-export const old = true;$/,
+    );
+    expect(comparison.patch("src/renamed.ts")).toBeUndefined();
+    expect(comparison.patch("src/moved.ts")).toBeUndefined();
+    expect(comparison.patch("logo.png")).toBeUndefined();
+    expect(comparison.patch("src/never.ts")).toBeUndefined();
+  });
+
+  it("names a file's diff from the project's root, whatever the person's own git settings are", () => {
+    const { folder } = cloned({ "apps/web/src/list.ts": "a\n", "README.md": "# Box\n" });
+    git(folder, "config", "diff.noprefix", "true");
+    git(folder, "config", "color.ui", "always");
+    writeFileSync(join(folder, "apps/web/src/list.ts"), "a\nb\n");
+    writeFileSync(join(folder, "README.md"), "# Changed\n");
+    commit(folder);
+
+    const comparison = workspace(join(folder, "apps/web")).compare("main");
+
+    expect(comparison.patch("src/list.ts")).toMatch(
+      /^diff --git a\/src\/list\.ts b\/src\/list\.ts\n[\s\S]*\n@@ -1 \+1,2 @@\n a\n\+b$/,
+    );
+    expect(comparison.patch("README.md")).toBeUndefined();
   });
 
   it("reads the commit, not the files on disk", () => {

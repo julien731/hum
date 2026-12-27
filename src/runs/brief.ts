@@ -8,6 +8,8 @@ import { scanFences } from "../formats/markdown.js";
 import type { Plan, WorkItem } from "../model/documents.js";
 import { checksPassed, type RunItem, type RunRecord } from "../model/records.js";
 import type { Role } from "../model/roles.js";
+import { findingLine, type PostedReview, rulingLine } from "../review/comment.js";
+import { VERDICT_WORDS } from "../review/result.js";
 import { rulesTouching } from "../scheduler/footprint.js";
 import { limitsText } from "./budget.js";
 import { branchOf } from "./cache.js";
@@ -98,6 +100,11 @@ export function renderBrief(input: BriefInput): string {
           `    hum item check ${item.id}`,
           "  Once they pass, to push it, open or update the draft pull request and wait for CI:",
           `    hum item push ${item.id} --evidence <file>`,
+          "  Once CI has passed, to have the commit reviewed, and checked by running it:",
+          `    hum item review ${item.id}`,
+          `    hum item qa ${item.id}`,
+          "  Once both have passed, to hand the pull request to a person:",
+          `    hum item ready ${item.id}`,
           "",
         ]),
     ...(structure.length === 0
@@ -126,8 +133,37 @@ export interface StandingInput {
   run: RunRecord;
   item: RunItem;
   pullRequest: { number: number; state: PullRequestState; description?: string } | undefined;
+  /** The last review the pull request holds, as a trusted account posted it. */
+  review?: PostedReview | undefined;
   /** The questions asked on the item, with the answers trusted people gave. */
   questions: readonly AskedEscalation[];
+}
+
+/** What the last review left open: the criteria that don't pass, its major findings and the explanations it refused. */
+function reviewStanding(item: RunItem, review: PostedReview | undefined): string[] {
+  if (review === undefined) return [];
+  const contested = item.reviews.at(-1)?.contested ?? [];
+  const open = [
+    ...review.verdicts
+      .filter((each) => each.verdict !== "passes")
+      .map((each) => `${each.criterion} ${VERDICT_WORDS[each.verdict]}: ${each.evidence}`),
+    ...review.findings.filter((finding) => finding.severity === "major").map(findingLine),
+    ...review.rulings.filter((ruling) => !ruling.accepted).map(rulingLine),
+    ...contested.map((each) => `${each.finding} is contested: ${each.reason}`),
+  ];
+  return [
+    `  Review: cycle ${review.cycle} ${review.result} on ${review.commit.slice(0, 9)}.`,
+    ...open.map((line) => indent(line, "    ")),
+  ];
+}
+
+function qaStanding(item: RunItem): string[] {
+  const qa = item.qaPasses.at(-1);
+  if (qa === undefined) return [];
+  const failed = qa.verdicts
+    .filter((each) => each.verdict === "fails")
+    .map((each) => `    ${each.criterion} fails${each.evidence === undefined ? "" : `: ${each.evidence}`}`);
+  return [`  QA pass: ${qa.result} on ${qa.commit.slice(0, 9)}.`, ...failed];
 }
 
 /** Where a started item stands, for a session that has nothing else to go on. */
@@ -158,6 +194,8 @@ export function renderStanding(input: StandingInput): string {
       ? []
       : [`  Checks: ${checksPassed(item.checks) ? "passed" : "failed"} on ${item.checks.commit.slice(0, 9)}.`]),
     ...(item.ci === undefined ? [] : [`  CI: ${CI_WORDS[item.ci.result]} on ${item.ci.commit.slice(0, 9)}.`]),
+    ...reviewStanding(item, input.review),
+    ...qaStanding(item),
     ...(item.outcome === "blocked" ? [`  Blocked: ${item.blockedReason ?? ""}`] : []),
     ...(pullRequest?.description === undefined || pullRequest.description.trim() === ""
       ? []

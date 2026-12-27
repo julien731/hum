@@ -1,10 +1,22 @@
 // The checkout an item is built in. An item's work lives on the branch `hum/<item ID>` (M2/TD-7).
 
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { type Comparison, parseAddedLines, parseNameStatus } from "../checks/comparison.js";
+import { dirname, join, resolve } from "node:path";
+import { type Comparison, parseAddedLines, parseNameStatus, parsePatches } from "../checks/comparison.js";
 
 /** What one of the project's check commands answered. */
 export interface CommandResult {
@@ -29,6 +41,8 @@ export interface Workspace {
   head(): string | undefined;
   /** The project's files with changes that aren't committed, new files included, from the project's root. */
   uncommitted(): string[];
+  /** The files git tracks whose changes aren't committed, from the project's root. */
+  modified(): string[];
   /** Whether the commit the checkout is on holds this path, given from the project's root. */
   committed(path: string): boolean;
   /**
@@ -43,6 +57,12 @@ export interface Workspace {
   run(command: string, timeoutMs: number): Promise<CommandResult>;
   /** Pushes a branch to `origin`. Throws with git's own words when git refuses. */
   push(branch: string): void;
+  /**
+   * Leaves a file at the project's root for an agent to read, where git neither tracks nor reports
+   * it, and answers what removes it. An agent without write access reads files and runs nothing, so
+   * what it needs from git is handed to it this way.
+   */
+  lend(name: string, text: string): () => void;
 }
 
 const MINUTE = 60_000;
@@ -126,20 +146,8 @@ export function localWorkspace(cwd: () => string): Workspace {
       }
     },
     head: () => quiet(cwd(), ["rev-parse", "--verify", "--quiet", "HEAD"]),
-    uncommitted() {
-      // Each entry is two letters, a space and a path. A file that moved is followed by where it was.
-      const fields = raw(cwd(), ["status", "--porcelain", "-z", "--untracked-files=all", "--", "."]).split("\0");
-      const prefix = quiet(cwd(), ["rev-parse", "--show-prefix"]) ?? "";
-      const paths: string[] = [];
-      for (let at = 0; at < fields.length; at++) {
-        const field = fields[at] ?? "";
-        if (field.length < 4) continue;
-        const path = field.slice(3);
-        paths.push(path.startsWith(prefix) ? path.slice(prefix.length) : path);
-        if (field.startsWith("R") || field.startsWith("C")) at++;
-      }
-      return paths;
-    },
+    uncommitted: () => status(cwd(), "all"),
+    modified: () => status(cwd(), "no"),
     committed: (path) => quiet(cwd(), ["cat-file", "-e", `HEAD:./${path}`]) !== undefined,
     compare(base) {
       const has = (ref: string) => quiet(cwd(), ["rev-parse", "--verify", "--quiet", ref]) !== undefined;
@@ -168,6 +176,7 @@ export function localWorkspace(cwd: () => string): Workspace {
         }
       };
       let added: Map<string, number[]> | undefined;
+      let patches: Map<string, string> | undefined;
       return {
         base: from,
         changes,
@@ -176,6 +185,10 @@ export function localWorkspace(cwd: () => string): Workspace {
         addedLines(path) {
           added ??= parseAddedLines(raw(cwd(), [...diff, "--unified=0", from, "HEAD"]));
           return added.get(path) ?? [];
+        },
+        patch(path) {
+          patches ??= parsePatches(raw(cwd(), [...diff, from, "HEAD"]));
+          return patches.get(path);
         },
       };
     },
@@ -235,7 +248,35 @@ export function localWorkspace(cwd: () => string): Workspace {
         throw said(error);
       }
     },
+    lend(name, text) {
+      // Git's own list of files to leave alone, which no commit carries.
+      const exclude = resolve(cwd(), git(cwd(), ["rev-parse", "--git-path", "info/exclude"]));
+      const listed = existsSync(exclude) ? readFileSync(exclude, "utf8").split("\n") : [];
+      if (!listed.includes(name)) {
+        mkdirSync(dirname(exclude), { recursive: true });
+        appendFileSync(exclude, `${listed.at(-1) === "" || listed.length === 0 ? "" : "\n"}${name}\n`);
+      }
+      const file = join(cwd(), name);
+      writeFileSync(file, text);
+      return () => rmSync(file, { force: true });
+    },
   };
+}
+
+/** The project's files `git status` reports, from the project's root. `untracked` is git's own option. */
+function status(cwd: string, untracked: "all" | "no"): string[] {
+  // Each entry is two letters, a space and a path. A file that moved is followed by where it was.
+  const fields = raw(cwd, ["status", "--porcelain", "-z", `--untracked-files=${untracked}`, "--", "."]).split("\0");
+  const prefix = quiet(cwd, ["rev-parse", "--show-prefix"]) ?? "";
+  const paths: string[] = [];
+  for (let at = 0; at < fields.length; at++) {
+    const field = fields[at] ?? "";
+    if (field.length < 4) continue;
+    const path = field.slice(3);
+    paths.push(path.startsWith(prefix) ? path.slice(prefix.length) : path);
+    if (field.startsWith("R") || field.startsWith("C")) at++;
+  }
+  return paths;
 }
 
 const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;

@@ -1,6 +1,6 @@
 ---
 name: build
-description: Builds one work item of a Hum project, from ready to a draft pull request whose checks pass and whose description shows the evidence for each acceptance criterion. Use when the user asks to build, start, resume or carry on with a work item, usually by its ID, such as SL-2.
+description: Builds one work item of a Hum project, from ready to a pull request a person can accept, with passing checks, a clean review and the evidence for each acceptance criterion in its description. Use when the user asks to build, start, resume or carry on with a work item, usually by its ID, such as SL-2.
 allowed-tools: Bash(node:*)
 metadata:
   hum-role: strong-reasoning
@@ -8,7 +8,7 @@ metadata:
 
 # Build one item
 
-The goal is one work item delivered: every acceptance criterion met, with evidence a reviewer can check, in a draft pull request whose checks pass.
+The goal is one work item delivered: every acceptance criterion met, with evidence a reviewer can check, in a pull request whose checks pass and whose review is clean, ready for a person to accept.
 
 Hum's command-line tool ships inside this plugin. Its path is relative to the folder that holds this `SKILL.md` file (the skill folder). Wherever this text or the tool's output says `hum`, run:
 
@@ -34,7 +34,7 @@ If the brief names files under `references/`, read them in this skill's folder b
 
 An item is done when every acceptance criterion has evidence, the project's checks and CI pass, and the final review leaves no major finding open. A person then accepts it by merging its pull request. Hum never merges, and neither do you.
 
-Your part ends when `hum item push` reports that CI passed, or that the project has none. Tell the user the draft pull request waits for its review, and leave it a draft.
+Your part ends when `hum item ready` has handed the pull request to a person. Tell the user it waits for them.
 
 How you get there is yours to choose: what to read first, whether to write the tests before the code, how to split the commits, whether to hand part of the work to another agent. Hum fixes only the steps that are plain code, and each of them refuses to run before what it depends on has passed.
 
@@ -53,6 +53,34 @@ hum item push <ID> --evidence <file>
 Pushes the commit whose checks passed, opens the item's draft pull request, or updates it, and waits for CI. It prints CI's failures. When CI is still running after a minute and a half it says so: run it again to go on waiting, or pass `--wait <minutes>`. After the first push, `--evidence` is only needed when the evidence changes.
 
 ```
+hum item review <ID>
+```
+
+Starts the item's one independent review, on the commit CI passed on. It runs in another agent tool, on another family of models when the project has one, with nothing of this session: only the item as its plan states it and the change. It gives a verdict for each acceptance criterion, findings that are major or minor, and a strict result.
+
+A major finding is fixed, or contested:
+
+```
+hum item contest <ID> --finding <F1> --reason "<why>"
+```
+
+Contest a finding when the reviewer is wrong about the item, not to save a fix: the next review is told your reason and rules on it. After a fix, the commit is new, so it is checked, pushed and reviewed again. Each review counts as a review cycle, and the cycle that doesn't pass with none left stops the item and asks a person.
+
+```
+hum item qa <ID>
+```
+
+Starts the QA pass: another run with nothing of this session, which exercises the result against each acceptance criterion by running it, where the review reads it. A criterion that fails when run is yours to fix. A project can turn this pass off, and the command says so.
+
+Both commands wait for a whole agent run, which can take 20 or 30 minutes. Give each a time limit that long, or start it in the background and wait for it, if your tool cuts a long command short: a command that is cut short has judged nothing, and has to start again.
+
+```
+hum item ready <ID>
+```
+
+Hands the pull request to a person, once the checks, CI, the review and the QA pass have all passed on the commit it holds. It writes their verdicts into the evidence and marks the pull request ready for review.
+
+```
 hum item block <ID> --reason "<why>" --question "<what to ask>"
 ```
 
@@ -65,7 +93,7 @@ hum report problem --title "<title>" --description "<what happened>"
 
 Files work you find outside this item (a bug that was already there, a missing case next door) and problems with Hum itself (a command that fails, guidance that turned out wrong). The item stays the size its plan gave it, and what you found isn't lost.
 
-Every command ends with the budget line: the time, fix rounds and review cycles used and left. A check that fails again after a fix counts as a local fix round, and so does CI as a CI fix round. At a limit Hum stops the item and asks a person, which is the intended outcome when the same failure keeps coming back.
+Every command ends with the budget line: the time, fix rounds and review cycles used and left, and what the review and the QA pass reported spending. A check that fails again after a fix counts as a local fix round, and so does CI as a CI fix round. At a limit Hum stops the item and asks a person, which is the intended outcome when the same failure keeps coming back.
 
 ## Evidence
 

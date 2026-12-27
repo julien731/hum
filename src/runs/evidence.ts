@@ -5,9 +5,11 @@
 
 import { type Evidence, parseEvidence, type RiskLevel } from "../formats/evidence.js";
 import type { WorkItem } from "../model/documents.js";
-import type { ChecksRun, RunItem } from "../model/records.js";
+import type { ChecksRun, QaPass, RunItem } from "../model/records.js";
 import type { AgentTool } from "../model/roles.js";
-import { BUILD_STEP } from "./record.js";
+import { findingLine, NOT_INDEPENDENT, type PostedReview } from "../review/comment.js";
+import { VERDICT_WORDS } from "../review/result.js";
+import { BUILD_STEP, QA_STEP, REVIEW_STEP } from "./record.js";
 
 /** The builder's part of an item's evidence. */
 export interface BuilderEvidence {
@@ -83,7 +85,17 @@ const TOOL_NAMES: Record<AgentTool, string> = {
   opencode: "OpenCode",
 };
 
-/** Which tools and models built the item, from its run. A person's own terminal isn't one. */
+/** The tool and the model of the last step of a kind, with the role it asked for. */
+function lastBy(item: RunItem, name: string): string | undefined {
+  const step = item.steps.findLast((each) => each.step === name && each.tool !== undefined);
+  if (step?.tool === undefined) return undefined;
+  return `${TOOL_NAMES[step.tool]} with ${step.model ?? "a model it didn't report"} (${step.role} role)`;
+}
+
+/**
+ * Which tools and models built the item, reviewed it and ran its QA pass, from its run. A person's
+ * own terminal isn't one.
+ */
 export function disclosure(item: RunItem): string {
   const pairings: string[] = [];
   let role = "";
@@ -93,8 +105,50 @@ export function disclosure(item: RunItem): string {
     const pairing = `${TOOL_NAMES[step.tool]} with ${step.model ?? "a model it didn't report"}`;
     if (pairings.at(-1) !== pairing) pairings.push(pairing);
   }
-  if (pairings.length === 0) return "Built in a session that didn't report its agent tool.";
-  return `Built by ${pairings.join(", then ")} (${role} role).`;
+  const reviewed = lastBy(item, REVIEW_STEP);
+  const checked = lastBy(item, QA_STEP);
+  return [
+    pairings.length === 0
+      ? "Built in a session that didn't report its agent tool."
+      : `Built by ${pairings.join(", then ")} (${role} role).`,
+    ...(reviewed === undefined ? [] : [`Reviewed by ${reviewed}.`]),
+    ...(checked === undefined ? [] : [`QA pass by ${checked}.`]),
+  ].join(" ");
+}
+
+/**
+ * The Review section of the evidence: what the review and the QA pass said of the commit a person
+ * is asked to look at. `qa` is undefined when the project runs no QA pass.
+ */
+export function reviewSection(review: PostedReview, qa: QaPass | undefined): string {
+  const checked = (criterion: string) => {
+    if (qa === undefined) return "";
+    const verdict = qa.verdicts.find((each) => each.criterion === criterion)?.verdict;
+    return verdict === undefined ? " |" : ` ${VERDICT_WORDS[verdict]} |`;
+  };
+  const minor = review.findings.filter((finding) => finding.severity === "minor");
+  return [
+    `**Commit:** ${review.commit}`,
+    "",
+    `The final review passed in cycle ${review.cycle}, as a ${review.depth} review of ${
+      review.changedLines === 1 ? "1 changed line" : `${review.changedLines} changed lines`
+    }. ${qa === undefined ? "The project runs no QA pass." : "The QA pass passed."}`,
+    ...(review.independent ? [] : ["", NOT_INDEPENDENT]),
+    "",
+    qa === undefined ? "| Criterion | Review |" : "| Criterion | Review | QA pass |",
+    qa === undefined ? "|---|---|" : "|---|---|---|",
+    ...review.verdicts.map(
+      (each) => `| ${each.criterion} | ${VERDICT_WORDS[each.verdict]} |${checked(each.criterion)}`,
+    ),
+    ...(minor.length === 0
+      ? []
+      : [
+          "",
+          "Minor findings, which don't fail the review:",
+          "",
+          ...minor.map((finding) => `- ${findingLine(finding)}`),
+        ]),
+  ].join("\n");
 }
 
 /** One line per check of the last run, as the description shows them. */

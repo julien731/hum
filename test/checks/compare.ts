@@ -31,6 +31,32 @@ export function addedLines(before: string, after: string): number[] {
   return added;
 }
 
+/** One hunk holding every line, which is how a short file's diff reads. */
+function patchOf(path: string, from: string, before: string | undefined, after: string | undefined): string {
+  const a = before === undefined ? [] : before.split("\n");
+  const b = after === undefined ? [] : after.split("\n");
+  const added = new Set(addedLines(before ?? "", after ?? "").filter((line) => line <= b.length));
+  const body: string[] = [];
+  let i = 0;
+  for (let j = 0; j < b.length; j++) {
+    if (added.has(j + 1)) {
+      body.push(`+${b[j]}`);
+      continue;
+    }
+    while (i < a.length && a[i] !== b[j]) body.push(`-${a[i++]}`);
+    body.push(` ${b[j]}`);
+    i++;
+  }
+  while (i < a.length) body.push(`-${a[i++]}`);
+  return [
+    `diff --git a/${from} b/${path}`,
+    before === undefined ? "--- /dev/null" : `--- a/${from}`,
+    after === undefined ? "+++ /dev/null" : `+++ b/${path}`,
+    `@@ -${before === undefined ? 0 : 1},${a.length} +${after === undefined ? 0 : 1},${b.length} @@`,
+    ...body,
+  ].join("\n");
+}
+
 /** `moved` maps a file's new path to the one it had. */
 export function comparisonOf(before: Files, after: Files, moved: Files = {}): Comparison {
   const from = new Set(Object.values(moved));
@@ -52,6 +78,11 @@ export function comparisonOf(before: Files, after: Files, moved: Files = {}): Co
       const now = after[path];
       if (now === undefined) return [];
       return addedLines(before[moved[path] ?? path] ?? "", now).filter((line) => line <= now.split("\n").length);
+    },
+    patch(path) {
+      const from = moved[path] ?? path;
+      if (before[from] === after[path]) return undefined;
+      return patchOf(path, from, before[from], after[path]);
     },
   };
 }

@@ -11,7 +11,18 @@ import { validatePath } from "../../src/formats/project.js";
 import { SpecFrontmatterSchema } from "../../src/formats/spec.js";
 import { FEATURE_NAME } from "../../src/model/documents.js";
 import { repoRoot } from "../helpers.js";
-import { namespaced, openSandbox, planTrials, readSandbox, trialFiles, wrongInRuns } from "./trial.mjs";
+import {
+  namespaced,
+  openSandbox,
+  planTrials,
+  readModels,
+  readSandbox,
+  reviewIn,
+  trialFiles,
+  trialRoles,
+  wrongInHandOver,
+  wrongInRuns,
+} from "./trial.mjs";
 
 const temps: string[] = [];
 afterEach(() => {
@@ -66,6 +77,20 @@ describe("a trial's namespace", () => {
     }
   });
 
+  it("gets the roles it is given, with a model to review another family's work or without", () => {
+    const models = { claude: "sonnet", codex: "gpt-5.5", opencode: "openai/gpt-5.5" };
+    const roles = (otherFamily: boolean) =>
+      parseConfig(
+        namespaced(original, { ...namespace, roles: trialRoles(models, otherFamily) })["hum/config.yaml"] ?? "",
+        "hum/config.yaml",
+      ).value?.roles;
+    const each = { "claude-code": "sonnet", codex: "gpt-5.5", opencode: "openai/gpt-5.5" };
+
+    expect(roles(true)).toEqual({ "strong-reasoning": each, "different-family": each });
+    expect(roles(false)).toEqual({ "strong-reasoning": each });
+    expect(parseConfig(files["hum/config.yaml"] ?? "", "hum/config.yaml").value?.roles).toEqual({});
+  });
+
   it("doesn't touch the code", () => {
     const code = (all: Record<string, string>) =>
       Object.fromEntries(Object.entries(all).filter(([path]) => !path.startsWith("hum/")));
@@ -102,6 +127,22 @@ describe("the trials of a run", () => {
       expect(new Set(trials.map((trial) => trial[field])).size).toBe(4);
     }
     expect(planTrials(["claude"]).builds[0]?.key).not.toBe(builds[0]?.key);
+  });
+
+  it("expects an independent review of a build whose reviewing tool is on the machine, and none for the handover", () => {
+    const all = planTrials(["claude", "codex", "opencode"]);
+    const alone = planTrials(["claude", "opencode"], ["claude", "opencode"]);
+    const one = planTrials(["claude"], ["claude", "codex"]);
+
+    expect(all.builds.map((trial) => [trial.tool, trial.otherFamily, trial.independent])).toEqual([
+      ["claude", true, true],
+      ["codex", true, true],
+      ["opencode", true, true],
+    ]);
+    expect(all.handover).toMatchObject({ otherFamily: false, independent: false });
+    // Claude Code's work goes to Codex CLI, which this machine doesn't have. OpenCode reviews its own.
+    expect(alone.builds.map((trial) => trial.independent)).toEqual([false, true]);
+    expect(one.builds.map((trial) => trial.independent)).toEqual([true]);
   });
 
   it("has no handover with one tool", () => {
@@ -144,12 +185,117 @@ describe("what CI says of a build's last commit", () => {
   });
 });
 
+describe("what a build leaves for a person", () => {
+  const sha = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d";
+  const trial = { item: "T4FA9C10-1", independent: true };
+  const review = { item: trial.item, cycle: 1, commit: sha, result: "passes", independent: true };
+  const comment = (posted: object) => ({
+    body: `<!-- hum:review ${JSON.stringify(posted)} -->\n## Review of ${trial.item}`,
+  });
+  const body = (lines: string[] = []) =>
+    [
+      `<!-- hum:evidence item=${trial.item} -->`,
+      "## Proof",
+      "",
+      `**Commit:** ${sha}`,
+      "",
+      "- Tests: passed",
+      "- The guard on tests: passed",
+      "- The comment check: passed",
+      "",
+      "## Review",
+      "",
+      `**Commit:** ${sha}`,
+      "",
+      "The final review passed in cycle 1, as a light review of 12 changed lines. The QA pass passed.",
+      ...lines,
+      "",
+      "## AI disclosure",
+      "",
+      "Built by Claude Code with sonnet (strong-reasoning role). Reviewed by Codex CLI with gpt-5.5 (different-family role).",
+      "",
+    ].join("\n");
+  const pull = (text = body(), draft = false) => ({ body: text, draft, head: { sha } });
+  const wrong = (
+    over: { pull?: ReturnType<typeof pull>; comments?: Array<{ body: string }>; expected?: boolean } = {},
+  ) =>
+    wrongInHandOver(
+      { ...trial, independent: over.expected ?? true },
+      over.pull ?? pull(),
+      over.comments ?? [comment(review)],
+      ["claude"],
+    );
+
+  it("is nothing wrong for a pull request marked ready, with its evidence and a passing review of the last commit", () => {
+    expect(wrong()).toBeUndefined();
+  });
+
+  it.each([
+    ["the pull request is still a draft: `hum item ready` didn't hand it over", { pull: pull(body(), true) }],
+    ["the description isn't the item's evidence", { pull: pull(body().replace("hum:evidence", "hum:note")) }],
+    ["the evidence isn't for the last commit pushed", { pull: pull(body().replaceAll(sha, "0".repeat(40))) }],
+    [
+      'the evidence doesn\'t show "The guard on tests" as passed',
+      { pull: pull(body().replace("- The guard on tests: passed\n", "")) },
+    ],
+    ["the evidence doesn't say Claude Code built it", { pull: pull(body().replace("Claude Code", "A person")) }],
+    [
+      "the evidence has no Review section for the last commit",
+      { pull: pull(body().replace("## Review\n", "## Notes\n")) },
+    ],
+    [
+      "the evidence doesn't say the QA pass passed",
+      { pull: pull(body().replace("The QA pass passed.", "The project runs no QA pass.")) },
+    ],
+    [
+      "the evidence says the review was not independent",
+      { pull: pull(body(["", "This review was not independent: it ran in a fresh context."])) },
+    ],
+    ["the evidence doesn't say the review was not independent", { expected: false }],
+    ["the pull request has no review comment", { comments: [{ body: "Looks good to me." }] }],
+    ["the last review isn't of the last commit pushed", { comments: [comment({ ...review, commit: "0".repeat(40) })] }],
+    ["the last review didn't pass", { comments: [comment(review), comment({ ...review, cycle: 2, result: "fails" })] }],
+    [
+      "the review was independent, and the other way round was expected",
+      {
+        expected: false,
+        pull: pull(body(["", "This review was not independent: it ran in a fresh context."])),
+      },
+    ],
+  ])("is that %s", (what, over) => {
+    expect(wrong(over)).toBe(what);
+  });
+
+  it("reads the last review of the item, and skips what isn't one", () => {
+    const other = comment({ ...review, item: "T4FA9C11-1", cycle: 7 });
+    const broken = { body: "<!-- hum:review {not json} -->" };
+
+    expect(
+      reviewIn([comment(review), comment({ ...review, cycle: 2 }), other, broken, { body: null }], trial.item),
+    ).toMatchObject({
+      cycle: 2,
+    });
+    expect(reviewIn([other, broken, {}], trial.item)).toBeUndefined();
+  });
+});
+
+describe("the models a run reviews with", () => {
+  it("are the trial's own, unless .env names another for a tool", () => {
+    const own = readModels(folder({}));
+    const asked = readModels(folder({ ".env": "HUM_TEST_CODEX_MODEL=gpt-5.5\nHUM_TEST_CLAUDE_MODEL=\n" }));
+
+    expect(Object.keys(own)).toEqual(["claude", "codex", "opencode"]);
+    expect(asked).toEqual({ ...own, codex: "gpt-5.5" });
+  });
+});
+
 describe("what a build session is given", () => {
   const open = () =>
     openSandbox({
       root: repoRoot,
       repository: "sandbox-owner/sandbox",
       token: "made-up-token",
+      models: readModels(repoRoot),
       run: "20261201094100-4fa9c1",
       script: "hum.js",
       temp: () => "",

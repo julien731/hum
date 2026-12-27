@@ -1,6 +1,7 @@
 // The part of `npm run test:tools` that builds an item for real: the trial project
 // (test/fixtures/trial-project/) goes to the sandbox repository `.env` names, and agent tools take
-// its item from ready to a draft pull request.
+// its item from ready to a pull request a person can review: built, reviewed by another tool where
+// one is installed, checked by running it, and handed over.
 //
 // A run keeps to its own namespace, so runs never see each other's work:
 //   - its projects live under `trials/<run>/` on the sandbox's default branch, which they reach
@@ -25,6 +26,18 @@ const FEATURE = "pantry-totals";
 const KEY = "PT";
 const MADE_UP_REPOSITORY = "example-org/pantry";
 const TOOL_NAMES = { claude: "Claude Code", codex: "Codex CLI", opencode: "OpenCode" };
+/** How `hum/config.yaml` names each tool. */
+const TOOL_IDS = { claude: "claude-code", codex: "codex", opencode: "opencode" };
+/** The tool that reviews what each tool built, as Hum chooses it when the project doesn't say. */
+const REVIEWERS = { claude: "codex", codex: "claude", opencode: "opencode" };
+/** The model each tool reviews and runs the QA pass with, unless `.env` names another. */
+const MODELS = { claude: "sonnet", codex: "gpt-6-luna", opencode: "opencode/deepseek-v4.1-flash-free" };
+const MODEL_VARIABLES = {
+  claude: "HUM_TEST_CLAUDE_MODEL",
+  codex: "HUM_TEST_CODEX_MODEL",
+  opencode: "HUM_TEST_OPENCODE_MODEL",
+};
+const NOT_INDEPENDENT = "This review was not independent";
 
 const SANDBOX_README = [
   "# Hum's sandbox",
@@ -44,8 +57,7 @@ const CI_POLL_MS = 10_000;
  * counts, as for `npm run test:github`: the same variables set in the shell are not read.
  */
 export function readSandbox(root) {
-  const file = join(root, ".env");
-  const asked = existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {};
+  const asked = readAsked(root);
   const repository = asked.HUM_TEST_GITHUB_REPO;
   const token = asked.HUM_TEST_GITHUB_TOKEN;
   if (!repository || !token) return undefined;
@@ -54,6 +66,34 @@ export function readSandbox(root) {
     throw new Error(`HUM_TEST_GITHUB_REPO is ${repository}, this project's own control room. Use a sandbox.`);
   }
   return { repository, token };
+}
+
+function readAsked(root) {
+  const file = join(root, ".env");
+  return existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {};
+}
+
+/** The model each tool runs a review or a QA pass with: `.env` can name another for a tool. */
+export function readModels(root) {
+  const asked = readAsked(root);
+  return Object.fromEntries(
+    Object.entries(MODELS).map(([tool, model]) => [tool, asked[MODEL_VARIABLES[tool]] || model]),
+  );
+}
+
+/**
+ * The `roles` a trial project gets. Without `otherFamily`, no tool has a model to review another's
+ * work with, so the review falls back to the builder's own.
+ */
+export function trialRoles(models, otherFamily) {
+  const lines = Object.entries(models).map(([tool, model]) => `    ${TOOL_IDS[tool]}: ${model}`);
+  return [
+    "roles:",
+    "  strong-reasoning:",
+    ...lines,
+    ...(otherFamily ? ["  different-family:", ...lines] : []),
+    "",
+  ].join("\n");
 }
 
 /** Every file of the trial project, by its path in the project. */
@@ -69,9 +109,10 @@ export function trialFiles(root) {
 
 /**
  * The trial project under a spec key and a feature name of its own, with the sandbox as its control
- * room. Only hum/ changes: the code is the same in every namespace.
+ * room and, when `roles` is given, that section in its settings. Only hum/ changes: the code is the
+ * same in every namespace.
  */
-export function namespaced(files, { key, feature, repository }) {
+export function namespaced(files, { key, feature, repository, roles }) {
   const renamed = {};
   for (const [path, text] of Object.entries(files)) {
     if (!path.startsWith("hum/")) {
@@ -83,6 +124,7 @@ export function namespaced(files, { key, feature, repository }) {
       .replaceAll(MADE_UP_REPOSITORY, repository)
       .replace(new RegExp(`(?<![\\w-])${KEY}(?![\\w])`, "g"), key);
   }
+  if (roles !== undefined) renamed["hum/config.yaml"] = `${renamed["hum/config.yaml"].trimEnd()}\n${roles}`;
   return renamed;
 }
 
@@ -98,8 +140,70 @@ export function wrongInRuns(runs) {
   return failing.length > 0 ? `CI fails on the last commit: ${named(failing)}` : undefined;
 }
 
-/** A run's ID and the projects it will build: one for each tool, and one that changes hands. */
-export function planTrials(tools) {
+/** The review a hand-over's comments hold for an item, as `hum item review` left it: the last one. */
+export function reviewIn(comments, item) {
+  const reviews = comments.flatMap((comment) => {
+    const json = /^<!-- hum:review (\{.*\}) -->\s*$/m.exec(comment.body ?? "")?.[1];
+    if (json === undefined) return [];
+    try {
+      const review = JSON.parse(json);
+      return review.item === item ? [review] : [];
+    } catch {
+      return [];
+    }
+  });
+  return reviews.at(-1);
+}
+
+/** What is wrong with the evidence in a pull request's description, or undefined. */
+function wrongInEvidence(trial, pull, builders) {
+  const body = pull.body ?? "";
+  const sha = pull.head.sha;
+  if (!body.includes(`<!-- hum:evidence item=${trial.item} -->`)) return "the description isn't the item's evidence";
+  if (!body.includes(`**Commit:** ${sha}`)) return "the evidence isn't for the last commit pushed";
+  const unchecked = ["Tests", "The guard on tests", "The comment check"].find(
+    (check) => !body.includes(`- ${check}: passed`),
+  );
+  if (unchecked !== undefined) return `the evidence doesn't show "${unchecked}" as passed`;
+  const unnamed = builders.find((tool) => !body.includes(TOOL_NAMES[tool]));
+  if (unnamed !== undefined) return `the evidence doesn't say ${TOOL_NAMES[unnamed]} built it`;
+  if (!body.includes(`## Review\n\n**Commit:** ${sha}\n`))
+    return "the evidence has no Review section for the last commit";
+  if (!body.includes("The QA pass passed.")) return "the evidence doesn't say the QA pass passed";
+  if (body.includes(NOT_INDEPENDENT) === trial.independent) {
+    return `the evidence ${trial.independent ? "says" : "doesn't say"} the review was not independent`;
+  }
+  return undefined;
+}
+
+/** What is wrong with the review a pull request's comments hold, or undefined. */
+function wrongInReview(trial, sha, comments) {
+  const review = reviewIn(comments, trial.item);
+  if (review === undefined) return "the pull request has no review comment";
+  if (review.commit !== sha) return "the last review isn't of the last commit pushed";
+  if (review.result !== "passes") return "the last review didn't pass";
+  if (review.independent !== trial.independent) {
+    return `the review ${review.independent ? "was" : "wasn't"} independent, and the other way round was expected`;
+  }
+  return undefined;
+}
+
+/**
+ * What is wrong with a pull request that was handed to a person, as its description and its
+ * comments read, or undefined. `trial.independent` says whether another family had to review it.
+ */
+export function wrongInHandOver(trial, pull, comments, builders) {
+  if (pull.draft) return "the pull request is still a draft: `hum item ready` didn't hand it over";
+  return wrongInEvidence(trial, pull, builders) ?? wrongInReview(trial, pull.head.sha, comments);
+}
+
+/**
+ * A run's ID and the projects it will build: one for each tool, and one that changes hands.
+ * `onMachine` names every tool this machine has, whichever of them build: a build's review is
+ * independent when the tool that reviews it is there. The project that changes hands has no model
+ * for another family, so its review falls back.
+ */
+export function planTrials(tools, onMachine = tools) {
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
   const random = randomBytes(3).toString("hex");
   const run = `${stamp}-${random}`;
@@ -109,8 +213,22 @@ export function planTrials(tools) {
   };
   return {
     run,
-    builds: tools.map((tool, index) => ({ tool, ...trial(tool, index) })),
-    handover: tools.length > 1 ? { from: tools[0], to: tools.at(-1), ...trial("handover", tools.length) } : undefined,
+    builds: tools.map((tool, index) => ({
+      tool,
+      ...trial(tool, index),
+      otherFamily: true,
+      independent: onMachine.includes(REVIEWERS[tool]),
+    })),
+    handover:
+      tools.length > 1
+        ? {
+            from: tools[0],
+            to: tools.at(-1),
+            ...trial("handover", tools.length),
+            otherFamily: false,
+            independent: false,
+          }
+        : undefined,
   };
 }
 
@@ -118,7 +236,7 @@ export function planTrials(tools) {
  * The sandbox, as the account the token belongs to. `temp(name)` makes a temporary folder and
  * `script` is the built CLI.
  */
-export function openSandbox({ root, repository, token, run, script, temp }) {
+export function openSandbox({ root, repository, token, models, run, script, temp }) {
   const [owner] = repository.split("/");
   const started = new Date(Date.now() - 5 * 60_000).toISOString();
   const folder = `trials/${run}`;
@@ -235,20 +353,6 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
   let seed;
   let published = false;
 
-  /** What is wrong with a build's pull request as its description reads, or undefined. */
-  function wrongInEvidence(trial, pull, builders) {
-    const body = pull.body ?? "";
-    if (!pull.draft) return "the pull request isn't a draft";
-    if (!body.includes(`<!-- hum:evidence item=${trial.item} -->`)) return "the description isn't the item's evidence";
-    if (!body.includes(`**Commit:** ${pull.head.sha}`)) return "the evidence isn't for the last commit pushed";
-    const unchecked = ["Tests", "The guard on tests", "The comment check"].find(
-      (check) => !body.includes(`- ${check}: passed`),
-    );
-    if (unchecked !== undefined) return `the evidence doesn't show "${unchecked}" as passed`;
-    const unnamed = builders.find((tool) => !body.includes(TOOL_NAMES[tool]));
-    return unnamed === undefined ? undefined : `the evidence doesn't say ${TOOL_NAMES[unnamed]} built it`;
-  }
-
   /** What is wrong with CI on a build's last commit, or undefined. Runs still going are waited for. */
   async function wrongInCi(pull) {
     let runs = [];
@@ -303,7 +407,12 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
       begin(seed, base);
       const files = trialFiles(root);
       for (const trial of trials) {
-        const project = namespaced(files, { key: trial.key, feature: trial.feature, repository });
+        const project = namespaced(files, {
+          key: trial.key,
+          feature: trial.feature,
+          repository,
+          roles: trialRoles(models, trial.otherFamily),
+        });
         for (const [path, text] of Object.entries(project)) {
           const file = join(seed, folder, trial.name, path);
           mkdirSync(dirname(file), { recursive: true });
@@ -345,16 +454,17 @@ export function openSandbox({ root, repository, token, run, script, temp }) {
     },
 
     /**
-     * What is wrong with where the item stands, or nothing: it must have one open draft pull
-     * request whose description is the evidence for its last commit with every check passed, and
-     * the project's own tests must pass on that commit. `builders` are the tools the evidence
-     * must name.
+     * What is wrong with where the item stands, or nothing: it must have one open pull request,
+     * marked ready, whose description is the evidence for its last commit with every check, the
+     * review and the QA pass passed, a review comment for that commit, and the project's own tests
+     * must pass on it. `builders` are the tools the evidence must name.
      */
     async wrongWith(trial, builders) {
       const pulls = await pullsOf(trial, "open");
       if (pulls.length !== 1) return `${trial.item} has ${pulls.length} open pull requests, not one`;
       const [pull] = pulls;
-      return wrongInEvidence(trial, pull, builders) ?? (await wrongInCi(pull)) ?? wrongOnBranch(trial, pull);
+      const comments = await api("GET", `/issues/${pull.number}/comments?per_page=100`);
+      return wrongInHandOver(trial, pull, comments, builders) ?? (await wrongInCi(pull)) ?? wrongOnBranch(trial, pull);
     },
 
     /** Takes the run out of the sandbox. Returns what it couldn't remove. */

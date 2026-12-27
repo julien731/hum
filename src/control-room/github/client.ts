@@ -72,6 +72,8 @@ export interface Pull {
   base: string;
   /** The branch it comes from. Written `owner:branch` when that branch is in another repository. */
   head: string;
+  /** The commit the head branch is on. */
+  headCommit: string;
   /** ISO 8601, like the other times. */
   createdAt: string;
   /** When it was last marked ready for review. Null for one that was never a draft. */
@@ -134,6 +136,8 @@ export interface GitHubClient {
   listPullFiles(number: number): Promise<string[]>;
   createPull(pull: NewPull): Promise<Pull>;
   updatePull(number: number, changes: { body: string }): Promise<void>;
+  /** Takes a pull request out of draft. Does nothing to one that isn't a draft. */
+  markPullReady(number: number): Promise<void>;
   /** Every check run and commit status of a commit. Empty when it has none, or GitHub doesn't hold the commit. */
   listChecks(commit: string): Promise<CommitCheck[]>;
 
@@ -143,7 +147,7 @@ export interface GitHubClient {
   createIssue(issue: { title: string; body: string }): Promise<Issue>;
   updateIssue(number: number, changes: IssueChanges): Promise<void>;
 
-  /** Oldest first. */
+  /** Oldest first. A pull request's number gives the comments of its conversation. */
   listComments(number: number): Promise<IssueComment[]>;
   createComment(number: number, body: string): Promise<void>;
   /** Replaces the text of a comment, which stays its first author's. Takes write access for someone else's. */
@@ -183,6 +187,7 @@ export const WRITES = [
   "removeBlockedBy",
   "createPull",
   "updatePull",
+  "markPullReady",
 ] as const satisfies ReadonlyArray<keyof GitHubClient>;
 
 /** GitHub refused a request, or couldn't be reached. */

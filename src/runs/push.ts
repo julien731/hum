@@ -253,7 +253,7 @@ async function settle(
     result === "absent"
       ? `No CI reported on ${short(head)} within a minute of the push: this project has none, and this step passes without it.`
       : `CI passed on ${short(head)}: ${plural(ci.checks.length, "check")}.`,
-    `${id}'s draft pull request #${item.pullRequest} is ready for its review.`,
+    `${id}'s draft pull request #${item.pullRequest} is ready for its review: \`hum item review ${id}\` runs it.`,
   );
   return { ok: true, out: `${notes.join("\n")}\n`, err: "", budget: budgetOf(open, item, now) };
 }

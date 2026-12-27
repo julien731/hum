@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import { HEADLESS_SKILLS } from "../../src/agents/skills.js";
 import { pluginRoot, repoRoot } from "../helpers.js";
 
 const ALLOWED = [
@@ -51,6 +52,13 @@ describe("npm package contents", () => {
     expect(files).toContain("skills/build/references/plan-template.md");
     expect(files).toContain("skills/build/references/step-list.md");
     expect(files).toContain("skills/build/references/reasoning.md");
+    expect(files).toContain("skills/review/SKILL.md");
+    expect(files).toContain("skills/qa/SKILL.md");
+  });
+
+  it("contains the skills the CLI reads when it starts a run with nobody in the session", () => {
+    expect(HEADLESS_SKILLS.length).toBeGreaterThan(0);
+    for (const name of HEADLESS_SKILLS) expect(files).toContain(`skills/${name}/SKILL.md`);
   });
 
   it("the built CLI runs and prints its version", () => {

@@ -16,7 +16,7 @@ Then commit `hum/config.yaml` to the default branch, through a pull request or a
 
 Hum needs a GitHub token of an account that can write to that repository. It takes `GITHUB_TOKEN` if it's set, and otherwise the token of the GitHub CLI (`gh auth login`). The token is only ever sent to GitHub: Hum doesn't print it or store it.
 
-A fine-grained token needs read and write access to the repository's issues. On a private repository it also needs read access to its contents and pull requests, which is how Hum checks the settings, that a plan was merged, and where each item's pull request stands. To [build an item](build.md), it needs read and write access to pull requests, since `hum item push` opens the item's draft pull request and writes its description, and read access to commit statuses and checks on a private repository, to see what CI answered. The push itself is git's, with your own git credentials. When the issues are kept in another repository than the code, the token needs that access to both.
+A fine-grained token needs read and write access to the repository's issues. On a private repository it also needs read access to its contents and pull requests, which is how Hum checks the settings, that a plan was merged, and where each item's pull request stands. To [build an item](build.md), it needs read and write access to pull requests, since `hum item push` opens the item's draft pull request and writes its description, `hum item review` comments on it and `hum item ready` marks it ready for review, and read access to commit statuses and checks on a private repository, to see what CI answered. The push itself is git's, with your own git credentials. When the issues are kept in another repository than the code, the token needs that access to both.
 
 ## Syncing a plan
 
@@ -45,6 +45,8 @@ Run it from the project's root. It says what it created, updated, restored and c
 | A stored status | One of the labels `hum:in-progress`, `hum:in-review` and `hum:blocked`. The reason of a block is quoted at the top of the issue |
 | A question for you (an escalation) | A comment on the item's issue, the `hum:needs-you` label, and the repository's owner as assignee. Your replies on the issue are the answers. Once the run has gone on with your answer, Hum marks the comment as closed and takes the label off |
 | A run's record | One comment per run on the feature's issue, which Hum edits in place as the run moves on |
+| A review cycle's result | One comment on the item's draft pull request, with the [result](review.md#the-comment-on-the-pull-request) in a hidden marker at its top. Hum reads it back only when a trusted account wrote it |
+| An item handed to a person (`hum item ready`) | Its pull request is marked ready for review, its issue is labelled `hum:in-review`, and the criteria the review verified are ticked in the issue's task list |
 | A report (`hum report`) | An issue of its own, labelled `hum:discovered`. A problem with Hum itself is also labelled `hum:problem`, and a defect in an accepted item `hum:defect` |
 | An item removed from the plan | Its issue is closed as not planned |
 | An item whose pull request is merged | Its issue is closed as completed, and the feature's issue once every item's is |

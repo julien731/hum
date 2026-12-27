@@ -27,6 +27,49 @@
         "at": "2026-12-01T10:01:00Z",
         "result": "passing"
       },
+      "reviews": [
+        {
+          "commit": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+          "at": "2026-12-01T10:06:00Z",
+          "role": "different-family",
+          "tool": "codex",
+          "model": "gpt-5.5",
+          "result": "fails",
+          "depth": "full",
+          "independent": true,
+          "changedLines": 86,
+          "verdicts": [{ "criterion": "AC-1", "verdict": "passes" }, { "criterion": "AC-2", "verdict": "fails" }],
+          "findings": { "major": 2, "minor": 1, "fixed": 0 },
+          "contested": [
+            {
+              "finding": "F2",
+              "reason": "The plan keeps a ticked item until the list is cleared, so there is nothing to untick after a clear."
+            }
+          ]
+        }
+      ],
+      "qaPasses": [
+        {
+          "commit": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+          "at": "2026-12-01T10:09:00Z",
+          "role": "strong-reasoning",
+          "tool": "claude-code",
+          "model": "opus",
+          "result": "fails",
+          "verdicts": [
+            {
+              "criterion": "AC-1",
+              "verdict": "passes",
+              "evidence": "Ran the tests of `src/lists/tick.test.ts`: a ticked item stays on the list, crossed out."
+            },
+            {
+              "criterion": "AC-2",
+              "verdict": "fails",
+              "evidence": "Cleared a list with one ticked item and one unticked: both were removed."
+            }
+          ]
+        }
+      ],
       "steps": [
         {
           "step": "build",
@@ -50,10 +93,25 @@
           }
         },
         {
+          "step": "qa",
+          "role": "strong-reasoning",
+          "tool": "claude-code",
+          "model": "opus",
+          "startedAt": "2026-12-01T10:06:00Z",
+          "endedAt": "2026-12-01T10:09:00Z",
+          "tokens": {
+            "input": 5120,
+            "output": 2210,
+            "cacheRead": 48200,
+            "cacheWrite": 9100
+          },
+          "costUsd": 0.42
+        },
+        {
           "step": "build",
           "role": "strong-reasoning",
           "tool": "opencode",
-          "startedAt": "2026-12-01T10:06:00Z",
+          "startedAt": "2026-12-01T10:09:00Z",
           "endedAt": "2026-12-01T10:12:00Z",
           "tokens": {
             "input": 1364,

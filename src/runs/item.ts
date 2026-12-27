@@ -18,6 +18,7 @@ import type { WorkItem } from "../model/documents.js";
 import type { LimitKind, RunItem, RunRecord } from "../model/records.js";
 import type { ApprovedPlan } from "../project/plans.js";
 import type { Project } from "../project/project.js";
+import type { PostedReview } from "../review/comment.js";
 import { readWork, type Work } from "../scheduler/read.js";
 import type { ScheduledItem } from "../scheduler/schedule.js";
 import { givenReason, reasonText } from "../scheduler/words.js";
@@ -25,6 +26,7 @@ import { renderBrief, renderStanding, structureFor } from "./brief.js";
 import { allowanceOf, budgetLine, type CountedLimit, exhausted, leftOf, limitWords, usageOf } from "./budget.js";
 import { branchOf, dropCachedItem, readMark, writeCachedItem } from "./cache.js";
 import type { RunEnv } from "./env.js";
+import { postedReviews } from "./posted.js";
 import {
   BUILD_ROLE,
   block,
@@ -35,6 +37,7 @@ import {
   openRun,
   type Pairing,
   resumeBuild,
+  takeBack,
   unblock,
   withItem,
 } from "./record.js";
@@ -261,13 +264,21 @@ async function begin(open: OpenItem, now: Date): Promise<StepResult> {
 
 type Status = ReturnType<typeof statusOf>;
 
-const standingOf = (open: OpenItem, run: RunRecord, item: RunItem) =>
+const standingOf = (open: OpenItem, run: RunRecord, item: RunItem, review: PostedReview | undefined) =>
   renderStanding({
     run,
     item,
     pullRequest: open.work.pullRequests.get(open.item.id),
+    review,
     questions: escalationsOf(open.record),
   });
+
+/** The last review the item's pull request holds, for an item that was reviewed. */
+async function lastReview(open: OpenItem, item: RunItem): Promise<PostedReview | undefined> {
+  const pull = open.work.pullRequests.get(open.item.id);
+  if (pull === undefined || item.reviews.length === 0) return undefined;
+  return (await postedReviews(open.project, pull.number, open.item.id)).at(-1);
+}
 
 /** The questions on the item's record that nobody has closed, answered or not. */
 const openQuestions = (open: OpenItem) => escalationsOf(open.record).filter((question) => !question.closed);
@@ -284,6 +295,7 @@ function stillBlocked(
   run: RunRecord,
   item: RunItem,
   status: NonNullable<Status>,
+  review: PostedReview | undefined,
   now: Date,
 ): StepResult {
   const waits =
@@ -293,7 +305,7 @@ function stillBlocked(
   remember(open, run, item);
   return {
     ok: false,
-    out: [brief(open), standingOf(open, run, item)].join("\n"),
+    out: [brief(open), standingOf(open, run, item, review)].join("\n"),
     err: `${blockedBy(open.item.id, status)} ${waits}\n`,
     budget: budgetOf(open, item, now),
   };
@@ -324,10 +336,11 @@ async function resume(open: OpenItem, report: RunReport, now: Date): Promise<Ste
   const recorded = itemOf(run, id);
   const status = statusOf(open.record);
   const answered = openQuestions(open).some((question) => question.answers.length > 0);
-  if (status?.status === "blocked" && !answered) return stillBlocked(open, run, recorded, status, now);
+  const review = await lastReview(open, recorded);
+  if (status?.status === "blocked" && !answered) return stillBlocked(open, run, recorded, status, review, now);
 
   const lifted = status?.status === "blocked" || openBlock(recorded) !== undefined;
-  const unblocked = lifted ? unblock(recorded, now) : recorded;
+  const unblocked = takeBack(lifted ? unblock(recorded, now) : recorded, now);
   const limit = exhausted(usageOf(unblocked, now), allowanceOf(unblocked, open.project.config.limits));
 
   // The switch comes before any write: were the question closed and the switch then refused, the
@@ -352,7 +365,7 @@ async function resume(open: OpenItem, report: RunReport, now: Date): Promise<Ste
   await saveResumed(open, report, item, status);
   return {
     ok: true,
-    out: [brief(open), standingOf(open, run, item), ...notes, ...(notes.length > 0 ? [""] : [])].join("\n"),
+    out: [brief(open), standingOf(open, run, item, review), ...notes, ...(notes.length > 0 ? [""] : [])].join("\n"),
     err: "",
     budget: budgetOf(open, item, now),
   };

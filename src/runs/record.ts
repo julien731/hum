@@ -3,6 +3,8 @@
 
 import {
   type LimitKind,
+  type QaPass,
+  type ReviewCycle,
   type RunItem,
   RunItemSchema,
   type RunRecord,
@@ -13,6 +15,8 @@ import type { AgentTool, Role } from "../model/roles.js";
 import type { CountedLimit } from "./budget.js";
 
 export const BUILD_STEP = "build";
+export const REVIEW_STEP = "review";
+export const QA_STEP = "qa";
 /** The kind of model building an item asks for. */
 export const BUILD_ROLE: Role = "strong-reasoning";
 
@@ -114,4 +118,80 @@ const COUNTERS = {
 
 export function count(item: RunItem, kind: CountedLimit): RunItem {
   return { ...item, [COUNTERS[kind]]: item[COUNTERS[kind]] + 1 };
+}
+
+/** The tool that built the item: the one of its last build step that named one. */
+export function builderOf(item: RunItem): AgentTool | undefined {
+  return item.steps.findLast((each) => each.step === BUILD_STEP && each.tool !== undefined)?.tool;
+}
+
+/** What a run with nobody in the session reported of itself. */
+export interface Reported {
+  durationMs: number;
+  tokens?: RunStep["tokens"];
+  costUsd?: number;
+}
+
+/**
+ * Adds the step of a run with nobody in the session, with what its tool reported. It is recorded
+ * however it ended: what it spent counts against the item's limits either way.
+ */
+export function withHeadlessStep(
+  item: RunItem,
+  name: string,
+  agent: { role: Role; tool: AgentTool; model: string },
+  from: Date,
+  reported: Reported,
+): RunItem {
+  const done: RunStep = {
+    ...step(name, agent.role, agent, from),
+    endedAt: stamp(new Date(from.getTime() + reported.durationMs)),
+    ...(reported.tokens === undefined ? {} : { tokens: reported.tokens }),
+    ...(reported.costUsd === undefined ? {} : { costUsd: reported.costUsd }),
+  };
+  return { ...item, steps: [...item.steps, done] };
+}
+
+/**
+ * Records a review cycle. The cycle before it is settled here: each of its major findings was
+ * fixed, unless the builder contested it.
+ */
+export function withReview(item: RunItem, cycle: ReviewCycle): RunItem {
+  const before = item.reviews.map((each, index) =>
+    index === item.reviews.length - 1
+      ? { ...each, findings: { ...each.findings, fixed: Math.max(0, each.findings.major - each.contested.length) } }
+      : each,
+  );
+  return { ...count(item, "review-cycles"), reviews: [...before, cycle] };
+}
+
+/** Records the builder's reason for leaving a finding of the last review cycle. A second reason replaces the first. */
+export function withContest(item: RunItem, finding: string, reason: string): RunItem {
+  const last = item.reviews.length - 1;
+  return {
+    ...item,
+    reviews: item.reviews.map((each, index) =>
+      index === last
+        ? { ...each, contested: [...each.contested.filter((entry) => entry.finding !== finding), { finding, reason }] }
+        : each,
+    ),
+  };
+}
+
+export function withQa(item: RunItem, qa: QaPass): RunItem {
+  return { ...item, qaPasses: [...item.qaPasses, qa] };
+}
+
+export const WAITED_ON_REVIEW = "It waited on a person's review.";
+
+/** Hands the item to a person: its steps end and its clock stops, and the run stays open for what they ask. */
+export function handOver(item: RunItem, at: Date): RunItem {
+  return { ...item, steps: endSteps(item, at), endedAt: stamp(at) };
+}
+
+/** Takes back an item that was handed to a person. The time it waited doesn't count as run time. */
+export function takeBack(item: RunItem, at: Date): RunItem {
+  const { endedAt, ...rest } = item;
+  if (endedAt === undefined) return item;
+  return { ...rest, blocks: [...item.blocks, { from: endedAt, to: stamp(at), reason: WAITED_ON_REVIEW }] };
 }

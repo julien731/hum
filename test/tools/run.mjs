@@ -1,6 +1,8 @@
 // npm run test:tools — runs each skill below from this working copy in every installed agent tool,
-// then checks that the hooks do their part in a session on an item's branch. When `.env` names a
-// sandbox repository, each tool then builds the trial project's item there (see trial.mjs).
+// has each tool review and check a small made-up change by hand (see by-hand.mjs), checks that the
+// hooks do their part in a session on an item's branch, then starts each tool the way a review or a
+// QA pass does (see launcher.mjs). When `.env` names a sandbox repository, each tool then builds the
+// trial project's item there, through its review and its QA pass (see trial.mjs).
 //
 // Local only: it calls real models with your own logins, so it never runs in CI.
 // Nothing in your own tool configuration is changed:
@@ -24,12 +26,16 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symli
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openSandbox, planTrials, readSandbox } from "./trial.mjs";
+import { answerLine, handCheckout, ITEM, standing, wrongInVerdicts } from "./by-hand.mjs";
+import { LAUNCH_CASES, launchFolder, loadLauncher, measured, TOOL_IDS } from "./launcher.mjs";
+import { openSandbox, planTrials, readModels, readSandbox } from "./trial.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const plugin = join(root, "plugin");
 const TIMEOUT_MS = 4 * 60 * 1000;
-const BUILD_TIMEOUT_MS = 25 * 60 * 1000;
+const BY_HAND_TIMEOUT_MS = 8 * 60 * 1000;
+// A build goes on through its review and its QA pass, each a run of its own.
+const BUILD_TIMEOUT_MS = 50 * 60 * 1000;
 const POLL_MS = 5000;
 // Only the CLI prints a skill's marker; finding it in a tool's output proves the skill ran the
 // bundled CLI. Each skill runs in an empty folder, where Hum has no project to open.
@@ -286,6 +292,23 @@ const HOOK_CASES = [
   },
 ];
 
+// The `review` and `qa` skills run no command of Hum's, so a session's own answer is what shows that
+// the skill ran: a verdict for each criterion of the item, in the skill's words. `check` returns
+// what else is wrong, or nothing.
+const BY_HAND = [
+  { skill: "review", tag: "HUM-REVIEW", check: () => undefined },
+  {
+    skill: "qa",
+    tag: "HUM-QA",
+    check({ cwd, before }) {
+      const after = standing(cwd);
+      if (after.head !== before.head) return "the session moved the branch, and the skill says to change nothing";
+      if (after.changed !== "") return `the session changed files git tracks:\n${after.changed}`;
+      return undefined;
+    },
+  },
+];
+
 if (!existsSync(script) || !args.includes("--no-build")) {
   execFileSync("node", [join(root, "tools/build.mjs")], { stdio: "inherit" });
 }
@@ -301,10 +324,15 @@ function report(ok, name, what, detail, output) {
   console.log(output.split("\n").slice(-25).join("\n"));
 }
 
+const models = readModels(root);
+// The cheapest model that will do: these runs show how a tool is started, not what a model can do.
+const launchModels = { ...models, claude: "haiku" };
+const launcher = trialOnly ? undefined : await loadLauncher(root, temp("launcher"));
+const onMachine = Object.keys(TOOLS).filter(installed);
 const present = [];
 for (const [name, tool] of Object.entries(TOOLS)) {
   if (only && only !== name) continue;
-  if (!installed(name)) {
+  if (!onMachine.includes(name)) {
     console.log(`- ${name}: skipped (not installed)`);
     continue;
   }
@@ -322,6 +350,17 @@ for (const [name, tool] of Object.entries(TOOLS)) {
       output,
     );
   }
+  for (const hand of BY_HAND) {
+    process.stdout.write(`… ${name}: running the ${hand.skill} skill by hand\n`);
+    const cwd = handCheckout(root, realpathSync(temp(`${name}-${hand.skill}`)));
+    const before = standing(cwd);
+    const { code, output } = await tool.prompt(cwd, `${tool.skill(hand.skill, ITEM)}\n${answerLine(hand.tag)}`, {
+      shell: true,
+      session: { timeoutMs: BY_HAND_TIMEOUT_MS },
+    });
+    const wrong = code === 0 ? (wrongInVerdicts(output, hand.tag) ?? hand.check({ cwd, before })) : `exit code ${code}`;
+    report(wrong === undefined, name, `the ${hand.skill} skill judged a change by hand`, wrong, output);
+  }
   for (const hooks of HOOK_CASES) {
     if (hooks.only && hooks.only !== name) continue;
     process.stdout.write(`… ${name}: checking that a hook ${hooks.name}\n`);
@@ -330,16 +369,31 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     const wrong = code === 0 ? hooks.check({ cwd, output }) : `exit code ${code}`;
     report(wrong === undefined, name, `a hook ${hooks.name}`, wrong, output);
   }
+  for (const launch of LAUNCH_CASES) {
+    process.stdout.write(`… ${name}: checking that a run Hum starts ${launch.name}\n`);
+    const cwd = launchFolder(realpathSync(temp(`${name}-launch`)));
+    const since = Date.now();
+    const launched = await launcher.run({
+      tool: TOOL_IDS[name],
+      model: launchModels[name],
+      cwd,
+      prompt: launch.prompt,
+      write: launch.write,
+      timeoutMs: launch.timeoutMs,
+    });
+    const wrong = launch.check({ cwd, launched, tookMs: Date.now() - since });
+    report(wrong === undefined, name, `a run Hum started ${launch.name} (${measured(launched)})`, wrong, "");
+  }
 }
 
 const UNATTENDED =
-  "Nobody is at the keyboard in this session: carry on without asking until `hum item push` has reported what CI answered, or block the item.";
+  "Nobody is at the keyboard in this session: carry on without asking until `hum item ready` has handed the pull request to a person, or block the item.";
 
 /** Each tool builds its own copy of the trial project in the sandbox, and one build changes hands. */
 async function buildTrial(sandbox) {
-  const plan = planTrials(present);
+  const plan = planTrials(present, onMachine);
   const trials = [...plan.builds, ...(plan.handover ? [plan.handover] : [])];
-  const box = openSandbox({ root, ...sandbox, run: plan.run, script, temp });
+  const box = openSandbox({ root, ...sandbox, models, run: plan.run, script, temp });
   const build = (tool, trial, name, session = {}) =>
     TOOLS[tool].prompt(box.checkout(trial, name), `${TOOLS[tool].skill("build", trial.item)}\n${UNATTENDED}`, {
       build: true,
@@ -352,7 +406,8 @@ async function buildTrial(sandbox) {
       process.stdout.write(`… ${trial.tool}: building ${trial.item}\n`);
       const { code, output } = await build(trial.tool, trial, trial.tool);
       const wrong = code === 0 ? await box.wrongWith(trial, [trial.tool]) : `exit code ${code}`;
-      const what = "the build skill took an item from ready to a draft pull request with passing checks";
+      const reviewed = trial.independent ? "reviewed by another tool" : "reviewed with no other tool to do it";
+      const what = `the build skill took an item from ready to a pull request a person can review, ${reviewed}`;
       report(wrong === undefined, trial.tool, what, wrong, box.scrub(output));
     }
     const { handover } = plan;
@@ -371,7 +426,7 @@ async function buildTrial(sandbox) {
     process.stdout.write(`… ${to}: carrying on with ${handover.item}\n`);
     const second = await build(to, handover, "handover-to");
     const wrong = second.code === 0 ? await box.wrongWith(handover, [from, to]) : `exit code ${second.code}`;
-    const what = `a build ${from} stopped after its first push reached a draft pull request with passing checks`;
+    const what = `a build ${from} stopped after its first push reached a pull request a person can review, with a review that says it wasn't independent`;
     report(wrong === undefined, to, what, wrong, box.scrub(second.output));
   } catch (error) {
     report(false, "the build trial", "ran in the sandbox", box.scrub(error.message), "");
