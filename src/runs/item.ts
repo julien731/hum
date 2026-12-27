@@ -386,7 +386,6 @@ export async function startItem(project: Project, env: RunEnv, id: string): Prom
 
 const NO_RUN = (id: string) => `${id} has no run under way. Start it with \`hum item start ${id}\`.`;
 
-/** An item with its run, or why a step can't go on: it isn't started, or it waits on a person. */
 /**
  * The item's run as the control room holds it now. A step that waited on an agent reads it again
  * before it writes, since another step may have written in the meantime.
@@ -399,8 +398,8 @@ export async function reread(open: OpenItem): Promise<{ open: OpenItem; run: Run
 }
 
 /**
- * The item's run, for a step to work on. `handedOver` lets through an item that waits on a person,
- * whose clock is stopped: any other step would run without its time being counted.
+ * An item with its run, or why a step can't go on. `handedOver` lets through an item that waits on a
+ * person, whose clock is stopped: any other step would run without its time being counted.
  */
 export async function underWay(
   project: Project,
