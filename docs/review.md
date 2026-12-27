@@ -165,7 +165,7 @@ Every cycle is a new run with a fresh context. It gets the change as it now stan
 
 ## Review cycles
 
-Each review that gives a result counts as a review cycle, against [`limits.review_cycles`](formats.md#limits), 3 unless set. The cycle that doesn't pass with none left stops the item: it is blocked with the limit as the reason, and a question is posted for a person, [as at any limit](item.md#limits-and-the-budget). So with the default, a third review that doesn't pass ends in a question. A review that passes never blocks.
+Each review that gives a result counts as a review cycle, against [`limits.review_cycles`](formats.md#limits), 3 unless set. The cycle that doesn't pass with none left stops the item: it is blocked with the limit as the reason, and a question is posted for a person, [as at any limit](item.md#limits-and-the-budget). So with the default, a third review that doesn't pass ends in a question. A review that passes never blocks. With none left, a new commit that needs a review ends in the same question, before any agent starts. Asking again for a commit that was already reviewed is only refused, and blocks nothing.
 
 The run record counts a cycle's major findings as fixed once the next cycle has run: every one the builder didn't contest.
 

@@ -598,6 +598,31 @@ Codex CLI's answer couldn't be read, asked twice:
     expect(result.budget).toContain("review cycles 3 of 4 (1 left)");
   });
 
+  it("refuses a commit whose review passed on the last cycle without blocking the item, and blocks on the next commit", async () => {
+    const { r, clone } = await pushed();
+    clone.launcher.answer(answer({ findings: [MAJOR] }), answer());
+    await clone.review("SL-1");
+    const head = await fix(r, clone, 1);
+    const passed = await clone.review("SL-1");
+
+    const again = await clone.review("SL-1");
+
+    expect(passed.budget).toContain("review cycles 2 of 2 (0 left)");
+    expect(again.ok).toBe(false);
+    expect(again.err).toBe(`The review already passed on ${short(head)}: cycle 2.\n`);
+    expect(clone.launcher.requests).toHaveLength(2);
+    expect((await r.run()).item.outcome).toBeUndefined();
+    expect(r.labels("SL-1")).not.toContain(LABELS.blocked);
+    expect(escalationsOf(await r.record("SL-1"))).toEqual([]);
+
+    await fix(r, clone, 2);
+    const next = await clone.review("SL-1");
+
+    expect(next.err).toContain("SL-1 reached its limit of 2 review cycles. It is blocked");
+    expect(clone.launcher.requests).toHaveLength(2);
+    expect((await r.run()).item.blocks.at(-1)).toMatchObject({ limit: "review-cycles" });
+  });
+
   it("stops before running when no review cycle is left", async () => {
     const { clone } = await pushed();
     await clone.count("SL-1", "review-cycles");

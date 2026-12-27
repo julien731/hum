@@ -141,8 +141,7 @@ export async function reviewItem(project: Project, env: RunEnv, id: string): Pro
   const started = env.now();
   const usage = usageOf(item, started);
   const allowance = allowanceOf(item, config.limits);
-  const spent =
-    exhausted(usage, allowance) ?? (leftOf("review-cycles", usage, allowance) === 0 ? "review-cycles" : undefined);
+  const spent = exhausted(usage, allowance);
   if (spent) return stopOnLimit(open, run, item, spent, started);
   const refused = (message: string) => refusal(message, budgetOf(open, item, env.now()));
 
@@ -152,6 +151,8 @@ export async function reviewItem(project: Project, env: RunEnv, id: string): Pro
   const last = (await postedReviews(project, pull.number, id)).at(-1);
   const again = alreadyReviewed(id, head, item, last);
   if (again !== undefined) return refused(again);
+  // Only a review that would run needs a cycle: a commit already reviewed is refused above, with none left too.
+  if (leftOf("review-cycles", usage, allowance) === 0) return stopOnLimit(open, run, item, "review-cycles", started);
   const reviewer = chooseReviewer(
     { builder: builderOf(item), roles: config.roles, installed: (tool) => env.launcher().installed(tool) },
     config.review.reviewer,
