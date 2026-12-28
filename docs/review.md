@@ -133,9 +133,9 @@ Posted on pull request #14.
 
 ### A malformed answer
 
-The reviewer answers in a fixed shape, and Hum checks it before anything is counted: one verdict for each criterion and no other, one ruling for each explanation, and every finding complete. An answer that doesn't hold is asked for once more, in a short run that is given the answer itself and what is wrong with its shape, and reads no file: nothing is reviewed twice. If the second answer can't be read either, the step fails and no review cycle is counted.
+The reviewer answers in a fixed shape, and Hum checks it before anything is counted: one verdict for each criterion and no other, one ruling for each explanation, and every finding complete. An answer that doesn't hold is asked for once more, in a short run that is given the answer itself and what is wrong with its shape, and reads no file: nothing is reviewed twice. If the second answer can't be read either, the step fails and no review cycle is counted. The answer isn't asked for again when the first run used up the item's time or its spending: the item is blocked at that limit, [as at any limit](item.md#limits-and-the-budget).
 
-The same goes for a run that failed or that Hum stopped at its time limit: no result, and no cycle counted. What those runs took in time, and what the tool reported spending, still counts.
+The same goes for a run that failed or that Hum stopped at its time limit: no result, and no cycle counted. What those runs took in time, and what the tool reported spending, still counts. So does a review whose comment the code host refuses: the result is read back from the comment, so no cycle is counted without it, and the command prints what the review found before it asks to be run again.
 
 ## The comment on the pull request
 

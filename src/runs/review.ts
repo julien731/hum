@@ -24,7 +24,7 @@ import { planSection } from "./brief.js";
 import { allowanceOf, exhausted, leftOf, usageOf } from "./budget.js";
 import { compare, ownSettings, short } from "./check.js";
 import type { RunEnv } from "./env.js";
-import { ask, by, placed } from "./headless.js";
+import { ask, by, placed, unanswered } from "./headless.js";
 import { budgetOf, type OpenItem, refusal, type StepResult, save, stopOnLimit, underWay } from "./item.js";
 import { postedReviews } from "./posted.js";
 import { builderOf, REVIEW_STEP, stamp, withContest, withReview } from "./record.js";
@@ -63,7 +63,7 @@ function alreadyReviewed(id: string, head: string, item: RunItem, last: PostedRe
   return `The review already ran on ${short(head)} and didn't pass: cycle ${last.cycle}. Fix what it found, then check and push, or contest a finding with \`hum item contest ${id} --finding <F1> --reason "<why>"\`.`;
 }
 
-function report(review: PostedReview, reviewer: Reviewer, depth: Depth, pullRequest: number): string {
+function report(review: PostedReview, reviewer: Reviewer, depth: Depth, posted: string): string {
   const marks = { passes: "✓", fails: "✗", "cant-tell": "?" } as const;
   const major = review.findings.filter((finding) => finding.severity === "major");
   const minor = review.findings.filter((finding) => finding.severity === "minor");
@@ -85,7 +85,7 @@ function report(review: PostedReview, reviewer: Reviewer, depth: Depth, pullRequ
     ...group("Minor findings, which don't fail the review", minor.map(findingLine)),
     ...group("Explanations in the evidence", review.rulings.map(rulingLine)),
     "",
-    `Posted on pull request #${pullRequest}.`,
+    posted,
     "",
   ].join("\n");
 }
@@ -208,11 +208,8 @@ export async function reviewItem(project: Project, env: RunEnv, id: string): Pro
 
   const now = env.now();
   if (!asked.outcome.ok) {
-    await save(asked.open, asked.run, asked.item);
-    return {
-      ...refusal(`The review of ${id} gave no result, and no review cycle is counted.\n${asked.outcome.message}`),
-      budget: budgetOf(open, asked.item, now),
-    };
+    const none = `The review of ${id} gave no result, and no review cycle is counted.\n${asked.outcome.message}`;
+    return unanswered(asked, asked.outcome.limit, none, now);
   }
 
   const review = postedReview(
@@ -227,12 +224,23 @@ export async function reviewItem(project: Project, env: RunEnv, id: string): Pro
     asked.outcome.answer,
     explanations,
   );
-  await project.codeHost.comment(
-    pull.number,
-    renderReviewComment(review, config.aiDisclosure ? `Reviewed by ${by(reviewer)}.` : undefined),
-  );
+  try {
+    await project.codeHost.comment(
+      pull.number,
+      renderReviewComment(review, config.aiDisclosure ? `Reviewed by ${by(reviewer)}.` : undefined),
+    );
+  } catch (error) {
+    // The result is read back from the comment, so there is no cycle without one. What the run took still counts.
+    await save(asked.open, asked.run, asked.item);
+    return {
+      ok: false,
+      out: report(review, reviewer, depth, `Not posted on pull request #${pull.number}.`),
+      err: `The code host refused the review's comment on pull request #${pull.number}: ${(error as Error).message}\nNo review cycle is counted. Run \`hum item review ${id}\` again once that is sorted out.\n`,
+      budget: budgetOf(open, asked.item, now),
+    };
+  }
   const counted = withReview(asked.item, cycleOf(review, reviewer, now));
-  const out = report(review, reviewer, depth, pull.number);
+  const out = report(review, reviewer, depth, `Posted on pull request #${pull.number}.`);
   if (review.result === "passes") {
     await save(asked.open, asked.run, counted);
     return { ok: true, out: `${out}\n${next(open, counted, head)}\n`, err: "", budget: budgetOf(open, counted, now) };

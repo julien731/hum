@@ -12,7 +12,7 @@ import { planSection } from "./brief.js";
 import { allowanceOf, exhausted, usageOf } from "./budget.js";
 import { compare, headOf, short } from "./check.js";
 import type { RunEnv } from "./env.js";
-import { ask, by, placed } from "./headless.js";
+import { ask, by, placed, unanswered } from "./headless.js";
 import { budgetOf, type OpenItem, refusal, type StepResult, save, stopOnLimit, underWay } from "./item.js";
 import { builderOf, QA_STEP, stamp, withQa } from "./record.js";
 
@@ -135,11 +135,12 @@ export async function qaItem(project: Project, env: RunEnv, id: string): Promise
 
   const now = env.now();
   if (!asked.outcome.ok) {
-    await save(asked.open, asked.run, asked.item);
-    return {
-      ...refusal(`The QA pass of ${id} gave no result.\n${asked.outcome.message}`),
-      budget: budgetOf(open, asked.item, now),
-    };
+    return unanswered(
+      asked,
+      asked.outcome.limit,
+      `The QA pass of ${id} gave no result.\n${asked.outcome.message}`,
+      now,
+    );
   }
   const verdicts = asked.outcome.answer;
   const qa: QaPass = {

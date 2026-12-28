@@ -441,6 +441,57 @@ Codex CLI's answer couldn't be read, asked twice:
     expect(item.outcome).toBeUndefined();
   });
 
+  it("doesn't ask again for a malformed answer once the run has used up the item's spending, and blocks the item", async () => {
+    const { r, clone } = await pushed();
+    clone.launcher.answer(
+      { outcome: "completed", text: "Nothing I can read.", durationMs: 60_000, costUsd: 20 },
+      answer(),
+    );
+
+    const result = await clone.review("SL-1");
+
+    expect(clone.launcher.requests).toHaveLength(1);
+    expect(result.ok).toBe(false);
+    expect(result.out).toContain("The review of SL-1 gave no result, and no review cycle is counted.");
+    expect(result.out).toContain(
+      "Codex CLI's answer couldn't be read, and it isn't asked for again, since the run reached a limit of the item:",
+    );
+    expect(result.err).toBe(
+      "SL-1 reached its limit of $20.00 of spending. It is blocked, and a question is posted on its record for a person. `hum item start SL-1` shows the answer once it is there.\n",
+    );
+    expect(comments(r)).toEqual([]);
+    const { item } = await r.run();
+    expect(item).toMatchObject({ outcome: "blocked", reviewCycles: 0, reviews: [] });
+    expect(item.blocks.at(-1)).toMatchObject({ limit: "spending" });
+    expect(item.steps.filter((step) => step.step === "review")).toMatchObject([{ costUsd: 20 }]);
+  });
+
+  it("records what the run took when the code host refuses its comment, and counts no cycle", async () => {
+    const { r, clone, commit } = await pushed();
+    clone.launcher.answer(
+      { outcome: "completed", text: answer({ findings: [MAJOR] }), durationMs: 60_000, costUsd: 0.4 },
+      answer(),
+    );
+    r.github.down.add("createComment");
+
+    const refused = await clone.review("SL-1");
+    r.github.down.clear();
+    const again = await clone.review("SL-1");
+
+    expect(refused.ok).toBe(false);
+    expect(refused.out).toContain(`Review of SL-1, cycle 1, on ${short(commit)}: fails`);
+    expect(refused.out).toContain("Not posted on pull request #5.");
+    expect(refused.err).toBe(
+      "The code host refused the review's comment on pull request #5: GitHub answered 502: Bad Gateway\nNo review cycle is counted. Run `hum item review SL-1` again once that is sorted out.\n",
+    );
+    expect(refused.budget).toContain("review cycles 0 of 2 (2 left) | spent $0.40 of $20.00");
+    expect(again.out).toContain(`Review of SL-1, cycle 1, on ${short(commit)}: passes`);
+    expect(posted(r).map((review) => review.cycle)).toEqual([1]);
+    const { item } = await r.run();
+    expect(item.reviewCycles).toBe(1);
+    expect(item.steps.filter((step) => step.step === "review")).toMatchObject([{ costUsd: 0.4 }, {}]);
+  });
+
   it("counts no cycle for a run that failed or was stopped, and records what it spent", async () => {
     const { r, clone } = await pushed();
     clone.launcher.answer(

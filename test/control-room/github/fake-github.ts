@@ -81,6 +81,8 @@ export class FakeGitHub {
   writes = 0;
   /** Every request made, in order, as `login method`. */
   readonly calls: string[] = [];
+  /** The changes GitHub refuses for now, by method, as when part of it is down. */
+  readonly down = new Set<string>();
   readonly repository: string;
   readonly labels: LabelDefinition[] = [];
   private readonly ownerKind: "user" | "organization";
@@ -263,6 +265,7 @@ export class FakeGitHub {
     const write = <A extends unknown[], R>(name: string, run: (...args: A) => R) => {
       return async (...args: A): Promise<R> => {
         this.calls.push(`${login} ${name}`);
+        if (this.down.has(name)) throw new GitHubError(502, "GitHub answered 502: Bad Gateway");
         const result = run(...args);
         this.writes++;
         return result;

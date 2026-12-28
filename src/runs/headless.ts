@@ -7,9 +7,9 @@ import { reformatPrompt } from "../review/prompt.js";
 import type { Read } from "../review/result.js";
 import { type Agent, toolName } from "../review/reviewer.js";
 import type { CurrentPullRequest } from "../scheduler/read.js";
-import { allowanceOf, usageOf } from "./budget.js";
+import { allowanceOf, exhausted, usageOf } from "./budget.js";
 import { headOf, short } from "./check.js";
-import { type OpenItem, reread } from "./item.js";
+import { budgetOf, type OpenItem, refusal, reread, type StepResult, save, stopOnLimit } from "./item.js";
 import { withHeadlessStep } from "./record.js";
 
 const MINUTE = 60_000;
@@ -17,7 +17,8 @@ const HOUR = 60 * MINUTE;
 /** Writing an answer again reads no file and runs nothing. */
 const REFORMAT_MS = 5 * MINUTE;
 
-export type Refused = { ok: false; message: string };
+/** `limit` is set when the item's time or spending ran out, which is why nothing more was tried. */
+export type Refused = { ok: false; message: string; limit?: "time" | "spending" };
 const no = (message: string): Refused => ({ ok: false, message });
 
 /**
@@ -96,7 +97,8 @@ export async function ask<T>(
   question: Question<T>,
 ): Promise<Asked<T>> {
   const { item, outcome } = await answer(open, started.item, question);
-  const now = await reread(open);
+  // A control room that can't be read just now is no reason to lose what the run took.
+  const now = await reread(open).catch(() => undefined);
   if (now === undefined) return { open, run: started.run, item, outcome };
   const steps = [...now.item.steps, ...item.steps.slice(started.item.steps.length)];
   return { open: now.open, run: now.run, item: { ...now.item, steps }, outcome };
@@ -130,6 +132,14 @@ async function answer<T>(
   const read = question.read(first.launched.text);
   if (read.ok) return { item: first.item, outcome: read };
 
+  const spent = exhausted(usageOf(first.item, env.now()), allowanceOf(first.item, project.config.limits));
+  if (spent !== undefined) {
+    const unread = [
+      `${toolName(agent.tool)}'s answer couldn't be read, and it isn't asked for again, since the run reached a limit of the item:`,
+      ...read.problems.map((problem) => `  ${problem}`),
+    ];
+    return { item: first.item, outcome: { ...no(unread.join("\n")), limit: spent } };
+  }
   const second = await run(
     first.item,
     reformatPrompt(question.shape, first.launched.text, read.problems),
@@ -146,6 +156,21 @@ async function answer<T>(
     item: second.item,
     outcome: no([`${toolName(agent.tool)}'s answer couldn't be read, asked twice:`, ...problems].join("\n")),
   };
+}
+
+/**
+ * Records the steps of a question that gave no answer, and refuses with `message`. One given up on
+ * at a limit blocks the item there, with `message` as what the step found.
+ */
+export async function unanswered(
+  asked: Asked<unknown>,
+  limit: Refused["limit"],
+  message: string,
+  now: Date,
+): Promise<StepResult> {
+  if (limit !== undefined) return stopOnLimit(asked.open, asked.run, asked.item, limit, now, `${message}\n`);
+  await save(asked.open, asked.run, asked.item);
+  return refusal(message, budgetOf(asked.open, asked.item, now));
 }
 
 /** Who did a step, for a person to read. */
