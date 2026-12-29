@@ -78,11 +78,22 @@ function marked(attributes: string | undefined): (path: string) => LeftOut | "re
   };
 }
 
-/** Why a file is left out, or undefined when the reviewer reads it. */
-function leftOut(path: string, ignored: boolean, said: LeftOut | "reviewed" | undefined): LeftOut | undefined {
-  if (ignored) return "ignored";
-  if (said === "reviewed") return undefined;
-  return said ?? KINDS.find((kind) => kind.matches(path))?.why;
+/**
+ * Why a file is left out, or undefined for one a person would read. `attributes` is the text of the
+ * project's `.gitattributes`, and `ignore` holds patterns of the project's own.
+ */
+export function leftOutBy(
+  attributes: string | undefined,
+  ignore: readonly string[] = [],
+): (path: string) => LeftOut | undefined {
+  const ignored = pathMatcher(ignore);
+  const said = marked(attributes);
+  return (path) => {
+    if (ignored(path)) return "ignored";
+    const mark = said(path);
+    if (mark === "reviewed") return undefined;
+    return mark ?? KINDS.find((kind) => kind.matches(path))?.why;
+  };
 }
 
 export interface Reviewed {
@@ -96,13 +107,12 @@ export interface Reviewed {
 
 /** `ignore` holds the project's own patterns, from `review.ignore`. */
 export function filterChanges(comparison: Comparison, ignore: readonly string[]): Reviewed {
-  const ignored = pathMatcher(ignore);
-  const attributes = marked(comparison.after(".gitattributes"));
+  const leftOut = leftOutBy(comparison.after(".gitattributes"), ignore);
   const kept: Change[] = [];
   const dropped: Reviewed["dropped"] = [];
   let lines = 0;
   for (const change of comparison.changes) {
-    const why = leftOut(change.path, ignored(change.path), attributes(change.path));
+    const why = leftOut(change.path);
     if (why !== undefined) {
       dropped.push({ path: change.path, why });
       continue;

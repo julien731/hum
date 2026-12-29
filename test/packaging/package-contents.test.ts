@@ -54,6 +54,12 @@ describe("npm package contents", () => {
     expect(files).toContain("skills/build/references/reasoning.md");
     expect(files).toContain("skills/review/SKILL.md");
     expect(files).toContain("skills/qa/SKILL.md");
+    expect(files).toContain("skills/spec/SKILL.md");
+    expect(files).toContain("skills/spec/references/spec-template.md");
+    expect(files).toContain("skills/spec/references/step-list.md");
+    expect(files).toContain("skills/plan/SKILL.md");
+    expect(files).toContain("skills/plan/references/plan-template.md");
+    expect(files).toContain("skills/plan/references/step-list.md");
   });
 
   it("contains the skills the CLI reads when it starts a run with nobody in the session", () => {

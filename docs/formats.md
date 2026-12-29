@@ -1,6 +1,6 @@
 # Hum's file formats
 
-Hum keeps a feature's spec and plan as Markdown files in your repository, next to the code. People write and approve them through pull requests; Hum reads them. A few records live in the control room (GitHub issues, for now) instead.
+Hum keeps a feature's spec and plan as Markdown files in your repository, next to the code. People write and approve them through pull requests, [with an agent's help](planning.md); Hum reads them. A few records live in the control room (GitHub issues, for now) instead.
 
 | What | Where | Written by |
 |---|---|---|
@@ -257,6 +257,8 @@ Neither run gets more than the run time the item has left.
 A skill's main text gives the goal and what "done" means, and leaves the order of work to the agent. Some models do better with more: a template to fill, a list of steps, a way to reason a problem through. A skill keeps these in its `references/` folder, and `structure` says which sessions are pointed at them. Each entry names a `role`, a `tool`, optionally a `model`, and the `files`: any of `plan-template`, `step-list` and `reasoning`. Without `model`, the entry holds for every model of the tool.
 
 `hum item start` names the files in the brief of a session whose role, tool and model match an entry, and names none otherwise. The model is the one the session's hooks reported.
+
+The `spec` and `plan` skills start without a `hum` command, so the agent reads `structure` itself, for the role `strong-reasoning`. In these two skills, `plan-template` stands for the template of the document being written, and `reasoning` for nothing. See [writing a spec and a plan](planning.md#extra-structure).
 
 ### Limits
 
