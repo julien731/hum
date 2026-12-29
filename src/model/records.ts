@@ -71,6 +71,67 @@ export function checksPassed(checks: ChecksRun): boolean {
   return checks.results.every((result) => result.passed);
 }
 
+export const VERDICTS = ["passes", "fails", "cant-tell"] as const;
+/** What a pass says of one acceptance criterion. `cant-tell`: it couldn't be shown either way. */
+export type Verdict = (typeof VERDICTS)[number];
+
+export const PASS_RESULTS = ["passes", "fails"] as const;
+/** Strict: `passes` only when every criterion passes and nothing major is left open (M2/BR-5). */
+export type PassResult = (typeof PASS_RESULTS)[number];
+
+export const REVIEW_DEPTHS = ["light", "full"] as const;
+export type ReviewDepth = (typeof REVIEW_DEPTHS)[number];
+
+const criterionId = z.string().regex(/^AC-\d+$/, { error: "expected a criterion ID such as AC-2" });
+
+/** The role, the tool and the model a run with nobody in the session was given. */
+const headless = { role: z.enum(ROLES), tool: z.enum(AGENT_TOOLS), model: z.string().min(1) };
+
+/**
+ * One cycle of the final review. Its findings and the evidence of its verdicts are in the comment it
+ * left on the pull request: the record keeps what is counted.
+ */
+export const ReviewCycleSchema = z.strictObject({
+  commit,
+  at: timestamp,
+  ...headless,
+  result: z.enum(PASS_RESULTS),
+  depth: z.enum(REVIEW_DEPTHS),
+  /** False when no other family of models than the builder's could do it. */
+  independent: z.boolean(),
+  /** Lines added and removed, in the files the review filter keeps. */
+  changedLines: z.int().nonnegative(),
+  verdicts: z.array(z.strictObject({ criterion: criterionId, verdict: z.enum(VERDICTS) })),
+  findings: z.strictObject({
+    major: count,
+    minor: count,
+    /** The major ones the builder answered with a fix, known once the next cycle runs. */
+    fixed: count,
+  }),
+  /** The major findings the builder answered with a reason instead of a fix. */
+  contested: z.array(z.strictObject({ finding: z.string().min(1), reason: z.string().min(1) })).default([]),
+});
+
+export type ReviewCycle = z.infer<typeof ReviewCycleSchema>;
+
+/** One QA pass that gave a result: what running the item showed of each criterion. */
+export const QaPassSchema = z.strictObject({
+  commit,
+  at: timestamp,
+  ...headless,
+  result: z.enum(PASS_RESULTS),
+  verdicts: z.array(
+    z.strictObject({
+      criterion: criterionId,
+      verdict: z.enum(VERDICTS),
+      /** What the pass ran or saw, in a few words. */
+      evidence: z.string().min(1).optional(),
+    }),
+  ),
+});
+
+export type QaPass = z.infer<typeof QaPassSchema>;
+
 export const RunItemSchema = z.strictObject({
   item: itemId,
   outcome: z.enum(ITEM_OUTCOMES).optional(),
@@ -80,13 +141,17 @@ export const RunItemSchema = z.strictObject({
   localFixRounds: count,
   /** How many times CI failed again after a fix. */
   ciFixRounds: count,
-  /** How many times review sent the item back for fixes. */
+  /** How many review cycles gave a result. */
   reviewCycles: count,
   pullRequest: z.int().positive().optional(),
   blockedReason: z.string().min(1).optional(),
   checks: ChecksRunSchema.optional(),
   /** What CI last answered and for which commit, so that one failure isn't counted as two. */
   ci: z.strictObject({ commit, at: timestamp, result: z.enum(CI_RESULTS) }).optional(),
+  /** Oldest first. */
+  reviews: z.array(ReviewCycleSchema).default([]),
+  /** Oldest first. The pass of a review cycle is the one on its commit. */
+  qaPasses: z.array(QaPassSchema).default([]),
   steps: z.array(RunStepSchema).default([]),
   /** Oldest first. Only the last one can be open. */
   blocks: z.array(RunBlockSchema).default([]),

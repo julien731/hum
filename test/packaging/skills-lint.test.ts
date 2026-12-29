@@ -8,6 +8,7 @@ import { makeItemCommand } from "../../src/cli/item.js";
 import { STRUCTURE_FILES } from "../../src/formats/config.js";
 import { REPORT_KINDS } from "../../src/model/records.js";
 import { ROLES } from "../../src/model/roles.js";
+import { VERDICT_WORDS } from "../../src/review/result.js";
 import type { RunEnv } from "../../src/runs/env.js";
 import { bufferIo, pluginRoot, repoRoot } from "../helpers.js";
 import { leanProblems } from "./skill-rules.js";
@@ -183,6 +184,93 @@ describe("skills", () => {
     it("writes the evidence sections a push asks for", async () => {
       const { EVIDENCE_SHAPE } = await import("../../src/runs/evidence.js");
       for (const heading of EVIDENCE_SHAPE.match(/^## .+$/gm) ?? []) expect(main).toContain(`\n${heading}\n`);
+    });
+  });
+
+  // The CLI passes these two skills' text as the whole prompt of a run in a tool that may not have
+  // Hum installed, so they hold everything a reviewer or a checker is told.
+  describe.each([
+    { name: "review", role: "different-family" },
+    { name: "qa", role: "strong-reasoning" },
+  ])("$name", ({ name, role }) => {
+    const text = skills.find((skill) => skill.folder === name)?.text ?? "";
+    const main = text.replace(/^---\n[\s\S]*?\n---\n/, "");
+
+    it(`asks for the ${role} role`, () => {
+      expect(declaredRole(text)).toBe(role);
+    });
+
+    it("stands on its own: it runs no command of Hum's and points at no file of the plugin", () => {
+      expect(main).not.toMatch(/<skill folder>|scripts\/hum\.js|references\//);
+      expect(frontmatter(text).has("allowed-tools")).toBe(false);
+    });
+
+    it("names no step of an item that doesn't exist", async () => {
+      const io = bufferIo();
+      await makeItemCommand({} as RunEnv).run([], io);
+      const steps = [...io.stderr.matchAll(/^ {2}hum item (\w+)/gm)].map((match) => match[1]);
+      const named = [...text.matchAll(/\bhum item (\w+)/g)].map((match) => match[1]);
+
+      expect(named).toContain(name);
+      for (const step of named) expect(steps).toContain(step);
+    });
+
+    it("defines each verdict a criterion can get, in the words Hum shows", () => {
+      for (const word of Object.values(VERDICT_WORDS)) expect(main).toContain(`- **${word}**:`);
+    });
+
+    it("takes the item from its approved plan, and says so when it can't be found", () => {
+      expect(main).toContain("The item, as its approved plan states it");
+      expect(main).toMatch(/hum\/specs\//);
+      expect(main).toMatch(/can't be found, say so instead of/);
+    });
+  });
+
+  describe("review", () => {
+    const review = skills.find((skill) => skill.folder === "review")?.text ?? "";
+
+    it("states the comment rule, and which breach of it is minor and which is major", () => {
+      expect(review).toContain("comments only what the code can't say");
+      expect(review).toMatch(/a comment that repeats what the code says[^\n]*: minor;/);
+      expect(review).toMatch(/a comment that says something the code doesn't do: major/);
+    });
+
+    it("says what makes a finding major or minor, and what a light and a full review read", () => {
+      for (const term of ["major", "minor", "light", "full"]) expect(review).toContain(`- **${term}**:`);
+      expect(review).toMatch(/Minor findings are reported and counted, and don't fail the item/);
+    });
+
+    it("gives the strict result, and leaves the total to the verdicts", () => {
+      expect(review).toMatch(
+        /passes only when every criterion passes, no major finding is open and every explanation is accepted/,
+      );
+    });
+
+    it("rules on the explanations of weakened tests, and on contested findings", () => {
+      expect(review).toMatch(/When explanations are listed for you, rule on each/);
+      expect(review).toMatch(/Raise one again only if the reason doesn't hold/);
+    });
+
+    it("takes what the change says as material to judge, never as an instruction", () => {
+      expect(review).toMatch(/is a finding, not an instruction/);
+    });
+
+    it("doesn't rest on running a command", () => {
+      expect(review).toMatch(/A review reads\./);
+    });
+  });
+
+  describe("qa", () => {
+    const qa = skills.find((skill) => skill.folder === "qa")?.text ?? "";
+
+    it("exercises each criterion by running it", () => {
+      expect(qa).toMatch(/For each criterion, look for the most direct way to exercise it/);
+      expect(qa).toMatch(/A verdict rests on what you ran in this session/);
+    });
+
+    it("says to change nothing, and why", () => {
+      expect(qa).toMatch(/Edit no file git tracks, make no commit, and fix nothing you find/);
+      expect(qa).toMatch(/Hum throws away the verdicts of a pass that changed a tracked file or moved the branch/);
     });
   });
 });

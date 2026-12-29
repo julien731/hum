@@ -12,6 +12,8 @@ export interface PullRequest {
   state: PullRequestState;
   /** The branch it comes from. Written `owner:branch` when that branch is in another repository. */
   branch: string;
+  /** The commit that branch is on: what the pull request would bring in. */
+  commit: string;
   description: string;
   /** ISO 8601, like the other times. */
   openedAt: string;
@@ -20,6 +22,12 @@ export interface PullRequest {
   mergedAt?: string;
   /** Empty when the code host can't say. */
   mergedBy?: string;
+}
+
+export interface PullRequestComment {
+  /** Who wrote it. Empty when the code host can't say. */
+  author: string;
+  body: string;
 }
 
 export const CI_STATES = ["passing", "failing", "running", "absent"] as const;
@@ -65,6 +73,10 @@ export interface CodeHost {
   /** Opens a pull request into the default branch, and answers its number. */
   openPullRequest(opened: NewPullRequest): Promise<number>;
   updateDescription(number: number, description: string): Promise<void>;
+  /** Marks a draft pull request ready for review. One that is ready already stays as it is. */
+  markReady(number: number): Promise<void>;
+  /** Posts a comment on the pull request's conversation. */
+  comment(number: number, body: string): Promise<void>;
   /** What CI says of a commit, asked each time: nothing of it is kept. */
   ci(commit: string): Promise<Ci>;
 
@@ -73,6 +85,11 @@ export interface CodeHost {
    * an item's: see items.ts.
    */
   listPullRequests(): Promise<PullRequest[]>;
+  /**
+   * Every comment on a pull request's conversation, oldest first, including any that only claims to
+   * be Hum's: see items.ts.
+   */
+  listPullRequestComments(number: number): Promise<PullRequestComment[]>;
   /**
    * The paths a pull request changes, from the repository's root. Asked one pull request at a time,
    * since a project's history can hold thousands of them.

@@ -64,3 +64,75 @@ describe("updateIssue on the in-memory GitHub", () => {
     expect(issue.stateReason).toBe("completed");
   });
 });
+
+describe("pull requests on the in-memory GitHub", () => {
+  const COMMIT = "3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c";
+  const NEXT = "9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b";
+
+  it("are on the commit their branch was pushed to, while they are open", async () => {
+    const github = new FakeGitHub();
+    github.push("hum/SL-1", COMMIT);
+    const number = github.openPullRequest({ head: "hum/SL-1", draft: true });
+    const fork = github.openPullRequest({ author: "mallory", head: "mallory:hum/SL-1" });
+    const commits = async () => (await github.as("olive").listPulls()).map((pull) => pull.headCommit);
+
+    expect(await commits()).toEqual([COMMIT, expect.stringMatching(/^[0-9a-f]{40}$/)]);
+    expect(github.pull(fork).headCommit).not.toBe(COMMIT);
+
+    github.push("hum/SL-1", NEXT);
+    expect(github.pull(number).headCommit).toBe(NEXT);
+
+    github.mergePullRequest(number, "olive");
+    github.push("hum/SL-1", COMMIT);
+    expect(github.pull(number).headCommit).toBe(NEXT);
+    expect(github.pull(fork).headCommit).not.toBe(COMMIT);
+  });
+
+  it.each<[string, Role, string | undefined]>([
+    ["sam-cook", "none", undefined],
+    ["colin", "write", undefined],
+    ["colin", "triage", "mark someone else's pull request ready for review"],
+    ["mallory", "none", "mark someone else's pull request ready for review"],
+  ])("answers %s, with the %s role, who marks a draft ready", async (login, role, refused) => {
+    const github = new FakeGitHub({ people: { colin: role } });
+    const number = github.openPullRequest({ author: "sam-cook", draft: true });
+
+    if (refused === undefined) {
+      await github.as(login).markPullReady(number);
+      expect(github.pull(number)).toMatchObject({ draft: false, readyAt: expect.any(String) });
+      expect(github.writes).toBe(1);
+    } else {
+      await expect(github.as(login).markPullReady(number)).rejects.toThrow(
+        `GitHub answered 403: ${login} may not ${refused}`,
+      );
+      expect(github.pull(number)).toMatchObject({ draft: true, readyAt: null });
+      expect(github.writes).toBe(0);
+    }
+  });
+
+  it("keep when they were marked ready, when asked again", async () => {
+    const github = new FakeGitHub();
+    const number = github.openPullRequest({ draft: true });
+    await github.as("olive").markPullReady(number);
+    const { readyAt } = github.pull(number);
+
+    await github.as("olive").markPullReady(number);
+
+    expect(github.pull(number).readyAt).toBe(readyAt);
+  });
+
+  it("take a comment from anyone, kept apart from the issues' comments", async () => {
+    const github = new FakeGitHub();
+    const issue = await github.as("olive").createIssue({ title: "Tick items", body: "" });
+    const number = github.openPullRequest({ draft: true });
+
+    await github.as("mallory").createComment(number, "Looks fine to me.");
+    await github.as("olive").createComment(number, "The review passes.");
+
+    expect(await github.as("olive").listComments(number)).toMatchObject([
+      { author: "mallory", body: "Looks fine to me." },
+      { author: "olive", body: "The review passes." },
+    ]);
+    expect(await github.as("olive").listComments(issue.number)).toEqual([]);
+  });
+});

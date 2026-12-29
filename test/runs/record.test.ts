@@ -1,16 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { RunRecordSchema } from "../../src/model/records.js";
+import { type QaPass, type ReviewCycle, RunItemSchema, RunRecordSchema } from "../../src/model/records.js";
 import {
   block,
+  builderOf,
   count,
+  handOver,
   isUnderWay,
   itemOf,
   openBlock,
   openRun,
   resumeBuild,
   runId,
+  takeBack,
   unblock,
+  WAITED_ON_REVIEW,
+  withContest,
+  withHeadlessStep,
   withItem,
+  withQa,
+  withReview,
 } from "../../src/runs/record.js";
 
 const at = (time: string) => new Date(`2026-12-01T${time}:00.250Z`);
@@ -35,6 +43,8 @@ describe("opening a run", () => {
           localFixRounds: 0,
           ciFixRounds: 0,
           reviewCycles: 0,
+          reviews: [],
+          qaPasses: [],
           steps: [
             {
               step: "build",
@@ -171,5 +181,129 @@ describe("counting", () => {
     const item = itemOf(started(), "SL-2");
     const counted = count(count(item, kind), kind);
     expect(counted).toEqual({ ...item, [counter]: 2 });
+  });
+});
+
+describe("the runs nobody sits in", () => {
+  const item = () => itemOf(started(), "SL-2");
+  const codex = { role: "different-family", tool: "codex", model: "gpt-5.5" } as const;
+  const cycle = (over: Partial<ReviewCycle> = {}): ReviewCycle => ({
+    commit: "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+    at: "2026-12-01T10:06:00Z",
+    ...codex,
+    result: "fails",
+    depth: "light",
+    independent: true,
+    changedLines: 42,
+    verdicts: [{ criterion: "AC-1", verdict: "passes" }],
+    findings: { major: 2, minor: 1, fixed: 0 },
+    contested: [],
+    ...over,
+  });
+
+  it("names the tool of the last build step that reported one", () => {
+    const built = resumeBuild(block(item(), "A question.", undefined, at("10:00")), nobody, at("10:30"));
+
+    expect(builderOf(built)).toBe("claude-code");
+    expect(builderOf(itemOf(openRun("shopping-list", "SL-2", nobody, at("09:41")), "SL-2"))).toBeUndefined();
+    expect(builderOf(withHeadlessStep(item(), "review", codex, at("10:02"), { durationMs: 1000 }))).toBe("claude-code");
+  });
+
+  it("records a step with what its tool reported, and leaves out what it didn't", () => {
+    const measured = withHeadlessStep(item(), "review", codex, at("10:02"), {
+      durationMs: 4 * 60_000,
+      tokens: { input: 1200, output: 300, cacheRead: 5000 },
+      costUsd: 0.37,
+    });
+    const silent = withHeadlessStep(measured, "qa", { ...claude, role: "strong-reasoning" }, at("10:06"), {
+      durationMs: 90_000,
+    });
+
+    expect(silent.steps.slice(1)).toEqual([
+      {
+        step: "review",
+        role: "different-family",
+        tool: "codex",
+        model: "gpt-5.5",
+        startedAt: "2026-12-01T10:02:00Z",
+        endedAt: "2026-12-01T10:06:00Z",
+        tokens: { input: 1200, output: 300, cacheRead: 5000 },
+        costUsd: 0.37,
+      },
+      {
+        step: "qa",
+        role: "strong-reasoning",
+        tool: "claude-code",
+        model: "opus",
+        startedAt: "2026-12-01T10:06:00Z",
+        endedAt: "2026-12-01T10:07:30Z",
+      },
+    ]);
+    expect(RunItemSchema.parse(silent)).toEqual(silent);
+  });
+
+  it("counts a review cycle, and settles the one before: fixed unless contested", () => {
+    const first = withReview(item(), cycle());
+    const contested = withContest(
+      withContest(withContest(first, "F1", "A first reason."), "F2", "It is out of scope."),
+      "F1",
+      "The plan says so.",
+    );
+    const second = withReview(contested, cycle({ result: "passes", findings: { major: 0, minor: 0, fixed: 0 } }));
+    const third = withReview(withReview(item(), cycle({ contested: [] })), cycle());
+
+    expect(first.reviewCycles).toBe(1);
+    expect(first.reviews).toEqual([cycle()]);
+    expect(contested.reviews[0]?.contested).toEqual([
+      { finding: "F2", reason: "It is out of scope." },
+      { finding: "F1", reason: "The plan says so." },
+    ]);
+    expect(second.reviewCycles).toBe(2);
+    expect(second.reviews.map((each) => each.findings)).toEqual([
+      { major: 2, minor: 1, fixed: 0 },
+      { major: 0, minor: 0, fixed: 0 },
+    ]);
+    expect(third.reviews.map((each) => each.findings.fixed)).toEqual([2, 0]);
+    expect(RunItemSchema.parse(second)).toEqual(second);
+  });
+
+  it("keeps every QA pass, oldest first", () => {
+    const pass: QaPass = {
+      commit: cycle().commit,
+      at: "2026-12-01T10:09:00Z",
+      role: "strong-reasoning",
+      ...claude,
+      result: "fails",
+      verdicts: [],
+    };
+    const checked = withQa(withQa(item(), pass), { ...pass, result: "passes" });
+
+    expect(checked.qaPasses).toEqual([pass, { ...pass, result: "passes" }]);
+  });
+
+  it("stops the clock at the hand-over, and counts the wait as a block when the item is taken back", () => {
+    const handed = handOver(item(), at("10:12"));
+    const back = takeBack(handed, at("16:00"));
+
+    expect(handed.endedAt).toBe("2026-12-01T10:12:00Z");
+    expect(handed.outcome).toBeUndefined();
+    expect(handed.steps.every((step) => step.endedAt === "2026-12-01T10:12:00Z")).toBe(true);
+    expect(isUnderWay(withItem(started(), handed), "SL-2")).toBe(true);
+    expect(back).not.toHaveProperty("endedAt");
+    expect(back.blocks).toEqual([
+      { from: "2026-12-01T10:12:00Z", to: "2026-12-01T16:00:00Z", reason: WAITED_ON_REVIEW },
+    ]);
+    expect(openBlock(back)).toBeUndefined();
+    expect(takeBack(item(), at("16:00"))).toEqual(item());
+  });
+
+  it("keeps the moment of the first hand-over when an item is handed over again", () => {
+    const handed = handOver(item(), at("10:12"));
+    const again = handOver(handed, at("16:00"));
+
+    expect(again).toEqual(handed);
+    expect(takeBack(again, at("17:00")).blocks).toEqual([
+      { from: "2026-12-01T10:12:00Z", to: "2026-12-01T17:00:00Z", reason: WAITED_ON_REVIEW },
+    ]);
   });
 });

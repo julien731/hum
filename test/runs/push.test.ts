@@ -68,7 +68,7 @@ describe("pushing an item", () => {
       out: `Pushed ${short(commit)} to hum/SL-1.
 Opened the draft pull request #5.
 CI passed on ${short(commit)}: 2 checks.
-SL-1's draft pull request #5 is ready for its review.
+SL-1's draft pull request #5 is ready for its review: \`hum item review SL-1\` runs it.
 `,
       err: "",
       budget: expect.stringContaining("time 30m of 4h"),
@@ -303,7 +303,7 @@ CI failed on ${short(commit)}:
     expect(passed.out).toBe(`Pushed ${short(third)} to hum/SL-1.
 Updated the evidence of pull request #5.
 CI passed on ${short(third)}: 1 check.
-SL-1's draft pull request #5 is ready for its review.
+SL-1's draft pull request #5 is ready for its review: \`hum item review SL-1\` runs it.
 `);
     expect((await r.run()).item).toMatchObject({ ci: { commit: third, result: "passing" }, ciFixRounds: 1 });
     expect(pull(r).body).toContain(`**Commit:** ${third}`);
@@ -365,7 +365,7 @@ SL-1's draft pull request #5 is ready for its review.
 
     expect(again.ok).toBe(true);
     expect(again.out).toBe(
-      `Pushed ${short(commit)} to hum/SL-1.\nCI passed on ${short(commit)}: 2 checks.\nSL-1's draft pull request #5 is ready for its review.\n`,
+      `Pushed ${short(commit)} to hum/SL-1.\nCI passed on ${short(commit)}: 2 checks.\nSL-1's draft pull request #5 is ready for its review: \`hum item review SL-1\` runs it.\n`,
     );
     // Only the run's report: the description is the same, so it isn't written again.
     expect(r.github.writes - writes).toBe(1);
@@ -399,7 +399,7 @@ SL-1's draft pull request #5 is ready for its review.
     expect(result.out).toBe(`Pushed ${short(commit)} to hum/SL-1.
 Opened the draft pull request #5.
 No CI reported on ${short(commit)} within a minute of the push: this project has none, and this step passes without it.
-SL-1's draft pull request #5 is ready for its review.
+SL-1's draft pull request #5 is ready for its review: \`hum item review SL-1\` runs it.
 `);
     expect(r.now().getTime() - before).toBe(60_000);
     expect((await r.run()).item.ci).toMatchObject({ commit, result: "absent" });

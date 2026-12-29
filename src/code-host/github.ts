@@ -1,5 +1,13 @@
 import type { CommitCheck, GitHubClient, Pull } from "../control-room/github/client.js";
-import { type Ci, type CiCheck, type CodeHost, ciOf, type NewPullRequest, type PullRequest } from "./contract.js";
+import {
+  type Ci,
+  type CiCheck,
+  type CodeHost,
+  ciOf,
+  type NewPullRequest,
+  type PullRequest,
+  type PullRequestComment,
+} from "./contract.js";
 
 function toPullRequest(pull: Pull): PullRequest {
   const state = pull.state === "open" ? (pull.draft ? "draft" : "ready") : pull.state;
@@ -8,6 +16,7 @@ function toPullRequest(pull: Pull): PullRequest {
     author: pull.author,
     state,
     branch: pull.head,
+    commit: pull.headCommit,
     description: pull.body,
     openedAt: pull.createdAt,
     ...(pull.draft ? {} : { readyAt: pull.readyAt ?? pull.createdAt }),
@@ -31,7 +40,15 @@ function toCiCheck(check: CommitCheck): CiCheck {
 
 type Client = Pick<
   GitHubClient,
-  "defaultBranch" | "listPulls" | "listPullFiles" | "createPull" | "updatePull" | "listChecks"
+  | "defaultBranch"
+  | "listPulls"
+  | "listPullFiles"
+  | "createPull"
+  | "updatePull"
+  | "markPullReady"
+  | "listChecks"
+  | "listComments"
+  | "createComment"
 >;
 
 export class GitHubCodeHost implements CodeHost {
@@ -60,6 +77,19 @@ export class GitHubCodeHost implements CodeHost {
 
   updateDescription(number: number, description: string): Promise<void> {
     return this.client.updatePull(number, { body: description });
+  }
+
+  markReady(number: number): Promise<void> {
+    return this.client.markPullReady(number);
+  }
+
+  // GitHub keeps a pull request's conversation as the comments of the issue with its number.
+  comment(number: number, body: string): Promise<void> {
+    return this.client.createComment(number, body);
+  }
+
+  async listPullRequestComments(number: number): Promise<PullRequestComment[]> {
+    return (await this.client.listComments(number)).map(({ author, body }) => ({ author, body }));
   }
 
   async ci(commit: string): Promise<Ci> {

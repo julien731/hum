@@ -1,6 +1,6 @@
 # Building an item
 
-The `build` skill takes one work item from ready to a draft pull request whose checks pass, with the evidence for each acceptance criterion in its description. A person reviews that pull request and accepts the item by merging it. Hum never merges.
+The `build` skill takes one work item from ready to a pull request a person can accept: its checks pass, [its review and its QA pass](review.md) are clean, and its description holds the evidence for each acceptance criterion. A person reviews that pull request and accepts the item by merging it. Hum never merges.
 
 In an agent tool, ask for the skill with the item's ID:
 
@@ -24,6 +24,10 @@ The steps that are plain code are commands, and each refuses to run before what 
 hum item start SL-2                        # the brief, and where the item stands
 hum item check SL-2 --evidence evidence.md # the project's checks, the guard on tests, the comment check
 hum item push SL-2 --evidence evidence.md  # push, open or update the draft pull request, wait for CI
+hum item review SL-2                       # the final review, on the commit CI passed on
+hum item contest SL-2 --finding F1 --reason "<why>"   # answer a major finding with a reason
+hum item qa SL-2                           # the QA pass, on the same commit
+hum item ready SL-2                        # hand the pull request to a person
 hum item block SL-2 --reason "<why>" --question "<what to ask>"
 ```
 
@@ -71,13 +75,13 @@ When the change is right, because the behaviour the test covered is gone, the ev
   the plan was approved, and the code it tested with it.
 ```
 
-An entry speaks only for what it names: a second test, or a suite skipped in the same file, needs its own words, as the check prints them. The check then passes, and says how many findings the evidence explains. Hum doesn't judge the reason: the final review does.
+An entry speaks only for what it names: a second test, or a suite skipped in the same file, needs its own words, as the check prints them. The check then passes, and says how many findings the evidence explains. Hum doesn't judge the reason: [the final review](review.md#what-the-review-returns) rules on each one, and a reason it refuses fails the review.
 
 ### The comment check
 
 Agents copy the comments they find, so one comment that cites a work item brings more. The skill gives the rule: comment only what the code can't say, once, in the present tense; cite no work item, acceptance criterion or pull request; cite a business rule or a technical decision with its spec's key, as in `SL/BR-2`; leave out the story of the change and work for later.
 
-A model given the rule writes far fewer such comments, but not none. So the check reads the comment lines the branch added and fails for [the citations a pattern can catch](formats.md#checks). One that has to stay is explained under Deviations, like a test. What a pattern can't catch, such as a comment that repeats the code, is left to the final review.
+A model given the rule writes far fewer such comments, but not none. So the check reads the comment lines the branch added and fails for [the citations a pattern can catch](formats.md#checks). One that has to stay is explained under Deviations, like a test. What a pattern can't catch is left to the final review, whose instructions hold the same rule: a comment that repeats the code is a minor finding, and one that contradicts it a major one.
 
 ## Pushing, and CI
 
@@ -104,6 +108,16 @@ It waits a minute and a half, which is less than agent tools allow a command. Wh
 **A project with no CI** is told so, and the step passes: when nothing has reported on the commit a minute after the push, Hum takes the project to have none.
 
 The first push needs the evidence. Later ones only need `--evidence` when it changes: without it, Hum reads the builder's part back from the pull request.
+
+## The review, the QA pass and the hand-over
+
+Once CI has passed on a commit, two runs judge it, each in a fresh context with nobody in the session. See [the final review and the QA pass](review.md).
+
+- `hum item review <ID>` has the change read against each acceptance criterion, in another agent tool and on another family of models when the project has one. Its result is strict, and is posted as a comment on the draft pull request. A major finding is fixed, which makes a new commit to check, push and review, or contested with `hum item contest`. Each review counts as a review cycle.
+- `hum item qa <ID>` has the result run against each acceptance criterion. A project can turn it off.
+- `hum item ready <ID>` refuses unless the checks, CI, the review and the QA pass have all passed on the commit the pull request holds. Then it writes what the two said into the evidence, marks the pull request ready for review and shows the item as in review.
+
+The builder's session waits on each of these commands: a review or a QA pass takes minutes.
 
 ## Evidence
 
@@ -134,14 +148,16 @@ Hum adds what it knows for itself, so that none of it rests on the builder's wor
 
 - the commit the proof is for;
 - the checks it ran on that commit, and what each answered;
-- which agent tools and models built the item, unless the project leaves the [AI disclosure](formats.md#evidence) out;
+- which agent tools and models built the item, reviewed it and ran its QA pass, unless the project leaves the [AI disclosure](formats.md#evidence) out;
 - under Risk, the changes a reviewer is always shown, whatever level the builder gave: a new dependency, a migration, and a path the project calls sensitive (`review.sensitive_paths`). A file moved out of such a path is shown by the path it left.
 
 At each push Hum writes its own parts again and leaves alone the sections it doesn't know, so a person can add screenshots or notes to the description.
 
+`hum item ready` adds a Review section: what the review and the QA pass said of each criterion, on the commit a person is asked to look at. A later push takes it out, since it no longer speaks for the commit.
+
 ## Carrying on elsewhere
 
-Nothing about a build is kept on the machine. A session in another clone, or in another agent tool, runs `hum item start <ID>` and gets the brief, the branch as it was pushed, and where the item stands: the pull request, the last result of the checks and of CI, the evidence written so far, and the answers to its questions. A session in another tool is recorded as a step of its own, and the AI disclosure names both.
+Nothing about a build is kept on the machine. A session in another clone, or in another agent tool, runs `hum item start <ID>` and gets the brief, the branch as it was pushed, and where the item stands: the pull request, the last result of the checks and of CI, what the last review left open, how the QA pass answered, the evidence written so far, and the answers to its questions. A session in another tool is recorded as a step of its own, and the AI disclosure names both.
 
 ## Extra structure
 
@@ -159,4 +175,4 @@ structure:
 
 Work the agent finds outside the item, and problems with Hum itself, are filed with [`hum report`](item.md#reporting-what-you-find) instead of being done on the side: the item stays the size its plan gave it.
 
-The build ends at a draft pull request with passing checks. Marking it ready, reviewing it and merging it are not the builder's steps.
+The build ends when `hum item ready` has handed the pull request to a person. Reviewing it from there and merging it are a person's steps.

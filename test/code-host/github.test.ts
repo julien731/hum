@@ -7,8 +7,9 @@ codeHostContract("GitHub as the code host", () => {
   const github = new FakeGitHub();
   return {
     host: new GitHubCodeHost(github.as("olive")),
-    open: ({ description, ...opened }) => github.openPullRequest({ ...opened, body: description ?? "" }),
-    markReady: (number) => github.markReady(number),
+    open: ({ description, branch, ...opened }) =>
+      github.openPullRequest({ ...opened, body: description ?? "", ...(branch === undefined ? {} : { head: branch }) }),
+    comment: (author, number, body) => github.as(author).createComment(number, body),
     merge: (number, by) => github.mergePullRequest(number, by),
     close: (number) => github.closePullRequest(number),
     push: (branch, commit) => github.push(branch, commit),
@@ -75,6 +76,18 @@ describe("GitHub as the code host", () => {
     });
   });
 
+  it("lets only who opened a pull request, or someone with write access, mark it ready", async () => {
+    const github = new FakeGitHub({ people: { colin: "write", tess: "triage" } });
+    const number = github.openPullRequest({ author: "sam-cook", draft: true });
+    const ready = async (login: string) => new GitHubCodeHost(github.as(login)).markReady(number);
+
+    await expect(ready("tess")).rejects.toThrow("tess may not mark someone else's pull request ready for review");
+    expect(github.pull(number).draft).toBe(true);
+
+    await ready("colin");
+    expect(github.pull(number)).toMatchObject({ draft: false, state: "open" });
+  });
+
   it("changes nothing when it reads", async () => {
     const github = new FakeGitHub();
     const number = github.openPullRequest({ files: ["README.md"] });
@@ -82,6 +95,7 @@ describe("GitHub as the code host", () => {
 
     await host.listPullRequests();
     await host.changedFiles(number);
+    await host.listPullRequestComments(number);
     await host.defaultBranch();
     await host.ci("3f2a1b9");
 

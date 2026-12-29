@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SENSITIVE_PATHS, DEFAULT_TEST_FILES, parseConfig } from "../../src/formats/config.js";
+import {
+  DEFAULT_QA,
+  DEFAULT_REVIEW,
+  DEFAULT_REVIEWERS,
+  DEFAULT_SENSITIVE_PATHS,
+  DEFAULT_TEST_FILES,
+  parseConfig,
+} from "../../src/formats/config.js";
 import { repoRoot } from "../helpers.js";
 
 const parse = (text: string) => parseConfig(text, "config.yaml");
@@ -19,6 +26,13 @@ describe("hum/config.yaml", () => {
         checks: { commands: [], tests: DEFAULT_TEST_FILES, comments: true },
         structure: [],
         sensitivePaths: DEFAULT_SENSITIVE_PATHS,
+        review: {
+          reviewer: { "claude-code": "codex", codex: "claude-code", opencode: "opencode" },
+          ignore: [],
+          fullAbove: 400,
+          minutes: 20,
+        },
+        qa: { enabled: true, minutes: 30 },
       },
       diagnostics: [],
     });
@@ -143,6 +157,74 @@ describe("hum/config.yaml", () => {
     const [first] = parse(text).diagnostics;
     expect(first?.line).toBe(line);
     expect(first?.message).toContain(message);
+  });
+
+  it("lets a project say which tool reviews what each tool built, what the reviewer isn't handed and how deep it goes", () => {
+    const { value, diagnostics } = parse(
+      [
+        "review:",
+        "  reviewer:",
+        "    codex: opencode",
+        '  ignore: ["docs/api/", "**/*.fixture.json"]',
+        "  full_above: 0",
+        "  timeout_minutes: 7.5",
+        "",
+      ].join("\n"),
+    );
+
+    expect(diagnostics).toEqual([]);
+    expect(value?.review).toEqual({
+      reviewer: { "claude-code": "codex", codex: "opencode", opencode: "opencode" },
+      ignore: ["docs/api/", "**/*.fixture.json"],
+      fullAbove: 0,
+      minutes: 7.5,
+    });
+    expect(value?.sensitivePaths).toEqual(DEFAULT_SENSITIVE_PATHS);
+  });
+
+  it("keeps Hum's review settings for the ones a project leaves out", () => {
+    expect(parse('review:\n  sensitive_paths: ["src/pricing/"]\n').value?.review).toEqual(DEFAULT_REVIEW);
+    expect(parse("review:\n  full_above: 150\n").value?.review).toEqual({ ...DEFAULT_REVIEW, fullAbove: 150 });
+    expect(DEFAULT_REVIEW).toEqual({ reviewer: DEFAULT_REVIEWERS, ignore: [], fullAbove: 400, minutes: 20 });
+  });
+
+  it("lets a project turn the QA pass off, or give it more time", () => {
+    expect(parse("qa:\n  enabled: false\n").value?.qa).toEqual({ enabled: false, minutes: 30 });
+    expect(parse("qa:\n  timeout_minutes: 12.5\n").value?.qa).toEqual({ enabled: true, minutes: 12.5 });
+    expect(parse("qa: {}\n").value?.qa).toEqual(DEFAULT_QA);
+    expect(DEFAULT_QA).toEqual({ enabled: true, minutes: 30 });
+  });
+
+  it.each([
+    [
+      "a reviewer that is no agent tool",
+      "review:\n  reviewer:\n    claude-code: cursor\n",
+      3,
+      "Config `review.reviewer.claude-code`: expected one of claude-code, codex, opencode",
+    ],
+    [
+      "a reviewer for a tool that is none",
+      "review:\n  reviewer:\n    cursor: codex\n",
+      3,
+      "Config has an unknown key `review.reviewer.cursor`",
+    ],
+    ["a negative number of lines", "review:\n  full_above: -1\n", 2, "Config `review.full_above`"],
+    ["a number of lines that isn't whole", "review:\n  full_above: 1.5\n", 2, "Config `review.full_above`"],
+    ["a review given no time", "review:\n  timeout_minutes: 0\n", 2, "Config `review.timeout_minutes`"],
+    ["one ignored path that isn't in a list", "review:\n  ignore: docs/\n", 2, "Config `review.ignore`"],
+    ["an empty ignored path", 'review:\n  ignore:\n    - ""\n', 3, "Config `review.ignore.0`"],
+    ["an unknown review setting", "review:\n  depth: full\n", 2, "Config has an unknown key `review.depth`"],
+    ["a QA pass that is neither on nor off", "qa:\n  enabled: maybe\n", 2, "Config `qa.enabled`"],
+    ["a QA pass given negative time", "qa:\n  timeout_minutes: -5\n", 2, "Config `qa.timeout_minutes`"],
+    ["a QA time that isn't a number", "qa:\n  timeout_minutes: soon\n", 2, "Config `qa.timeout_minutes`"],
+    ["an unknown QA setting", "qa:\n  tool: codex\n", 2, "Config has an unknown key `qa.tool`"],
+  ])("refuses %s", (_, text, line, message) => {
+    const { value, diagnostics } = parse(text);
+
+    expect(value).toBeUndefined();
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]?.line).toBe(line);
+    expect(diagnostics[0]?.message).toContain(message);
   });
 
   it("parses Hum's own config", () => {

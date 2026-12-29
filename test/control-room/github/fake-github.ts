@@ -10,7 +10,8 @@
 // - only people with write access may ask what someone's permission is;
 // - putting a label on an issue that already has it does nothing, and leaves no event;
 // - a pull request is opened from a branch someone pushed, one open pull request per branch, and its
-//   description is edited by who opened it or by someone with write access.
+//   description is edited, and its draft state lifted, by who opened it or by someone with write access;
+// - a pull request's conversation is the comments of the issue with its number, so anyone can add to it.
 
 import {
   type CommitCheck,
@@ -80,6 +81,10 @@ export class FakeGitHub {
   writes = 0;
   /** Every request made, in order, as `login method`. */
   readonly calls: string[] = [];
+  /** The changes GitHub refuses for now, by method, as when part of it is down. */
+  readonly down = new Set<string>();
+  /** What happens once while GitHub handles a change, by method, as when two commands write at the same time. */
+  readonly during = new Map<string, () => Promise<unknown>>();
   readonly repository: string;
   readonly labels: LabelDefinition[] = [];
   private readonly ownerKind: "user" | "organization";
@@ -122,6 +127,7 @@ export class FakeGitHub {
   openPullRequest(opened: OpenedPull = {}): number {
     const { author = "olive", body = "", draft = false, files = [], base = "main" } = opened;
     const { number } = this.add(author, "A pull request", body, true);
+    const head = opened.head ?? `patch-${number}`;
     this.pulls.push({
       number,
       body,
@@ -129,7 +135,9 @@ export class FakeGitHub {
       state: "open",
       draft,
       base,
-      head: opened.head ?? `patch-${number}`,
+      head,
+      // A branch nobody pushed here, such as a fork's, still has a commit of its own.
+      headCommit: this.branches.get(head) ?? String(number).padStart(40, "0"),
       createdAt: this.tick(),
       readyAt: null,
       mergedAt: null,
@@ -166,6 +174,9 @@ export class FakeGitHub {
   /** A branch as git pushed it, which is no request to the API. */
   push(branch: string, commit: string): void {
     this.branches.set(branch, commit);
+    for (const pull of this.pulls) {
+      if (pull.state === "open" && pull.head === branch) pull.headCommit = commit;
+    }
   }
 
   /** The commit a pushed branch is on. */
@@ -256,6 +267,10 @@ export class FakeGitHub {
     const write = <A extends unknown[], R>(name: string, run: (...args: A) => R) => {
       return async (...args: A): Promise<R> => {
         this.calls.push(`${login} ${name}`);
+        const meanwhile = this.during.get(name);
+        this.during.delete(name);
+        await meanwhile?.();
+        if (this.down.has(name)) throw new GitHubError(502, "GitHub answered 502: Bad Gateway");
         const result = run(...args);
         this.writes++;
         return result;
@@ -305,6 +320,12 @@ export class FakeGitHub {
         if (!sameName(pull.author, login)) need("write", "edit someone else's pull request");
         pull.body = changes.body;
         this.issue(number).body = changes.body;
+      }),
+
+      markPullReady: write("markPullReady", (number) => {
+        const pull = this.pull(number);
+        if (!sameName(pull.author, login)) need("write", "mark someone else's pull request ready for review");
+        if (pull.draft) this.markReady(number);
       }),
 
       listChecks: read("listChecks", (commit) => (this.checks.get(commit) ?? []).map((check) => ({ ...check }))),

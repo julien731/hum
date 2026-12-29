@@ -17,6 +17,8 @@ export interface Next extends Schedule {
 export interface CurrentPullRequest extends ItemPullRequest {
   /** The branch it comes from. */
   branch: string;
+  /** The commit that branch is on. */
+  commit: string;
   description: string;
 }
 
@@ -52,6 +54,7 @@ export async function readWork(project: Project): Promise<Work> {
         state: pull.state,
         files,
         branch: pull.branch,
+        commit: pull.commit,
         description: pull.description,
       });
     }

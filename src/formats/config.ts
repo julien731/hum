@@ -97,6 +97,39 @@ export const DEFAULT_SENSITIVE_PATHS = [
   "**/*.key",
 ];
 
+/** Which tool reviews what each tool built (M2/TD-11). OpenCode reviews itself, on another provider's model. */
+export const DEFAULT_REVIEWERS: Record<AgentTool, AgentTool> = {
+  "claude-code": "codex",
+  codex: "claude-code",
+  opencode: "opencode",
+};
+
+export interface ReviewSettings {
+  /** By the tool that built the item: the tool that reviews it. */
+  reviewer: Record<AgentTool, AgentTool>;
+  /** Paths the reviewer isn't handed, on top of the ones Hum always leaves out. */
+  ignore: string[];
+  /** A change of more lines than this, after the filter, gets a full review. */
+  fullAbove: number;
+  /** How long one review may take before Hum stops it. */
+  minutes: number;
+}
+
+export const DEFAULT_REVIEW: ReviewSettings = {
+  reviewer: DEFAULT_REVIEWERS,
+  ignore: [],
+  fullAbove: 400,
+  minutes: 20,
+};
+
+export interface QaSettings {
+  enabled: boolean;
+  /** How long one QA pass may take before Hum stops it. */
+  minutes: number;
+}
+
+export const DEFAULT_QA: QaSettings = { enabled: true, minutes: 30 };
+
 /** The files of extra structure a skill keeps under `references/`, by name. */
 export const STRUCTURE_FILES = ["plan-template", "step-list", "reasoning"] as const;
 export type StructureFile = (typeof STRUCTURE_FILES)[number];
@@ -161,6 +194,21 @@ export const ConfigSchema = z.strictObject({
   review: z
     .strictObject({
       sensitive_paths: z.array(z.string().min(1)).optional(),
+      reviewer: z
+        .partialRecord(
+          z.enum(AGENT_TOOLS, { error: `expected one of ${AGENT_TOOLS.join(", ")}` }),
+          z.enum(AGENT_TOOLS, { error: `expected one of ${AGENT_TOOLS.join(", ")}` }),
+        )
+        .optional(),
+      ignore: z.array(z.string().min(1)).optional(),
+      full_above: z.int().nonnegative().optional(),
+      timeout_minutes: z.number().positive().optional(),
+    })
+    .optional(),
+  qa: z
+    .strictObject({
+      enabled: z.boolean().default(true),
+      timeout_minutes: z.number().positive().optional(),
     })
     .optional(),
 });
@@ -175,8 +223,10 @@ export interface Config {
   limits: Limits;
   checks: Checks;
   structure: StructureRule[];
-  /** Paths whose changes are always shown to a person (M2/BR-15). */
+  /** Paths whose changes are always shown to a person (M2/BR-15), and that call for a full review. */
   sensitivePaths: string[];
+  review: ReviewSettings;
+  qa: QaSettings;
 }
 
 export function parseConfig(text: string, file: string): Parsed<Config> {
@@ -206,6 +256,16 @@ export function parseConfig(text: string, file: string): Parsed<Config> {
       },
       structure: (value.structure ?? []).map(({ role, tool, model, files }) => ({ role, tool, model, files })),
       sensitivePaths: value.review?.sensitive_paths ?? DEFAULT_SENSITIVE_PATHS,
+      review: {
+        reviewer: { ...DEFAULT_REVIEWERS, ...value.review?.reviewer },
+        ignore: value.review?.ignore ?? DEFAULT_REVIEW.ignore,
+        fullAbove: value.review?.full_above ?? DEFAULT_REVIEW.fullAbove,
+        minutes: value.review?.timeout_minutes ?? DEFAULT_REVIEW.minutes,
+      },
+      qa: {
+        enabled: value.qa?.enabled ?? DEFAULT_QA.enabled,
+        minutes: value.qa?.timeout_minutes ?? DEFAULT_QA.minutes,
+      },
     },
     diagnostics,
   };

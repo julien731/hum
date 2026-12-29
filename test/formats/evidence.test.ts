@@ -40,7 +40,8 @@ describe("evidence", () => {
           notes: "Touches only the list screen and one new column.",
           alwaysShown: ["Migration: `db/migrations/004_ticked.sql`."],
         },
-        aiDisclosure: "Built by Claude Code with opus (strong-reasoning role).",
+        aiDisclosure:
+          "Built by Claude Code with opus (strong-reasoning role). Reviewed by Codex CLI with gpt-5.5 (different-family role). QA pass by Claude Code with opus (strong-reasoning role).",
       },
     });
     expect(parsed.ok && parsed.evidence.proof).toMatch(/^- AC-1: [\s\S]*only the ticked items go\.$/);
@@ -175,6 +176,86 @@ describe("evidence", () => {
     expect(parsed.ok && parsed.evidence.proof).toBe("**Commit:** see below\n\n- `npm test`");
   });
 
+  const reviewed: Evidence = {
+    ...full,
+    review: [
+      "**Commit:** 3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c",
+      "",
+      "The final review passed in cycle 2, as a light review of 48 changed lines. The QA pass passed.",
+      "",
+      "| Criterion | Review | QA pass |",
+      "|---|---|---|",
+      "| AC-1 | passes | passes |",
+      "| AC-2 | passes | can't tell |",
+    ].join("\n"),
+    disagreements: ["AC-2: the review says it passes, the QA pass can't tell."],
+  };
+
+  it("holds what the review and the QA pass said, between the risk and the AI disclosure", () => {
+    const text = renderEvidence(reviewed);
+
+    expect(text).toContain(
+      "- Migration: `db/migrations/004_ticked.sql`.\n\n## Review\n\n**Commit:** 3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c\n\nThe final review",
+    );
+    expect(text).toContain("| AC-2 | passes | can't tell |\n\n## AI disclosure\n\nWritten by an agent");
+    expect(parseEvidence(text)).toEqual({ ok: true, evidence: reviewed });
+  });
+
+  it("lists the criteria the two passes disagree on at the end of where to look", () => {
+    const text = renderEvidence(reviewed);
+
+    expect(
+      text.endsWith(
+        "## Where to look\n\n`src/lists/tick.ts`: the clear-list query.\n\n### Review and QA disagree\n\n- AC-2: the review says it passes, the QA pass can't tell.\n",
+      ),
+    ).toBe(true);
+  });
+
+  it("has no Review section and no list of disagreements until Hum writes them", () => {
+    const text = renderEvidence({ ...reviewed, review: undefined, disagreements: [] });
+    const parsed = parseEvidence(text);
+
+    expect(text).not.toContain("## Review");
+    expect(text).not.toContain("Review and QA disagree");
+    expect(parsed.ok && "review" in parsed.evidence).toBe(false);
+    expect(parsed.ok && "disagreements" in parsed.evidence).toBe(false);
+  });
+
+  it("keeps a person's own words on where to look apart from the disagreements", () => {
+    const edited = renderEvidence(reviewed)
+      .replace(
+        "the clear-list query.",
+        "the clear-list query.\n\nAlso the migration, says Olive.\n\n### Screens\n\nThe list screen.",
+      )
+      .replace("### Review and QA disagree", "### review and qa disagree")
+      .replace("the QA pass can't tell.", "the QA pass\n  can't tell.\n- AC-1: added by hand.")
+      .replaceAll("\n", "\r\n");
+
+    const parsed = parseEvidence(edited);
+
+    expect(parsed).toEqual({
+      ok: true,
+      evidence: {
+        ...reviewed,
+        reviewFocus:
+          "`src/lists/tick.ts`: the clear-list query.\n\nAlso the migration, says Olive.\n\n### Screens\n\nThe list screen.",
+        disagreements: ["AC-2: the review says it passes, the QA pass can't tell.", "AC-1: added by hand."],
+      },
+    });
+  });
+
+  it("doesn't take a line of a code block under the disagreements for one of them", () => {
+    const edited = renderEvidence(reviewed).replace(
+      "the QA pass can't tell.\n",
+      "the QA pass can't tell.\n\n```\n- AC-9: only a log line\n```\n",
+    );
+
+    const parsed = parseEvidence(edited);
+
+    expect(parsed.ok && parsed.evidence.disagreements).toHaveLength(1);
+    expect(parsed.ok && parsed.evidence.disagreements?.[0]).toMatch(/^AC-2: the review says it passes, /);
+  });
+
   it("finds the deviations in evidence that isn't complete yet", () => {
     expect(deviationsIn("## Intent\n\nA list.\n\n## deviations\n\n- `a.ts` cites AC-1.\n\n## Risk\n")).toBe(
       "- `a.ts` cites AC-1.",
@@ -244,6 +325,45 @@ describe("updating the evidence of a description", () => {
     const { aiDisclosure: _, ...quiet } = first;
 
     expect(updateEvidence(renderEvidence(first), quiet)).toBe(renderEvidence(quiet));
+  });
+
+  const handed: Evidence = {
+    ...second,
+    review: "**Commit:** 2222222222222222222222222222222222222222\n\nThe final review passed in cycle 1.",
+    disagreements: ["AC-1: the review says it passes, the QA pass says it fails."],
+  };
+
+  it("adds the Review section after the risk, and the disagreements under a person's own words on where to look", () => {
+    const edited = renderEvidence(second)
+      .replace("## AI disclosure", "## Screenshots\n\n![list](list.png)\n\n## AI disclosure")
+      .replace("`src/lists/tick.ts`.", "`src/lists/tick.ts`.\n\nAnd the empty list, says Olive.");
+    const mine = { ...handed, reviewFocus: "`src/lists/tick.ts`.\n\nAnd the empty list, says Olive." };
+
+    const updated = updateEvidence(edited, mine);
+
+    expect(updated).toContain(
+      "- New dependency: `zod` in `package.json`.\n\n## Review\n\n**Commit:** 2222222222222222222222222222222222222222\n\nThe final review passed in cycle 1.\n\n## Screenshots",
+    );
+    expect(
+      updated.endsWith(
+        "## Where to look\n\n`src/lists/tick.ts`.\n\nAnd the empty list, says Olive.\n\n### Review and QA disagree\n\n- AC-1: the review says it passes, the QA pass says it fails.\n",
+      ),
+    ).toBe(true);
+    expect(parseEvidence(updated)).toEqual({ ok: true, evidence: mine });
+  });
+
+  it("takes the Review section and the disagreements out when a later push no longer has them", () => {
+    expect(updateEvidence(renderEvidence(handed), second)).toBe(renderEvidence(second));
+  });
+
+  it("writes the review again in place when the commit changes", () => {
+    const again = {
+      ...handed,
+      review: "**Commit:** 3333333333333333333333333333333333333333\n\nIt passed.",
+      disagreements: [],
+    };
+
+    expect(updateEvidence(renderEvidence(handed), again)).toBe(renderEvidence(again));
   });
 
   it("keeps one copy of a section a person wrote twice: the last, which is the one read back", () => {

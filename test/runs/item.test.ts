@@ -44,6 +44,8 @@ describe("starting an item", () => {
         localFixRounds: 0,
         ciFixRounds: 0,
         reviewCycles: 0,
+        reviews: [],
+        qaPasses: [],
         steps: [{ step: "build", role: "strong-reasoning", startedAt: "2026-12-01T09:00:00Z" }],
         blocks: [],
       },

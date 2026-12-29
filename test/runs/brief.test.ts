@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_LIMITS, type StructureRule } from "../../src/formats/config.js";
 import { parsePlan } from "../../src/formats/plan.js";
 import { RunRecordSchema } from "../../src/model/records.js";
+import type { PostedReview } from "../../src/review/comment.js";
 import { planSection, renderBrief, renderStanding, structureFor } from "../../src/runs/brief.js";
 import type { Pairing } from "../../src/runs/record.js";
 import { repoRoot } from "../helpers.js";
@@ -118,6 +119,11 @@ Checks and pull request
     hum item check SL-2
   Once they pass, to push it, open or update the draft pull request and wait for CI:
     hum item push SL-2 --evidence <file>
+  Once CI has passed, to have the commit reviewed, and checked by running it:
+    hum item review SL-2
+    hum item qa SL-2
+  Once both have passed, to hand the pull request to a person:
+    hum item ready SL-2
 `);
   });
 
@@ -255,11 +261,14 @@ describe("where an item stands", () => {
   Steps
     build: strong-reasoning, claude-code, claude-opus-5-5, from 2026-12-01T09:41:00Z to 2026-12-01T10:02:00Z
     review: different-family, codex, gpt-5.5, from 2026-12-01T10:02:00Z to 2026-12-01T10:06:00Z
-    build: strong-reasoning, opencode, model not reported, from 2026-12-01T10:06:00Z to 2026-12-01T10:12:00Z
+    qa: strong-reasoning, claude-code, opus, from 2026-12-01T10:06:00Z to 2026-12-01T10:09:00Z
+    build: strong-reasoning, opencode, model not reported, from 2026-12-01T10:09:00Z to 2026-12-01T10:12:00Z
   Counted: 2 local fix rounds, 0 CI fix rounds, 1 review cycle.
   Pull request: #14, a draft.
   Checks: failed on 3f2a1b9c4.
   CI: passed on 9e8d7c6b5.
+  QA pass: fails on 9e8d7c6b5.
+    AC-2 fails: Cleared a list with one ticked item and one unticked: both were removed.
   Blocked: It reached its limit of 2 local fix rounds.
   Questions and answers
     Asked by olive:
@@ -296,10 +305,85 @@ describe("where an item stands", () => {
     ).not.toContain("Its evidence");
   });
 
+  it("says what the last review left open, what was contested and what failed when run", () => {
+    const commit = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d";
+    const review: PostedReview = {
+      item: "SL-2",
+      cycle: 2,
+      commit,
+      depth: "full",
+      independent: true,
+      changedLines: 86,
+      result: "fails",
+      verdicts: [
+        { criterion: "AC-1", verdict: "passes", evidence: "`src/lists/tick.ts:12` saves the tick." },
+        { criterion: "AC-2", verdict: "cant-tell", evidence: "No test clears a list\nwith unticked items." },
+      ],
+      findings: [
+        { id: "F1", file: "src/lists/clear.ts", line: 8, severity: "major", why: "It deletes every item." },
+        { id: "F2", file: "src/lists/clear.ts", line: 3, severity: "minor", why: "The comment repeats the query." },
+      ],
+      rulings: [
+        {
+          id: "E1",
+          about: "e2e/tick.spec.ts: the test file was deleted",
+          accepted: false,
+          reason: "Ticking is still here.",
+        },
+        { id: "E2", about: "src/lists/tick.ts:1: a comment cites TD-2", accepted: true, reason: "It is generated." },
+      ],
+    };
+    const cycle = {
+      commit,
+      at: "2026-12-01T10:06:00Z",
+      role: "different-family" as const,
+      tool: "codex" as const,
+      model: "gpt-5.5",
+      result: "fails" as const,
+      depth: "full" as const,
+      independent: true,
+      changedLines: 86,
+      verdicts: [],
+      findings: { major: 1, minor: 1, fixed: 0 },
+      contested: [{ finding: "F1", reason: "Clearing every item is what SL-4 asks." }],
+    };
+    const pass = {
+      commit,
+      at: "2026-12-01T10:09:00Z",
+      role: "strong-reasoning" as const,
+      tool: "claude-code" as const,
+      model: "opus",
+      result: "fails" as const,
+      verdicts: [
+        { criterion: "AC-1", verdict: "passes" as const, evidence: "Ticked an item." },
+        { criterion: "AC-2", verdict: "fails" as const, evidence: "Both items were removed." },
+        { criterion: "AC-3", verdict: "fails" as const },
+      ],
+    };
+    const judged = { ...item, reviews: [cycle], qaPasses: [pass] };
+
+    expect(renderStanding({ run, item: judged, pullRequest: undefined, questions: [], review })).toContain(
+      `  Review: cycle 2 fails on 9e8d7c6b5.
+    AC-2 can't tell: No test clears a list
+    with unticked items.
+    F1 (major) \`src/lists/clear.ts:8\`: It deletes every item.
+    e2e/tick.spec.ts: the test file was deleted: refused. Ticking is still here.
+    F1 is contested: Clearing every item is what SL-4 asks.
+  QA pass: fails on 9e8d7c6b5.
+    AC-2 fails: Both items were removed.
+    AC-3 fails
+`,
+    );
+    expect(
+      renderStanding({ run, item: { ...item, reviews: [], qaPasses: [] }, pullRequest: undefined, questions: [] }),
+    ).not.toMatch(/Review:|QA pass:/);
+  });
+
   it("says so when there is no pull request, no block and no question", () => {
     const { outcome: _, blockedReason: __, checks: ___, ci: ____, ...moving } = item;
     const open = {
       ...moving,
+      qaPasses: [],
       steps: [{ step: "build", role: "strong-reasoning" as const, startedAt: "2026-12-01T09:41:00Z" }],
     };
     expect(renderStanding({ run, item: open, pullRequest: undefined, questions: [] })).toBe(`Where it stands

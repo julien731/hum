@@ -149,6 +149,7 @@ const LIST_PULLS = `query ($owner: String!, $name: String!, $after: String) {
         isDraft
         baseRefName
         headRefName
+        headRefOid
         isCrossRepository
         headRepositoryOwner { login }
         createdAt
@@ -170,6 +171,7 @@ interface ListedPull {
   isDraft: boolean;
   baseRefName: string;
   headRefName: string;
+  headRefOid: string;
   isCrossRepository: boolean;
   /** Null when the fork was deleted. */
   headRepositoryOwner: { login: string } | null;
@@ -197,12 +199,19 @@ function fromListedPull(raw: ListedPull): Pull {
     draft: raw.isDraft,
     base: raw.baseRefName,
     head: raw.isCrossRepository ? `${raw.headRepositoryOwner?.login ?? ""}:${raw.headRefName}` : raw.headRefName,
+    headCommit: raw.headRefOid,
     createdAt: raw.createdAt,
     readyAt: raw.timelineItems.nodes[0]?.createdAt ?? null,
     mergedAt: raw.mergedAt,
     mergedBy: merged ? (raw.mergedBy?.login ?? "") : null,
   };
 }
+
+const MARK_PULL_READY = `mutation ($id: ID!) {
+  markPullRequestReadyForReview(input: { pullRequestId: $id }) {
+    pullRequest { number }
+  }
+}`;
 
 const LIST_CHECKS = `query ($owner: String!, $name: String!, $commit: GitObjectID!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -500,6 +509,7 @@ export function octokitClient(options: OctokitClientOptions): GitHubClient {
           draft: data.draft ?? false,
           base: data.base.ref,
           head: data.head.ref,
+          headCommit: data.head.sha,
           createdAt: data.created_at,
           readyAt: null,
           mergedAt: null,
@@ -510,6 +520,14 @@ export function octokitClient(options: OctokitClientOptions): GitHubClient {
     updatePull: (number, { body }) =>
       call(async () => {
         await octokit.rest.pulls.update({ owner, repo, pull_number: number, body });
+      }),
+
+    // The REST API can't take a pull request out of draft, and the mutation wants GitHub's own ID.
+    markPullReady: (number) =>
+      call(async () => {
+        const { data } = await octokit.rest.pulls.get({ owner, repo, pull_number: number });
+        if (!data.draft) return;
+        await octokit.graphql(MARK_PULL_READY, { id: data.node_id });
       }),
 
     listChecks: (commit) =>

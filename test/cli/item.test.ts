@@ -11,6 +11,7 @@ import { writeCachedItem, writeMark } from "../../src/runs/cache.js";
 import { hooksWarning } from "../../src/runs/session.js";
 import { readTrusted } from "../../src/trust/trust.js";
 import { bufferIo } from "../helpers.js";
+import { answer, MAJOR, pushed, short } from "../runs/reviewing.js";
 import { type Clone, ISSUES, rig, written } from "../runs/rig.js";
 import { rewrite } from "./checkout.js";
 
@@ -30,6 +31,10 @@ const ITEM_USAGE = `Usage:
   hum item start <ID>                                                Start a ready item, or carry on with one that is started
   hum item check <ID> [--evidence <file>]                            Run the project's checks, the guard on tests and the comment check on the last commit
   hum item push <ID> [--evidence <file>] [--wait <minutes>]          Push a commit whose checks passed, open or update the draft pull request, wait for CI
+  hum item review <ID>                                               Have the commit CI passed on reviewed, by another family of models when one is there
+  hum item contest <ID> --finding <F1> --reason "<why>"              Answer a major finding of the last review with a reason instead of a fix
+  hum item qa <ID>                                                   Run the QA pass: check each acceptance criterion by running the result
+  hum item ready <ID>                                                Hand the pull request to a person, once the review and the QA pass have passed
   hum item block <ID> --reason "<why>" [--question "<what to ask>"]  Stop an item and ask a person
 `;
 
@@ -134,6 +139,41 @@ describe("hum item", () => {
     expect(r.github.pull(5).body).toContain("- AC-2: covered by `npm test`.");
   });
 
+  it("reviews an item, records a contested finding, runs the QA pass and hands it to a person", async () => {
+    const { r, clone, commit } = await pushed();
+    clone.launcher.answer(answer({ findings: [MAJOR] }), answer(), answer());
+
+    const failed = await item(clone, "review", "SL-1");
+
+    expect(failed.code).toBe(1);
+    expect(failed.stdout).toMatch(
+      new RegExp(`^Review of SL-1, cycle 1, on ${short(commit)}: fails\\n[\\s\\S]+\\n\\nBudget for SL-1: [^\\n]+\\n$`),
+    );
+    expect(failed.stderr).toContain(`The review didn't pass on ${short(commit)}: 1 major finding is open.`);
+
+    const contested = await item(clone, "contest", "SL-1", "--finding", "F1", "--reason", " Adding comes with SL-2. ");
+
+    expect(contested).toMatchObject({ code: 0, stderr: "" });
+    expect(contested.stdout).toMatch(
+      /^F1 is contested: Adding comes with SL-2\.\n[^\n]+\n\nBudget for SL-1: [^\n]+\n$/,
+    );
+
+    const reviewed = await item(clone, "review", "SL-1");
+    const checked = await item(clone, "qa", "SL-1");
+    const handed = await item(clone, "ready", "SL-1");
+
+    expect(reviewed).toMatchObject({ code: 0, stderr: "" });
+    expect(reviewed.stdout).toContain(`Review of SL-1, cycle 2, on ${short(commit)}: passes`);
+    expect(checked).toMatchObject({ code: 0, stderr: "" });
+    expect(checked.stdout).toContain(`QA pass of SL-1 on ${short(commit)}: passes`);
+    expect(handed).toMatchObject({ code: 0, stderr: "" });
+    expect(handed.stdout).toMatch(
+      /^SL-1 is ready for a person: pull request #5 is marked ready for review\.\n[\s\S]+\n\nBudget for SL-1: [^\n]+\n$/,
+    );
+    expect(r.github.pull(5).draft).toBe(false);
+    expect(r.labels("SL-1")).toEqual([LABELS.inReview]);
+  });
+
   it("reads the evidence from the standard input when the file is `-`", async () => {
     const r = await rig();
     await item(r.main, "start", "SL-1");
@@ -198,6 +238,16 @@ describe("hum item", () => {
     [["push", "SL-1", "--wait", "-1"], "Usage: hum item push <ID> [--evidence <file>] [--wait <minutes>]\n"],
     [["push", "SL-1", "--wait", ""], "Usage: hum item push <ID> [--evidence <file>] [--wait <minutes>]\n"],
     [["push", "SL-1", "--force", "yes"], "Usage: hum item push <ID> [--evidence <file>] [--wait <minutes>]\n"],
+    [["review"], "Usage: hum item review <ID>\n"],
+    [["review", "SL-1", "now"], "Usage: hum item review <ID>\n"],
+    [["qa", "sl-1"], "Usage: hum item qa <ID>\n"],
+    [["ready"], "Usage: hum item ready <ID>\n"],
+    [["contest", "SL-1"], 'Usage: hum item contest <ID> --finding <F1> --reason "<why>"\n'],
+    [["contest", "SL-1", "--finding", "F1"], 'Usage: hum item contest <ID> --finding <F1> --reason "<why>"\n'],
+    [
+      ["contest", "SL-1", "--finding", "F1", "--reason", " "],
+      'Usage: hum item contest <ID> --finding <F1> --reason "<why>"\n',
+    ],
     [["block", "SL-1"], 'Usage: hum item block <ID> --reason "<why>" [--question "<what to ask>"]\n'],
     [["block", "SL-1", "--reason"], 'Usage: hum item block <ID> --reason "<why>" [--question "<what to ask>"]\n'],
     [["block", "SL-1", "--reason", "  "], 'Usage: hum item block <ID> --reason "<why>" [--question "<what to ask>"]\n'],
@@ -442,6 +492,8 @@ describe("hum report", () => {
         localFixRounds: 0,
         ciFixRounds: 0,
         reviewCycles: 0,
+        reviews: [],
+        qaPasses: [],
         steps: [{ step: "build", role: "strong-reasoning", startedAt }],
         blocks: [],
       },

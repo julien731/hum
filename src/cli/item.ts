@@ -6,6 +6,9 @@ import { checkItem, readGiven } from "../runs/check.js";
 import { localRunEnv, type RunEnv } from "../runs/env.js";
 import { blockItem, missingHooks, type StepResult, startItem } from "../runs/item.js";
 import { DEFAULT_WAIT_MS, pushItem } from "../runs/push.js";
+import { qaItem } from "../runs/qa.js";
+import { readyItem } from "../runs/ready.js";
+import { contestFinding, reviewItem } from "../runs/review.js";
 import type { Command, Io } from "./io.js";
 import { EXIT_USAGE } from "./main.js";
 import { isItemId, readOptions } from "./options.js";
@@ -21,6 +24,24 @@ interface Step {
 }
 
 const unreadable = (message: string): StepResult => ({ ok: false, out: "", err: `${message}\n`, budget: undefined });
+
+/** A step that takes the item's ID and nothing else. */
+function plain(
+  name: string,
+  summary: string,
+  run: (project: Project, env: RunEnv, id: string) => Promise<StepResult>,
+): Step {
+  return {
+    name,
+    usage: `hum item ${name} <ID>`,
+    summary,
+    prepare(args) {
+      const [id, ...more] = args;
+      if (!isItemId(id) || more.length > 0) return undefined;
+      return (project, env) => run(project, env, id);
+    },
+  };
+}
 
 const STEPS: readonly Step[] = [
   {
@@ -67,6 +88,22 @@ const STEPS: readonly Step[] = [
       };
     },
   },
+  plain("review", "Have the commit CI passed on reviewed, by another family of models when one is there", reviewItem),
+  {
+    name: "contest",
+    usage: 'hum item contest <ID> --finding <F1> --reason "<why>"',
+    summary: "Answer a major finding of the last review with a reason instead of a fix",
+    prepare(args) {
+      const options = readOptions(args, ["finding", "reason"]);
+      const [id, ...more] = options?.positionals ?? [];
+      const finding = options?.values.finding?.trim();
+      const reason = options?.values.reason?.trim();
+      if (!isItemId(id) || more.length > 0 || !finding || !reason) return undefined;
+      return (project, env) => contestFinding(project, env, id, { finding, reason });
+    },
+  },
+  plain("qa", "Run the QA pass: check each acceptance criterion by running the result", qaItem),
+  plain("ready", "Hand the pull request to a person, once the review and the QA pass have passed", readyItem),
   {
     name: "block",
     usage: 'hum item block <ID> --reason "<why>" [--question "<what to ask>"]',
@@ -96,7 +133,7 @@ function finish({ ok, out, err, budget }: StepResult, io: Io): number {
 export function makeItemCommand(env: RunEnv): Command {
   return {
     name: "item",
-    summary: "Run a step of a work item: start, check, push, block",
+    summary: "Run a step of a work item: start, check, push, review, contest, qa, ready, block",
     async run(args, io) {
       const [name, ...rest] = args;
       const step = STEPS.find((candidate) => candidate.name === name);

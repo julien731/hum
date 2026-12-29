@@ -156,7 +156,9 @@ A spec or plan counts as approved only when `status: approved` reached the defau
 - `evidence.ai_disclosure`: whether pull requests include the [AI disclosure](#evidence). It's on unless set to `false`. Run records name the models either way.
 - `checks`: the commands that check the project, which files are its tests, and whether Hum checks the comments an item adds. See [Checks](#checks).
 - `structure`: which sessions get extra structure on top of a skill's main text. See [Extra structure](#extra-structure).
-- `review.sensitive_paths`: the paths whose changes a pull request always names for its reviewer, as [patterns](#path-patterns). Without it, Hum uses a list of its own that covers authentication, payments, migrations and secrets. See [Evidence](#evidence).
+- `review`: which agent tool reviews what each tool built, what the reviewer isn't handed, and when a review is a full one. See [Review and QA](#review-and-qa).
+- `review.sensitive_paths`: the paths whose changes a pull request always names for its reviewer, and that call for a full review, as [patterns](#path-patterns). Without it, Hum uses a list of its own that covers authentication, payments, migrations and secrets. See [Evidence](#evidence).
+- `qa`: whether the QA pass runs, and for how long. See [Review and QA](#review-and-qa).
 - `limits`: how far one item's run may go before it stops and asks a person. See [Limits](#limits).
 
 <!-- example: test/fixtures/valid/hum/config.yaml -->
@@ -174,6 +176,10 @@ roles:
   fast-cheap:
     claude-code: haiku
     codex: gpt-5.5-mini
+  different-family:
+    claude-code: opus
+    codex: gpt-5.5
+    opencode: openai/gpt-5.5
 checks:
   commands:
     - name: Tests
@@ -188,6 +194,12 @@ structure:
     files: [plan-template, step-list]
 review:
   sensitive_paths: ["src/auth/", "src/payments/", "db/migrations/"]
+  reviewer:
+    opencode: codex
+  ignore: ["docs/api/**"]
+  full_above: 300
+qa:
+  timeout_minutes: 45
 limits:
   review_cycles: 2
   hours: 4
@@ -225,7 +237,20 @@ Either check lets a finding stand when the item's evidence explains it: an entry
 
 #### Path patterns
 
-`checks.tests` and `review.sensitive_paths` take patterns written from the project's root, with `/` between folders. `*` matches inside one folder, `**` across folders, `?` one character, and a pattern that ends in `/` takes everything in that folder. Test patterns mind upper and lower case; sensitive paths don't.
+`checks.tests`, `review.sensitive_paths` and `review.ignore` take patterns written from the project's root, with `/` between folders. `*` matches inside one folder, `**` across folders, `?` one character, and a pattern that ends in `/` takes everything in that folder. Test patterns and `review.ignore` mind upper and lower case; sensitive paths don't.
+
+### Review and QA
+
+`hum item review <ID>` and `hum item qa <ID>` each start an agent tool with nobody in the session. See [the final review and the QA pass](review.md).
+
+- `review.reviewer`: by the tool that built an item, the tool that reviews it. Without it, Codex CLI reviews what Claude Code built, Claude Code reviews what Codex CLI built, and OpenCode reviews what it built itself, on another provider's model. An entry changes the answer for the one tool it names. The reviewer's model is the one that tool has for the `different-family` role, under `roles`. When that tool isn't installed, or has no model for the role, the review runs on a `strong-reasoning` model, in the builder's tool when it can, and [says it was not independent](review.md#when-the-review-isnt-independent).
+- `review.ignore`: paths the reviewer isn't handed, as [patterns](#path-patterns), on top of the ones Hum leaves out by itself: lockfiles, snapshots, vendored code, generated files, and whatever the project's `.gitattributes` marks `linguist-generated` or `linguist-vendored`. Lines changed in these files don't count towards the size of the change either. A file Hum takes for one of these by its name is handed to the reviewer after all when `.gitattributes` unmarks it, with `-linguist-generated` or `linguist-vendored=false`.
+- `review.full_above`: a change of more lines than this, added and removed, in the files the reviewer is handed, gets a full review. 400 unless set. A change to a path under `review.sensitive_paths` gets one whatever its size.
+- `review.timeout_minutes`: how long one review may take before Hum stops it. 20 unless set.
+- `qa.enabled`: set it to `false` to turn the QA pass off. `hum item ready` then doesn't ask for one. It is on unless set.
+- `qa.timeout_minutes`: how long one QA pass may take before Hum stops it. 30 unless set.
+
+Neither run gets more than the run time the item has left.
 
 ### Extra structure
 
@@ -241,7 +266,7 @@ An item's run stops by itself rather than going round in circles. Each limit is 
 |---|---|---|
 | `limits.local_fix_rounds` | How many times the project's checks may fail again after a fix | 2 |
 | `limits.ci_fix_rounds` | How many times CI may fail again after a fix | 2 |
-| `limits.review_cycles` | How many times review may send the item back for fixes | 3 |
+| `limits.review_cycles` | How many times the final review may run and give a result. The cycle that doesn't pass with none left stops the item | 3 |
 | `limits.hours` | Run time, not counting the time the item spent blocked | 6 |
 | `limits.spend_usd` | What the agent tools report spending, in US dollars | No limit |
 
@@ -256,12 +281,15 @@ A run is the building of one work item, opened by `hum item start`. Hum stores o
 For the item it builds, the record holds:
 
 - `outcome`, once there is one: `built`, `blocked` (with a `blockedReason`), `failed` or `skipped`. A blocked item goes on once a trusted person has answered, and the outcome is then cleared.
-- `localFixRounds`, `ciFixRounds` and `reviewCycles`: what the item has used of its [limits](#limits).
+- `localFixRounds`, `ciFixRounds` and `reviewCycles`: what the item has used of its [limits](#limits). A review cycle is counted once the review has given a result, whether it passes or not.
 - `pullRequest`: the number of its pull request, once it has one.
 - `checks`: the last run of `hum item check`: the `commit` it ran on, when (`at`), and each check's `name` with whether it `passed`. `hum item push` pushes a commit only when every check passed on it.
 - `ci`: what CI last answered and for which `commit`: `passing`, `failing`, or `absent` for a project without CI. It is kept so that one failure isn't counted as two fix rounds. Where CI stands is asked of the code host each time.
-- `steps`: each stretch of work by one agent tool and model, such as building, a review cycle or a QA pass. A step has its name, the `role` it asked for, its `startedAt` and `endedAt`, and the `tool` and `model` that did it. `model` is left out when the tool's hooks didn't report it, and `tool` when the step ran outside an agent tool. `tokens` and `costUsd` are there only when the tool reported them, exactly as it did. Steps are kept whether or not pull requests show the AI disclosure, so results can be compared across models.
+- `reviews`: each cycle of [the final review](review.md), oldest first: the `commit` it read, when (`at`), the reviewer's `role`, `tool` and `model`, its `result` (`passes` or `fails`), its `depth` (`light` or `full`), whether it was `independent`, the `changedLines` it was handed, and its verdict for each criterion: `passes`, `fails` or `cant-tell`. `findings` counts the `major` and the `minor` ones it raised, and the major ones the builder `fixed`, which is known once the next cycle has run. `contested` holds each major finding the builder answered with a reason instead of a fix. The findings themselves, and the evidence of each verdict, are in the comment the cycle left on the pull request.
+- `qaPasses`: each [QA pass](review.md#the-qa-pass) that gave a result, oldest first: the `commit` it ran on, when (`at`), the checker's `role`, `tool` and `model`, its `result`, and its verdict for each criterion with a line of `evidence`. The pass that goes with a review cycle is the one on the same commit.
+- `steps`: each stretch of work by one agent tool and model: building, a review cycle or a QA pass. The time, the tokens and the cost of a review or a QA pass are on its step. A step has its name, the `role` it asked for, its `startedAt` and `endedAt`, and the `tool` and `model` that did it. `model` is left out when the tool's hooks didn't report it, and `tool` when the step ran outside an agent tool. `tokens` and `costUsd` are there only when the tool reported them, exactly as it did. A review or a QA pass that failed or was stopped is a step too, since what it spent counts. Steps are kept whether or not pull requests show the AI disclosure, so results can be compared across models.
 - `blocks`: each time the item waited on a person, with `from`, `to` once the wait is over, the `reason`, and the `limit` that was reached when that is why: `local-fix-rounds`, `ci-fix-rounds`, `review-cycles`, `time` or `spending`. Time spent blocked doesn't count against `limits.hours`.
+- `endedAt`, on the item: when `hum item ready` handed it to a person. Its clock stops there. If the run goes on after that, the wait becomes one of its `blocks`.
 
 <!-- example: test/fixtures/records/run.json -->
 ```json
@@ -294,6 +322,49 @@ For the item it builds, the record holds:
         "at": "2026-12-01T10:01:00Z",
         "result": "passing"
       },
+      "reviews": [
+        {
+          "commit": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+          "at": "2026-12-01T10:06:00Z",
+          "role": "different-family",
+          "tool": "codex",
+          "model": "gpt-5.5",
+          "result": "fails",
+          "depth": "full",
+          "independent": true,
+          "changedLines": 86,
+          "verdicts": [{ "criterion": "AC-1", "verdict": "passes" }, { "criterion": "AC-2", "verdict": "fails" }],
+          "findings": { "major": 2, "minor": 1, "fixed": 0 },
+          "contested": [
+            {
+              "finding": "F2",
+              "reason": "The plan keeps a ticked item until the list is cleared, so there is nothing to untick after a clear."
+            }
+          ]
+        }
+      ],
+      "qaPasses": [
+        {
+          "commit": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+          "at": "2026-12-01T10:09:00Z",
+          "role": "strong-reasoning",
+          "tool": "claude-code",
+          "model": "opus",
+          "result": "fails",
+          "verdicts": [
+            {
+              "criterion": "AC-1",
+              "verdict": "passes",
+              "evidence": "Ran the tests of `src/lists/tick.test.ts`: a ticked item stays on the list, crossed out."
+            },
+            {
+              "criterion": "AC-2",
+              "verdict": "fails",
+              "evidence": "Cleared a list with one ticked item and one unticked: both were removed."
+            }
+          ]
+        }
+      ],
       "steps": [
         {
           "step": "build",
@@ -317,10 +388,25 @@ For the item it builds, the record holds:
           }
         },
         {
+          "step": "qa",
+          "role": "strong-reasoning",
+          "tool": "claude-code",
+          "model": "opus",
+          "startedAt": "2026-12-01T10:06:00Z",
+          "endedAt": "2026-12-01T10:09:00Z",
+          "tokens": {
+            "input": 5120,
+            "output": 2210,
+            "cacheRead": 48200,
+            "cacheWrite": 9100
+          },
+          "costUsd": 0.42
+        },
+        {
           "step": "build",
           "role": "strong-reasoning",
           "tool": "opencode",
-          "startedAt": "2026-12-01T10:06:00Z",
+          "startedAt": "2026-12-01T10:09:00Z",
           "endedAt": "2026-12-01T10:12:00Z",
           "tokens": {
             "input": 1364,
@@ -367,16 +453,17 @@ For the item it builds, the record holds:
 
 ## Evidence
 
-Evidence is what every item's pull request must show a reviewer. It is the pull request's description: `hum item push` writes it, people may edit it, and Hum reads it back. It starts with a marker naming the item, followed by these sections:
+Evidence is what every item's pull request must show a reviewer. It is the pull request's description: `hum item push` writes it, `hum item ready` adds what the review and the QA pass said, people may edit it, and Hum reads it back. It starts with a marker naming the item, followed by these sections:
 
 - **Intent**: what the change does and why.
 - **Proof**: starts with `**Commit:**` and the commit the proof is for. Then, for each acceptance criterion by its ID, what shows it is met: tests run and their results, screenshots, logs. It ends with **Checks**, the checks Hum ran on that commit and what each answered.
 - **Deviations**: where the work departs from its plan and why, and why a test or a comment that [the checks](#checks) would refuse stands. `None.` when there is nothing to say.
 - **Risk**: starts with `**Level:** low`, `medium` or `high`, then any notes. It ends with **Always shown**, the changes a reviewer is shown whatever the level: a new dependency, a migration, and a path under `review.sensitive_paths`. The section is left out when the branch has none.
-- **AI disclosure**: which agent tools and models built the change. It tells a reviewer what to watch for, and meets the disclosure rules many projects have. A project can leave it out with `evidence.ai_disclosure: false`.
-- **Where to look**: where a reviewer's attention matters most.
+- **Review**: what [the final review and the QA pass](review.md) said of the commit a person is asked to look at: the cycle the review passed in, its depth, each criterion's verdict from both, and the minor findings, which don't fail the review. It says so when the review was not independent. `hum item ready` writes it.
+- **AI disclosure**: which agent tools and models built the change, reviewed it and ran its QA pass. It tells a reviewer what to watch for, and meets the disclosure rules many projects have. A project can leave it out with `evidence.ai_disclosure: false`.
+- **Where to look**: where a reviewer's attention matters most. It ends with **Review and QA disagree**, the criteria the two didn't say the same of, when there are any.
 
-The builder writes Intent, Proof, Deviations, Risk and Where to look. Hum writes the commit, **Checks**, **Always shown** and the AI disclosure from what it ran and recorded itself, and writes them again at every push, so an edit to those parts doesn't last.
+The builder writes Intent, Proof, Deviations, Risk and Where to look. Hum writes the commit, **Checks**, **Always shown** and the AI disclosure from what it ran and recorded itself, and writes them again at every push, so an edit to those parts doesn't last. It writes **Review** and **Review and QA disagree** when it hands the pull request to a person, and a later push takes them out: they no longer speak for the commit.
 
 A new dependency is named when a `package.json` lists a package it didn't. For the other files that list dependencies, such as `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml` or a `Gemfile`, Hum says the file gained lines and may add one.
 
@@ -420,11 +507,30 @@ Touches only the list screen and one new column.
 
 - Migration: `db/migrations/004_ticked.sql`.
 
+## Review
+
+**Commit:** 3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c
+
+The final review passed in cycle 2, as a full review of 86 changed lines. The QA pass passed.
+
+| Criterion | Review | QA pass |
+|---|---|---|
+| AC-1 | passes | passes |
+| AC-2 | passes | can't tell |
+
+Minor findings, which don't fail the review:
+
+- F1 (minor) `src/lists/clear.ts:12`: The comment repeats what the query under it says.
+
 ## AI disclosure
 
-Built by Claude Code with opus (strong-reasoning role).
+Built by Claude Code with opus (strong-reasoning role). Reviewed by Codex CLI with gpt-5.5 (different-family role). QA pass by Claude Code with opus (strong-reasoning role).
 
 ## Where to look
 
 `src/lists/clear.ts`: clearing deletes ticked items only.
+
+### Review and QA disagree
+
+- AC-2: the review says it passes, the QA pass couldn't tell: The end-to-end test needs a browser, and this machine has none.
 ```

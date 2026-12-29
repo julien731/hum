@@ -22,6 +22,11 @@ export interface Comparison {
   after(path: string): string | undefined;
   /** The numbers of the lines the branch added to a file, counted in the file as the branch holds it. */
   addedLines(path: string): readonly number[];
+  /**
+   * What the branch changes in a file, as a unified diff the way git writes one. Undefined for a file
+   * that isn't text, or that only moved.
+   */
+  patch(path: string): string | undefined;
 }
 
 function changeOf(status: string, path: string, first: string): Change {
@@ -105,4 +110,39 @@ export function parseAddedLines(patch: string): Map<string, number[]> {
     at = hunkEnd(lines, at, hunk.body);
   }
   return added;
+}
+
+/** The file one file's part of a diff is about: where it is on the branch, or where it was when it is gone. */
+function patchPath(part: string): string | undefined {
+  const lines = part.split("\n");
+  const added = lines.find((line) => line.startsWith("+++ "));
+  if (added === undefined) return undefined;
+  const now = headerPath(added);
+  if (now !== undefined) return now;
+  const before = unquote((lines.find((line) => line.startsWith("--- ")) ?? "").slice(4).replace(/\t$/, ""));
+  return before?.startsWith("a/") ? before.slice(2) : undefined;
+}
+
+/**
+ * Cuts `git diff` into one diff per file. A line of a file's content never starts a part: in a diff
+ * it follows a space, a `+` or a `-`.
+ */
+export function parsePatches(diff: string): Map<string, string> {
+  const patches = new Map<string, string>();
+  for (const part of diff.split(/^(?=diff --git )/m)) {
+    const path = part.startsWith("diff --git ") ? patchPath(part) : undefined;
+    if (path !== undefined) patches.set(path, part.trimEnd());
+  }
+  return patches;
+}
+
+/** How many lines a file's diff adds and takes out. */
+export function changedLines(patch: string): number {
+  let changed = 0;
+  let inHunk = false;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("@@")) inHunk = true;
+    else if (inHunk && (line.startsWith("+") || line.startsWith("-"))) changed++;
+  }
+  return changed;
 }
