@@ -79,6 +79,8 @@ export interface Asked<T> {
   open: OpenItem;
   run: RunRecord;
   item: RunItem;
+  /** The steps the question took. The control room holds them only once the step has saved. */
+  taken: RunItem["steps"];
   outcome: { ok: true; answer: T } | Refused;
 }
 
@@ -97,11 +99,21 @@ export async function ask<T>(
   question: Question<T>,
 ): Promise<Asked<T>> {
   const { item, outcome } = await answer(open, started.item, question);
+  const taken = item.steps.slice(started.item.steps.length);
+  return latest({ open, run: started.run, item, taken, outcome });
+}
+
+/**
+ * A question that isn't saved yet, on the run as the control room holds it now. A step reads the run
+ * again right before it writes, since another step may have written while it waited on the agent or
+ * on the code host.
+ */
+export async function latest<T>(asked: Asked<T>): Promise<Asked<T>> {
   // A control room that can't be read just now is no reason to lose what the run took.
-  const now = await reread(open).catch(() => undefined);
-  if (now === undefined) return { open, run: started.run, item, outcome };
-  const steps = [...now.item.steps, ...item.steps.slice(started.item.steps.length)];
-  return { open: now.open, run: now.run, item: { ...now.item, steps }, outcome };
+  const now = await reread(asked.open).catch(() => undefined);
+  if (now === undefined) return asked;
+  const steps = [...now.item.steps, ...asked.taken];
+  return { ...asked, open: now.open, run: now.run, item: { ...now.item, steps } };
 }
 
 async function answer<T>(

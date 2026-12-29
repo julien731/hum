@@ -188,7 +188,7 @@ Criteria
   ✗ AC-2 fails: Cleared a list with one ticked item and one unticked: both were removed.
 ```
 
-Its verdicts go in the run record, next to the review's, with the role, the tool and the model that ran it. The record keeps every pass that gave a result, and the one that goes with a review cycle is the one on the same commit. A malformed answer is asked for once more, as for the review. The QA pass has no count of its own: it can run again after a fix, and its time and what it reports spending count against the item's limits. The review and the QA pass can run in either order, or at the same time: each reads the run record again when its run ends, and adds to what the other wrote.
+Its verdicts go in the run record, next to the review's, with the role, the tool and the model that ran it. The record keeps every pass that gave a result, and the one that goes with a review cycle is the one on the same commit. A malformed answer is asked for once more, as for the review. The QA pass has no count of its own: it can run again after a fix, and its time and what it reports spending count against the item's limits. The review and the QA pass can run in either order, or at the same time: each reads the run record again right before it writes, and adds to what the other wrote. The control room has no way to refuse a write made on an old copy, so two that write in the same instant can still lose one, and so can a step that couldn't read the record again: run the step that was lost again.
 
 **Turning it off.** With `qa.enabled: false` in `hum/config.yaml`, `hum item qa` says the pass is off and runs nothing, and `hum item ready` doesn't ask for one.
 

@@ -24,7 +24,7 @@ import { planSection } from "./brief.js";
 import { allowanceOf, exhausted, leftOf, usageOf } from "./budget.js";
 import { compare, ownSettings, short } from "./check.js";
 import type { RunEnv } from "./env.js";
-import { ask, by, placed, unanswered } from "./headless.js";
+import { ask, by, latest, placed, unanswered } from "./headless.js";
 import { budgetOf, type OpenItem, refusal, type StepResult, save, stopOnLimit, underWay } from "./item.js";
 import { postedReviews } from "./posted.js";
 import { builderOf, REVIEW_STEP, stamp, withContest, withReview } from "./record.js";
@@ -231,25 +231,27 @@ export async function reviewItem(project: Project, env: RunEnv, id: string): Pro
     );
   } catch (error) {
     // The result is read back from the comment, so there is no cycle without one. What the run took still counts.
-    await save(asked.open, asked.run, asked.item);
+    const unposted = await latest(asked);
+    await save(unposted.open, unposted.run, unposted.item);
     return {
       ok: false,
       out: report(review, reviewer, depth, `Not posted on pull request #${pull.number}.`),
       err: `The code host refused the review's comment on pull request #${pull.number}: ${(error as Error).message}\nNo review cycle is counted. Run \`hum item review ${id}\` again once that is sorted out.\n`,
-      budget: budgetOf(open, asked.item, now),
+      budget: budgetOf(open, unposted.item, now),
     };
   }
-  const counted = withReview(asked.item, cycleOf(review, reviewer, now));
+  const posted = await latest(asked);
+  const counted = withReview(posted.item, cycleOf(review, reviewer, now));
   const out = report(review, reviewer, depth, `Posted on pull request #${pull.number}.`);
   if (review.result === "passes") {
-    await save(asked.open, asked.run, counted);
+    await save(posted.open, posted.run, counted);
     return { ok: true, out: `${out}\n${next(open, counted, head)}\n`, err: "", budget: budgetOf(open, counted, now) };
   }
   // The cycle that doesn't pass with none left stops the item here, not at the next attempt.
   if (leftOf("review-cycles", usageOf(counted, now), allowanceOf(counted, config.limits)) === 0) {
-    return stopOnLimit(asked.open, asked.run, counted, "review-cycles", now, out);
+    return stopOnLimit(posted.open, posted.run, counted, "review-cycles", now, out);
   }
-  await save(asked.open, asked.run, counted);
+  await save(posted.open, posted.run, counted);
   return {
     ok: false,
     out,

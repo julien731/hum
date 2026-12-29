@@ -83,6 +83,8 @@ export class FakeGitHub {
   readonly calls: string[] = [];
   /** The changes GitHub refuses for now, by method, as when part of it is down. */
   readonly down = new Set<string>();
+  /** What happens once while GitHub handles a change, by method, as when two commands write at the same time. */
+  readonly during = new Map<string, () => Promise<unknown>>();
   readonly repository: string;
   readonly labels: LabelDefinition[] = [];
   private readonly ownerKind: "user" | "organization";
@@ -265,6 +267,9 @@ export class FakeGitHub {
     const write = <A extends unknown[], R>(name: string, run: (...args: A) => R) => {
       return async (...args: A): Promise<R> => {
         this.calls.push(`${login} ${name}`);
+        const meanwhile = this.during.get(name);
+        this.during.delete(name);
+        await meanwhile?.();
         if (this.down.has(name)) throw new GitHubError(502, "GitHub answered 502: Bad Gateway");
         const result = run(...args);
         this.writes++;

@@ -386,10 +386,7 @@ export async function startItem(project: Project, env: RunEnv, id: string): Prom
 
 const NO_RUN = (id: string) => `${id} has no run under way. Start it with \`hum item start ${id}\`.`;
 
-/**
- * The item's run as the control room holds it now. A step that waited on an agent reads it again
- * before it writes, since another step may have written in the meantime.
- */
+/** The item's run as the control room holds it now. Undefined when it has none any more. */
 export async function reread(open: OpenItem): Promise<{ open: OpenItem; run: RunRecord; item: RunItem } | undefined> {
   const opened = await openItem(open.project, open.env, open.item.id);
   if (!opened.ok || !opened.item.report) return undefined;

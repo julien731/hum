@@ -492,6 +492,38 @@ Codex CLI's answer couldn't be read, asked twice:
     expect(item.steps.filter((step) => step.step === "review")).toMatchObject([{ costUsd: 0.4 }, {}]);
   });
 
+  it("keeps the QA pass that was recorded while its comment was posted", async () => {
+    const { r, clone } = await pushed();
+    clone.launcher.answer(answer(), answer());
+    r.github.during.set("createComment", () => clone.qa("SL-1"));
+
+    const result = await clone.review("SL-1");
+
+    expect(result.ok).toBe(true);
+    expect(result.out).toContain("`hum item ready SL-1` hands the pull request to a person.");
+    const { item } = await r.run();
+    expect(item.reviews).toHaveLength(1);
+    expect(item.qaPasses).toHaveLength(1);
+    expect(item.steps.map((step) => step.step)).toEqual(["build", "qa", "review"]);
+    expect((await clone.ready("SL-1")).ok).toBe(true);
+  });
+
+  it("keeps the QA pass that was recorded while the code host refused its comment", async () => {
+    const { r, clone } = await pushed();
+    clone.launcher.answer(answer(), answer());
+    r.github.down.add("createComment");
+    r.github.during.set("createComment", () => clone.qa("SL-1"));
+
+    const result = await clone.review("SL-1");
+
+    expect(result.ok).toBe(false);
+    expect(result.out).toContain("Not posted on pull request #5.");
+    const { item } = await r.run();
+    expect(item.reviewCycles).toBe(0);
+    expect(item.qaPasses).toHaveLength(1);
+    expect(item.steps.map((step) => step.step)).toEqual(["build", "qa", "review"]);
+  });
+
   it("counts no cycle for a run that failed or was stopped, and records what it spent", async () => {
     const { r, clone } = await pushed();
     clone.launcher.answer(
