@@ -1,7 +1,8 @@
 // npm run test:tools — runs each skill below from this working copy in every installed agent tool,
-// has each tool review and check a small made-up change by hand (see by-hand.mjs), checks that the
-// hooks do their part in a session on an item's branch, then starts each tool the way a review or a
-// QA pass does (see launcher.mjs). When `.env` names a sandbox repository, each tool then builds the
+// has each tool write a spec from a made-up idea and a plan from a made-up spec (see planning.mjs),
+// has it review and check a small made-up change by hand (see by-hand.mjs), checks that the hooks do
+// their part in a session on an item's branch, then starts each tool the way a review or a QA pass
+// does (see launcher.mjs). When `.env` names a sandbox repository, each tool then builds the
 // trial project's item there, through its review and its QA pass (see trial.mjs).
 //
 // Local only: it calls real models with your own logins, so it never runs in CI.
@@ -19,6 +20,7 @@
 //
 // Options: --only claude|codex|opencode
 //          --trial (only the build trial)
+//          --planning (only the spec and plan skills)
 //          --keep (keep the temporary folders, and what the trial left in the sandbox, for inspection)
 
 import { execFileSync, spawn } from "node:child_process";
@@ -28,12 +30,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { answerLine, handCheckout, ITEM, standing, wrongInVerdicts } from "./by-hand.mjs";
 import { LAUNCH_CASES, launchFolder, loadLauncher, measured, TOOL_IDS } from "./launcher.mjs";
+import { PLANNING_CASES } from "./planning.mjs";
 import { openSandbox, planTrials, readModels, readSandbox } from "./trial.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const plugin = join(root, "plugin");
 const TIMEOUT_MS = 4 * 60 * 1000;
 const BY_HAND_TIMEOUT_MS = 8 * 60 * 1000;
+const PLANNING_TIMEOUT_MS = 10 * 60 * 1000;
 // A build goes on through its review and its QA pass, each a run of its own.
 const BUILD_TIMEOUT_MS = 50 * 60 * 1000;
 const POLL_MS = 5000;
@@ -49,6 +53,7 @@ const args = process.argv.slice(2);
 const only = args.includes("--only") ? args[args.indexOf("--only") + 1] : undefined;
 const keep = args.includes("--keep");
 const trialOnly = args.includes("--trial");
+const planningOnly = args.includes("--planning");
 const temps = [];
 
 function temp(name) {
@@ -123,8 +128,12 @@ function run(command, commandArgs, { timeoutMs = TIMEOUT_MS, stopWhen, ...option
 
 /** Codex CLI's temporary home, with this working copy installed from a local marketplace. Set up once. */
 let codexHome;
-async function codexEnv() {
-  if (codexHome) return codexHome;
+function codexEnv() {
+  codexHome ??= setUpCodex();
+  return codexHome;
+}
+
+async function setUpCodex() {
   const sourceHome = process.env.CODEX_HOME ?? join(homedir(), ".codex");
   if (!existsSync(join(sourceHome, "auth.json"))) {
     return { failed: { code: 1, output: `no Codex login found in ${sourceHome} (run \`codex login\`)` } };
@@ -147,21 +156,21 @@ async function codexEnv() {
     const result = await run("codex", step, { env });
     if (result.code !== 0) return { failed: result };
   }
-  codexHome = { env };
-  return codexHome;
+  return { env };
 }
 
 // Each tool says how to call a skill, and how to send a prompt to a headless session in a folder.
-// `shell` lets the session run commands and write in that folder, and `build` lets it do what
-// building an item takes: edit files, commit, and reach the network. `trustHooks` is Codex CLI's
-// flag to run a plugin's hooks nobody has trusted yet, which the other two tools don't ask for.
+// `shell` lets the session run commands and write in that folder, `write` lets it edit files there
+// with the tool's own editor too, and `build` lets it do what building an item takes: edit files,
+// commit, and reach the network. `trustHooks` is Codex CLI's flag to run a plugin's hooks nobody has
+// trusted yet, which the other two tools don't ask for.
 // `session` goes to `run` as it is: an environment, a time limit, when to stop.
 const TOOLS = {
   claude: {
     skill: (name, args) => `/hum:${name}${args ? ` ${args}` : ""}`,
-    prompt(cwd, text, { shell = false, build = false, session = {} } = {}) {
-      const tools = build ? "Bash,Edit,Write,Read,Glob,Grep" : "Bash";
-      const allow = shell || build ? ["--allowedTools", tools] : [];
+    prompt(cwd, text, { shell = false, write = false, build = false, session = {} } = {}) {
+      const tools = write || build ? "Bash,Edit,Write,Read,Glob,Grep" : "Bash";
+      const allow = shell || write || build ? ["--allowedTools", tools] : [];
       return run(
         "claude",
         [
@@ -170,7 +179,7 @@ const TOOLS = {
           "--plugin-dir",
           plugin,
           "--model",
-          build ? "sonnet" : "haiku",
+          write || build ? "sonnet" : "haiku",
           "--output-format",
           "stream-json",
           "--verbose",
@@ -183,10 +192,10 @@ const TOOLS = {
 
   codex: {
     skill: (name, args) => `$hum:${name}${args ? ` ${args}` : ""}`,
-    async prompt(cwd, text, { shell = false, build = false, trustHooks = true, session = {} } = {}) {
+    async prompt(cwd, text, { shell = false, write = false, build = false, trustHooks = true, session = {} } = {}) {
       const home = await codexEnv();
       if (home.failed) return home.failed;
-      const sandbox = build ? "danger-full-access" : shell ? "workspace-write" : undefined;
+      const sandbox = build ? "danger-full-access" : shell || write ? "workspace-write" : undefined;
       const flags = [...(sandbox ? ["-s", sandbox] : []), ...(trustHooks ? ["--dangerously-bypass-hook-trust"] : [])];
       const env = { ...(session.env ?? process.env), CODEX_HOME: home.env.CODEX_HOME };
       return run("codex", ["exec", "--skip-git-repo-check", "--json", ...flags, text], { cwd, ...session, env });
@@ -327,7 +336,24 @@ function report(ok, name, what, detail, output) {
 const models = readModels(root);
 // The cheapest model that will do: these runs show how a tool is started, not what a model can do.
 const launchModels = { ...models, claude: "haiku" };
-const launcher = trialOnly ? undefined : await loadLauncher(root, temp("launcher"));
+const launcher = trialOnly || planningOnly ? undefined : await loadLauncher(root, temp("launcher"));
+
+/** Has a tool write a spec from an idea and a plan from a spec, each in a checkout of its own, at the same time. */
+async function planByHand(name, tool) {
+  const wrote = PLANNING_CASES.map(async (planning) => {
+    process.stdout.write(`… ${name}: running the ${planning.skill} skill\n`);
+    const cwd = planning.checkout(root, realpathSync(temp(`${name}-${planning.skill}`)));
+    const before = standing(cwd);
+    const { code, output } = await tool.prompt(cwd, tool.skill(planning.skill, planning.request), {
+      write: true,
+      session: { timeoutMs: PLANNING_TIMEOUT_MS },
+    });
+    const wrong = code === 0 ? planning.wrong({ cwd, script, before }) : `exit code ${code}`;
+    report(wrong === undefined, name, `the ${planning.skill} skill ${planning.what}`, wrong, output);
+  });
+  await Promise.all(wrote);
+}
+
 const onMachine = Object.keys(TOOLS).filter(installed);
 const present = [];
 for (const [name, tool] of Object.entries(TOOLS)) {
@@ -338,6 +364,8 @@ for (const [name, tool] of Object.entries(TOOLS)) {
   }
   present.push(name);
   if (trialOnly) continue;
+  await planByHand(name, tool);
+  if (planningOnly) continue;
   for (const skill of SKILLS) {
     process.stdout.write(`… ${name}: running the ${skill.name} skill\n`);
     const { code, output } = await tool.prompt(temp(name), tool.skill(skill.name, skill.args));
@@ -441,8 +469,10 @@ async function buildTrial(sandbox) {
   }
 }
 
-const sandbox = readSandbox(root);
-if (present.length > 0 && !sandbox) {
+const sandbox = planningOnly ? undefined : readSandbox(root);
+if (planningOnly) {
+  console.log("- everything but the spec and plan skills: skipped (--planning)");
+} else if (present.length > 0 && !sandbox) {
   console.log("- the build trial: skipped (no .env names a sandbox repository: see CONTRIBUTING.md)");
 } else if (present.length > 0) {
   await buildTrial(sandbox);
