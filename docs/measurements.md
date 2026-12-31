@@ -178,4 +178,70 @@ Each row rests on one build. The tables for each pairing put a pairing's two bui
 
 ### Results
 
-No result of the pairing trial is published here yet. A published one holds the date, the versions of Hum and of each tool, the table and the measurements as the trial printed them, and what they show: which pairing needs the extra structure, and the `structure` entry a project should set for it.
+A published result holds the date, the versions of Hum and of each tool, the table and the measurements as the trial printed them, and what they show: which pairing needs the extra structure, and the `structure` entry a project should set for it.
+
+#### 31 December 2026: Claude in Claude Code, GLM in OpenCode
+
+One run of each of the two default pairings, on Hum 0.0.0-dev at `9a5bd4a`, with Claude Code 2.1.358, Codex CLI 0.180.0 and OpenCode 2.5.1. The review and the QA pass of the GLM builds ran on `openrouter/deepseek/deepseek-v4.1-flash`, set with `HUM_TEST_OPENCODE_MODEL`: an earlier run of that pairing measured nothing, because OpenCode's free model had reached its usage limit and no review could start.
+
+```text
+| Item | Built by | Extra structure | Outcome | Strict review results | Build session cost |
+| --- | --- | --- | --- | --- | --- |
+| P3F3AAA0-1 | claude-code (opus) | without | handed over | passes, passes | $0.79 |
+| P3F3AAA1-1 | claude-code (opus) | with | handed over | passes | $0.75 |
+
+Time and cost
+  Item        Building  Machine review  Person's review  Blocked  Cost
+  P3F3AAA0-1  13m       57s             not merged yet   0s       $0.12 for 2 of 5 steps
+  P3F3AAA1-1  6m        29s             not merged yet   0s       $0.0721 for 1 of 3 steps
+
+Fix rounds and review cycles
+  Item        Local fix rounds  CI fix rounds  Review cycles
+  P3F3AAA0-1  0                 0              2
+  P3F3AAA1-1  0                 0              1
+
+Findings and comments, per 1,000 changed lines
+  Item        Changed lines  Major findings  Minor findings  Comment lines
+  P3F3AAA0-1  40             0.0             0.0             25.0
+  P3F3AAA1-1  29             0.0             0.0             34.5
+
+Who built and reviewed
+  P3F3AAA0-1  built by claude-code (claude-opus-5-6), reviewed by codex (gpt-6-luna): passes, passes
+  P3F3AAA1-1  built by claude-code (claude-opus-5-6), reviewed by codex (gpt-6-luna): passes
+```
+
+```text
+| Item | Built by | Extra structure | Outcome | Strict review results | Build session cost |
+| --- | --- | --- | --- | --- | --- |
+| PD1A8610-1 | opencode (openrouter/z-ai/glm-5.3-flash) | without | handed over | passes | $0.01 |
+| PD1A8611-1 | opencode (openrouter/z-ai/glm-5.3-flash) | with | handed over | passes | $0.04 |
+
+Time and cost
+  Item        Building  Machine review  Person's review  Blocked  Cost
+  PD1A8610-1  8m        20s             not merged yet   0s       $0.0064 for 2 of 3 steps
+  PD1A8611-1  8m        24s             not merged yet   0s       $0.0080 for 2 of 3 steps
+
+Fix rounds and review cycles
+  Item        Local fix rounds  CI fix rounds  Review cycles
+  PD1A8610-1  0                 0              1
+  PD1A8611-1  0                 0              1
+
+Findings and comments, per 1,000 changed lines
+  Item        Changed lines  Major findings  Minor findings  Comment lines
+  PD1A8610-1  30             0.0             0.0             33.3
+  PD1A8611-1  27             0.0             0.0             37.0
+
+Who built and reviewed
+  PD1A8610-1  built by opencode (openrouter/z-ai/glm-5.3-flash), reviewed by opencode (openrouter/deepseek/deepseek-v4.1-flash): passes
+  PD1A8611-1  built by opencode (openrouter/z-ai/glm-5.3-flash), reviewed by opencode (openrouter/deepseek/deepseek-v4.1-flash): passes
+```
+
+The tables for each pairing are left out: each holds the means of its pairing's two rows.
+
+What it shows:
+
+- **Both pairings built the item both ways.** All four builds reached a pull request a person can review, with a review that passed, no finding and no fix round. Nothing here says either pairing needs the extra structure, so this run gives no `structure` entry to set.
+- **The item may be too small to tell.** A build changed 27 to 40 lines. A pairing that needs the extra structure would show it on work with more to plan.
+- **The reviews aren't the same reviewer.** Codex CLI reviewed the Claude builds, and OpenCode on another model reviewed the GLM ones, so "passes" doesn't weigh the same in the two tables.
+- **The builds of one pairing differ, and one run can't say why.** Claude's build without the extra structure took 13 minutes and two review cycles, which both passed, and the one with it 6 minutes and one cycle. Two builds of the same item by the same model differ by as much.
+- **One difference showed where nothing was measured.** In the run whose review couldn't start, the GLM build with the extra structure tried again once, reported the problem and blocked the item, as the build skill says. The one without it scheduled a retry of its own in OpenCode instead of blocking. That is one build each.
