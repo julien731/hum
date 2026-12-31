@@ -1,5 +1,12 @@
-import type { CommitCheck, GitHubClient, Pull } from "../control-room/github/client.js";
 import {
+  type Commit,
+  type CommitCheck,
+  type GitHubClient,
+  MOST_PULL_COMMITS,
+  type Pull,
+} from "../control-room/github/client.js";
+import {
+  type ChangeRequest,
   type Ci,
   type CiCheck,
   type CodeHost,
@@ -7,6 +14,8 @@ import {
   type NewPullRequest,
   type PullRequest,
   type PullRequestComment,
+  type PullRequestCommit,
+  type Revert,
 } from "./contract.js";
 
 function toPullRequest(pull: Pull): PullRequest {
@@ -22,7 +31,23 @@ function toPullRequest(pull: Pull): PullRequest {
     ...(pull.draft ? {} : { readyAt: pull.readyAt ?? pull.createdAt }),
     ...(pull.mergedAt === null ? {} : { mergedAt: pull.mergedAt }),
     ...(pull.mergedBy === null ? {} : { mergedBy: pull.mergedBy }),
+    ...(pull.mergeCommit === null ? {} : { mergeCommit: pull.mergeCommit }),
   };
+}
+
+/** The words `git revert` leaves in a commit's message. */
+const REVERTED_COMMIT = /\bThis reverts commit ([0-9a-f]{7,64})\b/g;
+/** The words GitHub's own Revert button leaves in the pull request it opens, which a squash keeps. */
+const REVERTED_PULL = /\bReverts (?:([\w.-]+\/[\w.-]+))?#(\d+)\b/g;
+
+/** What a commit's message says it reverts in `repository`. Undefined when it says nothing of the kind. */
+function toRevert(commit: Commit, repository: string): Revert | undefined {
+  const commits = [...commit.message.matchAll(REVERTED_COMMIT)].map((match) => match[1] ?? "");
+  const pullRequests = [...commit.message.matchAll(REVERTED_PULL)]
+    .filter((match) => match[1] === undefined || match[1].toLowerCase() === repository.toLowerCase())
+    .map((match) => Number(match[2]));
+  if (commits.length === 0 && pullRequests.length === 0) return undefined;
+  return { at: commit.committedAt, commits, pullRequests };
 }
 
 /** How a check that did no harm ends. Anything else that has ended, such as a cancelled check, has failed. */
@@ -43,6 +68,10 @@ type Client = Pick<
   | "defaultBranch"
   | "listPulls"
   | "listPullFiles"
+  | "listPullCommits"
+  | "listPullReviews"
+  | "listCommits"
+  | "repository"
   | "createPull"
   | "updatePull"
   | "markPullReady"
@@ -104,5 +133,30 @@ export class GitHubCodeHost implements CodeHost {
 
   changedFiles(number: number): Promise<string[]> {
     return this.client.listPullFiles(number);
+  }
+
+  async commits(number: number): Promise<PullRequestCommit[] | undefined> {
+    const listed = await this.client.listPullCommits(number);
+    // A list as long as GitHub makes them may be a cut one.
+    if (listed.length >= MOST_PULL_COMMITS) return undefined;
+    return listed
+      .filter((commit) => commit.parents < 2)
+      .map((commit) => ({ commit: commit.sha, at: commit.committedAt }));
+  }
+
+  // A review someone dismissed reads `DISMISSED`: the request it made no longer stands.
+  async listChangeRequests(number: number): Promise<ChangeRequest[]> {
+    return (await this.client.listPullReviews(number)).flatMap((review) =>
+      review.state === "CHANGES_REQUESTED" && review.submittedAt !== null
+        ? [{ author: review.author, at: review.submittedAt }]
+        : [],
+    );
+  }
+
+  async reverts(since: string): Promise<Revert[]> {
+    return (await this.client.listCommits(since)).flatMap((commit) => {
+      const revert = toRevert(commit, this.client.repository);
+      return revert === undefined ? [] : [revert];
+    });
   }
 }

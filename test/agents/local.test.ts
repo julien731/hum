@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaunchRequest } from "../../src/agents/launcher.js";
-import { type LocalLauncherOptions, localLauncher, SESSION_VARIABLES } from "../../src/agents/local.js";
+import { type LocalLauncherOptions, localLauncher, runToEnd, SESSION_VARIABLES } from "../../src/agents/local.js";
 import { AGENT_TOOLS, type AgentTool } from "../../src/model/roles.js";
 import { repoRoot } from "../helpers.js";
 import { CLAUDE_CODE, CODEX, OPENCODE } from "./outputs.js";
@@ -30,8 +30,12 @@ interface Play {
   /** Never ends by itself. */
   hang?: boolean;
   ignoreTerm?: boolean;
-  /** Starts a command of its own, which never ends by itself either. */
-  child?: boolean;
+  /** Starts a command of its own, which never ends by itself either. A stubborn one doesn't stop when told to. */
+  child?: boolean | "stubborn";
+  /** Runs a `hum` that has a tool in a group of its own, and gives that tool this long to stop before it kills it. */
+  hum?: { graceMs: number };
+  /** Starts a command in a group of its own, and stops it when told to stop, as a `hum` that runs a tool does. */
+  apart?: boolean;
   versionCode?: number;
 }
 
@@ -41,6 +45,7 @@ interface Recorded {
   env: Record<string, string>;
   stdin: string;
   child?: number;
+  apart?: number;
 }
 
 const scratch: string[] = [];
@@ -82,9 +87,17 @@ function stage(play: Play = {}, options: LocalLauncherOptions = {}) {
     cwd,
     launcher,
     request,
+    record,
     recorded: () => JSON.parse(readFileSync(record, "utf8")) as Recorded,
     started: () => existsSync(record),
   };
+}
+
+/** What a file holds, once something has written it. */
+async function written(file: string): Promise<string> {
+  for (let tries = 0; tries < 500 && !existsSync(file); tries++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  return readFileSync(file, "utf8");
 }
 
 function alive(pid: number): boolean {
@@ -367,6 +380,87 @@ describe("a run stopped at the time limit", () => {
   });
 });
 
+describe("a command stopped by the one that started it", () => {
+  /** The fake run by itself, as a trial runs a session with a command line of its own. */
+  function started(play: Play, stop: AbortSignal, graceMs = 200) {
+    const dir = folder("stage");
+    const record = join(dir, "record.json");
+    writeFileSync(join(dir, "play.json"), JSON.stringify(play));
+    const running = runToEnd({
+      command: process.execPath,
+      args: [FAKE, "a-prompt"],
+      env: { ...process.env, FAKE_RECORD: record, FAKE_PLAY: join(dir, "play.json") },
+      cwd: dir,
+      timeoutMs: 20_000,
+      graceMs,
+      stop,
+    });
+    return { running, record, recorded: async () => JSON.parse(await written(record)) as Recorded };
+  }
+
+  it("ends with what it had printed and the command it had started, well before its time limit", async () => {
+    const stop = new AbortController();
+    const { running, recorded } = started({ stdout: "so far\n", hang: true, child: true }, stop.signal);
+    const { child } = await recorded();
+
+    stop.abort();
+    const ended = await running;
+
+    expect(ended).toMatchObject({ code: null, stdout: "so far\n", stopped: true, timedOut: false });
+    expect(ended.durationMs).toBeLessThan(10_000);
+    expect(await gone(child ?? 0)).toBe(true);
+  });
+
+  it("is killed when it doesn't stop when told to", async () => {
+    const stop = new AbortController();
+    const { running, recorded } = started({ hang: true, ignoreTerm: true }, stop.signal);
+    await recorded();
+
+    stop.abort();
+
+    expect(await running).toMatchObject({ code: null, stopped: true });
+  });
+
+  it("leaves a `hum` the command was running the time to stop the tool it had started in a further group", async () => {
+    const stop = new AbortController();
+    const { running, record } = started({ hang: true, hum: { graceMs: 200 } }, stop.signal, 8000);
+    const tool = Number(await written(`${record}.tool`));
+
+    stop.abort();
+    const ended = await running;
+
+    expect(ended).toMatchObject({ stopped: true });
+    expect(ended.durationMs).toBeLessThan(6000);
+    expect(await gone(tool)).toBe(true);
+  });
+
+  it("kills what the command left running, once the grace is over", async () => {
+    const stop = new AbortController();
+    const { running, record, recorded } = started({ hang: true, child: "stubborn" }, stop.signal);
+    await written(`${record}.ready`);
+    const since = Date.now();
+
+    stop.abort();
+    const ended = await running;
+
+    expect(ended).toMatchObject({ code: null, stopped: true });
+    expect(Date.now() - since).toBeGreaterThanOrEqual(200);
+    expect(await gone((await recorded()).child ?? 0)).toBe(true);
+  });
+
+  it("is stopped at once when it was to stop before it started", async () => {
+    const { running } = started({ hang: true }, AbortSignal.abort());
+
+    expect(await running).toMatchObject({ stopped: true, timedOut: false });
+  });
+
+  it("says that a command that ended by itself wasn't stopped", async () => {
+    const { running } = started({ stdout: "done\n" }, new AbortController().signal);
+
+    expect(await running).toMatchObject({ code: 0, stdout: "done\n", stopped: false, timedOut: false });
+  });
+});
+
 describe("whether a tool is installed", () => {
   it("asks the tool's command for its version", () => {
     expect(stage().launcher.installed("claude-code")).toBe(true);
@@ -376,8 +470,9 @@ describe("whether a tool is installed", () => {
 });
 
 describe("an interrupt", () => {
-  it("stops the tool and what it started, then reaches Hum itself", async () => {
-    const { launcher, request, recorded, started } = stage({ hang: true, child: true });
+  /** Interrupts a run of the fake once it has started, with the signal Hum sends itself written down, not sent. */
+  async function interrupt(play: Play, { graceMs = 200, wait = "" } = {}) {
+    const { launcher, request, record, recorded, started } = stage(play, { graceMs });
     const before = process.listeners("SIGINT");
     const real = process.kill.bind(process);
     const signals: Array<string | number | undefined> = [];
@@ -389,12 +484,47 @@ describe("an interrupt", () => {
 
     const running = launcher.run(request("codex"));
     for (let tries = 0; tries < 500 && !started(); tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+    const waited = wait === "" ? "" : await written(`${record}${wait}`);
     const [passOn] = process.listeners("SIGINT").filter((listener) => !before.includes(listener));
     passOn?.("SIGINT");
 
-    expect(await running).toMatchObject({ outcome: "failed" });
+    return { result: await running, signals, recorded, before, waited };
+  }
+
+  it("stops the tool and what it started, then reaches Hum itself", async () => {
+    const { result, signals, recorded, before } = await interrupt({ hang: true, child: true });
+
+    expect(result).toMatchObject({ outcome: "failed" });
     expect(signals).toEqual(["SIGINT"]);
     expect(await gone(recorded().child ?? 0)).toBe(true);
+    expect(process.listeners("SIGINT")).toEqual(before);
+  });
+
+  it("leaves the tool the time to stop what it started in a group of its own", async () => {
+    const { signals, recorded } = await interrupt({ hang: true, apart: true });
+
+    expect(signals).toEqual(["SIGINT"]);
+    expect(await gone(recorded().apart ?? 0)).toBe(true);
+  });
+
+  it("leaves a `hum` the tool was running the time to stop its own tool, after the tool itself has ended", async () => {
+    const { signals, waited } = await interrupt(
+      { hang: true, hum: { graceMs: 200 } },
+      { graceMs: 8000, wait: ".tool" },
+    );
+
+    expect(signals).toEqual(["SIGINT"]);
+    expect(await gone(Number(waited))).toBe(true);
+  });
+
+  it("kills a tool that doesn't stop when told to, then reaches Hum itself once", async () => {
+    const since = Date.now();
+
+    const { result, signals, before } = await interrupt({ hang: true, ignoreTerm: true });
+
+    expect(result).toMatchObject({ outcome: "failed" });
+    expect(Date.now() - since).toBeGreaterThanOrEqual(200);
+    expect(signals).toEqual(["SIGINT"]);
     expect(process.listeners("SIGINT")).toEqual(before);
   });
 });

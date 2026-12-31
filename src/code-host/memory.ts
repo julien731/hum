@@ -2,6 +2,7 @@
 // by hand. Like a public repository, it lets anyone open one.
 
 import {
+  type ChangeRequest,
   type Ci,
   type CiCheck,
   type CodeHost,
@@ -9,6 +10,8 @@ import {
   type NewPullRequest,
   type PullRequest,
   type PullRequestComment,
+  type PullRequestCommit,
+  type Revert,
 } from "./contract.js";
 
 export interface Opened {
@@ -24,12 +27,15 @@ interface Stored {
   pull: PullRequest;
   files: string[];
   comments: PullRequestComment[];
+  commits: PullRequestCommit[];
+  changeRequests: ChangeRequest[];
 }
 
 export class MemoryCodeHost implements CodeHost {
   private readonly pulls: Stored[] = [];
   private readonly branches = new Map<string, string>();
   private readonly checks = new Map<string, CiCheck[]>();
+  private readonly reverted: Revert[] = [];
   private readonly account: string;
   private minutes = 0;
 
@@ -53,17 +59,46 @@ export class MemoryCodeHost implements CodeHost {
       openedAt,
       ...(opened.draft ? {} : { readyAt: openedAt }),
     };
-    this.pulls.push({ pull, files: [...(opened.files ?? [])], comments: [] });
+    this.pulls.push({
+      pull,
+      files: [...(opened.files ?? [])],
+      comments: [],
+      commits: [{ commit: pull.commit, at: openedAt }],
+      changeRequests: [],
+    });
     return number;
   }
 
-  /** A branch as git pushed it. The open pull requests from it move to the commit. */
-  push(branch: string, commit: string): void {
+  /**
+   * A branch as git pushed it. The open pull requests from it move to the commit. With `merge`, the
+   * commit is one that brings another branch into this one.
+   */
+  push(branch: string, commit: string, how: { merge?: boolean } = {}): void {
     this.branches.set(branch, commit);
-    for (const { pull } of this.pulls) {
+    for (const { pull, commits } of this.pulls) {
       const open = pull.state === "draft" || pull.state === "ready";
-      if (open && pull.branch === branch) pull.commit = commit;
+      if (!open || pull.branch !== branch || pull.commit === commit) continue;
+      pull.commit = commit;
+      const at = this.tick();
+      if (!how.merge) commits.push({ commit, at });
     }
+  }
+
+  /** Lets time go by before the next thing happens. */
+  wait(minutes: number): void {
+    this.minutes += minutes;
+  }
+
+  /** A review that asks for changes, as anyone can leave one. */
+  requestChanges(author: string, number: number): void {
+    this.find(number).changeRequests.push({ author, at: this.tick() });
+  }
+
+  /** The default branch undoing a merged pull request, in a commit that names its merge or its number. */
+  revert(number: number, naming: "commit" | "pull-request" = "commit"): void {
+    const { pull } = this.find(number);
+    const commits = naming === "commit" && pull.mergeCommit !== undefined ? [pull.mergeCommit] : [];
+    this.reverted.push({ at: this.tick(), commits, pullRequests: naming === "pull-request" ? [number] : [] });
   }
 
   /** A comment someone writes by hand, as anyone can. */
@@ -76,6 +111,7 @@ export class MemoryCodeHost implements CodeHost {
     pull.state = "merged";
     pull.mergedAt = this.tick();
     pull.mergedBy = by;
+    pull.mergeCommit = String(number).padEnd(40, "e");
   }
 
   close(number: number): void {
@@ -124,6 +160,20 @@ export class MemoryCodeHost implements CodeHost {
 
   async changedFiles(number: number): Promise<string[]> {
     return [...this.find(number).files];
+  }
+
+  async commits(number: number): Promise<PullRequestCommit[]> {
+    return this.find(number).commits.map((commit) => ({ ...commit }));
+  }
+
+  async listChangeRequests(number: number): Promise<ChangeRequest[]> {
+    return this.find(number).changeRequests.map((request) => ({ ...request }));
+  }
+
+  async reverts(since: string): Promise<Revert[]> {
+    return this.reverted
+      .filter((revert) => Date.parse(revert.at) >= Date.parse(since))
+      .map((revert) => ({ ...revert, commits: [...revert.commits], pullRequests: [...revert.pullRequests] }));
   }
 
   private find(number: number): Stored {

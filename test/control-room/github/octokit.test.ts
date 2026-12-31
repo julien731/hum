@@ -334,6 +334,7 @@ describe("the Octokit client", () => {
       headRepositoryOwner: { login: "olive" },
       createdAt: "2026-01-05T09:00:00Z",
       mergedAt: null,
+      mergeCommit: null,
       author: { login: "olive" },
       mergedBy: null,
       timelineItems: { nodes: [] },
@@ -354,6 +355,7 @@ describe("the Octokit client", () => {
                   state: "MERGED",
                   mergedAt: "2026-01-05T11:00:00Z",
                   mergedBy: { login: "colin" },
+                  mergeCommit: { oid: "7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b" },
                   timelineItems: { nodes: [{ createdAt: "2026-01-05T10:00:00Z" }] },
                 }),
                 listedPull(4, { state: "MERGED", mergedAt: "2026-01-05T12:00:00Z", author: null }),
@@ -386,6 +388,7 @@ describe("the Octokit client", () => {
         readyAt: null,
         mergedAt: null,
         mergedBy: null,
+        mergeCommit: null,
       };
       const commit = (number: number) => `${number}f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c`;
       expect(pulls).toEqual([
@@ -401,6 +404,7 @@ describe("the Octokit client", () => {
           readyAt: "2026-01-05T10:00:00Z",
           mergedAt: "2026-01-05T11:00:00Z",
           mergedBy: "colin",
+          mergeCommit: "7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b",
         },
         // Merged by an account that no longer exists: still merged, by nobody Hum can name.
         {
@@ -418,6 +422,7 @@ describe("the Octokit client", () => {
       expect(asked[0]?.query).toContain("orderBy: { field: CREATED_AT, direction: ASC }");
       expect(asked[0]?.query).toContain("READY_FOR_REVIEW_EVENT");
       expect(asked[0]?.query).toContain("headRefOid");
+      expect(asked[0]?.query).toContain("mergeCommit { oid }");
       expect(asked.map(({ variables }) => variables)).toEqual([
         { owner: "olive", name: "recipe-box", after: null },
         { owner: "olive", name: "recipe-box", after: "cursor-1" },
@@ -435,6 +440,71 @@ describe("the Octokit client", () => {
       expect(await client.listPullFiles(12)).toEqual(["src/lists/list.ts", "src/units.ts", "src/lists/units.ts"]);
       expect(sent.map(({ method, path }) => [method, path])).toEqual([
         ["GET", "/repos/olive/recipe-box/pulls/12/files"],
+      ]);
+    });
+
+    const rawCommit = (sha: string, extra: { message?: string; date?: string; parents?: number } = {}) => ({
+      sha,
+      commit: { message: extra.message ?? "Work", committer: { date: extra.date ?? "2026-01-05T09:30:00Z" } },
+      parents: Array.from({ length: extra.parents ?? 1 }, (_, n) => ({ sha: `p${n}` })),
+    });
+
+    it("come with their commits, each with when it was made and how many parents it has", async () => {
+      const { client, sent } = setup(() => ({
+        body: [
+          rawCommit("1a2b3c4", { message: "feat: the list" }),
+          rawCommit("5d6e7f8", { message: "Merge branch 'main'", date: "2026-01-05T10:00:00Z", parents: 2 }),
+          {
+            sha: "9a8b7c6",
+            commit: { message: "fix", committer: null, author: { date: "2026-01-05T11:00:00Z" } },
+            parents: [],
+          },
+        ],
+      }));
+
+      expect(await client.listPullCommits(12)).toEqual([
+        { sha: "1a2b3c4", message: "feat: the list", committedAt: "2026-01-05T09:30:00Z", parents: 1 },
+        { sha: "5d6e7f8", message: "Merge branch 'main'", committedAt: "2026-01-05T10:00:00Z", parents: 2 },
+        { sha: "9a8b7c6", message: "fix", committedAt: "2026-01-05T11:00:00Z", parents: 0 },
+      ]);
+      expect(sent.map(({ method, path }) => [method, path])).toEqual([
+        ["GET", "/repos/olive/recipe-box/pulls/12/commits"],
+      ]);
+    });
+
+    it("come with their reviews, in GitHub's words, whoever left them", async () => {
+      const { client, sent } = setup(() => ({
+        body: [
+          { user: { login: "colin" }, state: "CHANGES_REQUESTED", submitted_at: "2026-01-05T10:00:00Z" },
+          { user: null, state: "APPROVED", submitted_at: "2026-01-05T11:00:00Z" },
+          { user: { login: "olive" }, state: "PENDING" },
+        ],
+      }));
+
+      expect(await client.listPullReviews(12)).toEqual([
+        { author: "colin", state: "CHANGES_REQUESTED", submittedAt: "2026-01-05T10:00:00Z" },
+        { author: "", state: "APPROVED", submittedAt: "2026-01-05T11:00:00Z" },
+        { author: "olive", state: "PENDING", submittedAt: null },
+      ]);
+      expect(sent.map(({ method, path }) => [method, path])).toEqual([
+        ["GET", "/repos/olive/recipe-box/pulls/12/reviews"],
+      ]);
+    });
+
+    it("are merged into a branch whose commits since a moment are listed oldest first", async () => {
+      const { client, sent } = setup(() => ({
+        body: [
+          rawCommit("5d6e7f8", { message: 'Revert "feat: the list"', date: "2026-01-06T10:00:00Z" }),
+          rawCommit("1a2b3c4", { message: "feat: the list", date: "2026-01-05T10:00:00Z", parents: 2 }),
+        ],
+      }));
+
+      expect(await client.listCommits("2026-01-05T00:00:00Z")).toEqual([
+        { sha: "1a2b3c4", message: "feat: the list", committedAt: "2026-01-05T10:00:00Z", parents: 2 },
+        { sha: "5d6e7f8", message: 'Revert "feat: the list"', committedAt: "2026-01-06T10:00:00Z", parents: 1 },
+      ]);
+      expect(sent.map(({ method, path, query }) => [method, path, query.since])).toEqual([
+        ["GET", "/repos/olive/recipe-box/commits", "2026-01-05T00:00:00Z"],
       ]);
     });
 
@@ -480,6 +550,7 @@ describe("the Octokit client", () => {
         readyAt: null,
         mergedAt: null,
         mergedBy: null,
+        mergeCommit: null,
       });
       expect(sent.map(({ method, path, body }) => [method, path, body])).toEqual([
         [

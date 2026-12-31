@@ -26,10 +26,13 @@ const FEATURE = "pantry-totals";
 const KEY = "PT";
 const MADE_UP_REPOSITORY = "example-org/pantry";
 const TOOL_NAMES = { claude: "Claude Code", codex: "Codex CLI", opencode: "OpenCode" };
+// How long a session that was told to stop, and what it started, may take before they are killed. A
+// `hum` the session was running gives the tool it started five seconds, and has to outlive it.
+export const SESSION_GRACE_MS = 15_000;
 /** How `hum/config.yaml` names each tool. */
-const TOOL_IDS = { claude: "claude-code", codex: "codex", opencode: "opencode" };
+export const TOOL_IDS = { claude: "claude-code", codex: "codex", opencode: "opencode" };
 /** The tool that reviews what each tool built, as Hum chooses it when the project doesn't say. */
-const REVIEWERS = { claude: "codex", codex: "claude", opencode: "opencode" };
+export const REVIEWERS = { claude: "codex", codex: "claude", opencode: "opencode" };
 /** The model each tool reviews and runs the QA pass with, unless `.env` names another. */
 const MODELS = { claude: "sonnet", codex: "gpt-6-luna", opencode: "opencode/deepseek-v4.1-flash-free" };
 const MODEL_VARIABLES = {
@@ -95,6 +98,9 @@ export function trialRoles(models, otherFamily) {
     "",
   ].join("\n");
 }
+
+/** What a trial's project gets on top of the fixture's settings: its roles, then any settings of its own. */
+const trialSettings = (models, trial) => `${trialRoles(models, trial.otherFamily)}${trial.settings ?? ""}`;
 
 /** Every file of the trial project, by its path in the project. */
 export function trialFiles(root) {
@@ -411,7 +417,7 @@ export function openSandbox({ root, repository, token, models, run, script, temp
           key: trial.key,
           feature: trial.feature,
           repository,
-          roles: trialRoles(models, trial.otherFamily),
+          roles: trialSettings(models, trial),
         });
         for (const [path, text] of Object.entries(project)) {
           const file = join(seed, folder, trial.name, path);

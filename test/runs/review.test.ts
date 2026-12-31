@@ -183,6 +183,7 @@ The review passed. \`hum item qa SL-1\` runs the QA pass.
         depth: "light",
         independent: true,
         changedLines: 1,
+        commentLines: 0,
         verdicts: CRITERIA.map((criterion) => ({ criterion, verdict: "passes" })),
         findings: { major: 0, minor: 0, fixed: 0 },
         contested: [],
@@ -588,6 +589,20 @@ Codex CLI's answer couldn't be read, asked twice:
     expect((await sensitive.r.run()).item.reviews[0]?.depth).toBe("full");
     expect(second.out).toContain("  A full review by");
     expect((await large.r.run()).item.reviews[0]).toMatchObject({ depth: "full", changedLines: 30 });
+  });
+
+  it("counts the comment lines the item added, in the files the reviewer reads", async () => {
+    const { r, clone } = await pushed({
+      files: {
+        "src/lists/list.ts": "// Adds nothing yet.\nexport const add = () => 0; // for now\n",
+        "vendor/lists.js": "// Somebody else's.\nmodule.exports = 1;\n",
+      },
+    });
+    clone.launcher.answer(answer());
+
+    await clone.review("SL-1");
+
+    expect((await r.run()).item.reviews[0]).toMatchObject({ changedLines: 2, commentLines: 2 });
   });
 
   it("leaves the reviewer's name out of the comment when the project discloses no AI", async () => {

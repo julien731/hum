@@ -15,6 +15,7 @@
     "test": "vitest run --coverage",
     "test:watch": "vitest",
     "test:tools": "node test/tools/run.mjs",
+    "test:pairings": "node test/pairings/run.mjs",
     "test:github": "vitest run --config test/live.config.ts",
     "check": "npm run typecheck && npm run lint && npm run build && npm test"
   },

@@ -171,6 +171,8 @@ structure:
     files: [plan-template, step-list]
 ```
 
+[The pairing trial](measurements.md#the-pairing-trial) measures which pairings need it.
+
 ## What the build leaves to others
 
 Work the agent finds outside the item, and problems with Hum itself, are filed with [`hum report`](item.md#reporting-what-you-find) instead of being done on the side: the item stays the size its plan gave it.

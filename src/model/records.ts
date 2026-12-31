@@ -101,6 +101,8 @@ export const ReviewCycleSchema = z.strictObject({
   independent: z.boolean(),
   /** Lines added and removed, in the files the review filter keeps. */
   changedLines: z.int().nonnegative(),
+  /** The added lines among them that hold a comment. A cycle recorded without the count still reads. */
+  commentLines: z.int().nonnegative().optional(),
   verdicts: z.array(z.strictObject({ criterion: criterionId, verdict: z.enum(VERDICTS) })),
   findings: z.strictObject({
     major: count,
