@@ -121,9 +121,10 @@ export interface CodeHost {
   changedFiles(number: number): Promise<string[]>;
   /**
    * The commits a pull request brings, oldest first. One that only merges another branch into the
-   * pull request's own is left out: it brings none of the pull request's work.
+   * pull request's own is left out: it brings none of the pull request's work. Undefined when the
+   * code host can't tell whether it gave them all.
    */
-  commits(number: number): Promise<PullRequestCommit[]>;
+  commits(number: number): Promise<PullRequestCommit[] | undefined>;
   /**
    * The times someone asked for changes on a pull request, oldest first, including by people who
    * have no say in the project: see items.ts.

@@ -104,7 +104,14 @@ const TABLES: readonly Table[] = [
         words: (value) => (value === 1 ? "yes" : "no"),
         group: ({ figures }) => figures.reverted && `${figures.reverted.value} of ${figures.reverted.items}`,
       },
-      { title: "Commits after ready", figure: "commitsAfterReady", words: number },
+      {
+        title: "Commits after ready",
+        figure: "commitsAfterReady",
+        words: number,
+        // Marked ready, as the changes asked for show, with commits the code host couldn't all give.
+        item: (item) =>
+          item.commitsAfterReady === undefined && item.changesRequested !== undefined ? NOT_MEASURED : undefined,
+      },
       { title: "Changes requested", figure: "changesRequested", words: number },
       { title: "Defects", figure: "defects", words: number },
     ],

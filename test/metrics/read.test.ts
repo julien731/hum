@@ -216,6 +216,17 @@ describe("reading the measurements", () => {
       expect((await item("SL-1")).commitsAfterReady).toBe(2);
     });
 
+    it("leaves the commits after ready out when the code host can't give them all", async () => {
+      const { host, item, handOver } = await world(LIST);
+      await handOver("SL-1");
+      const cut: CodeHost = Object.assign(Object.create(host), { commits: async () => undefined });
+
+      const measured = await item("SL-1", cut);
+
+      expect(measured).not.toHaveProperty("commitsAfterReady");
+      expect(measured.changesRequested).toBe(0);
+    });
+
     it("counts the changes trusted people asked for, and nobody else's", async () => {
       const { host, item, handOver } = await world(LIST);
       const number = await handOver("SL-1");

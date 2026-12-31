@@ -107,6 +107,25 @@ describe("GitHub as the code host", () => {
     expect(requests).toEqual([{ author: "colin", at: expect.stringMatching(/^2026-/) }]);
   });
 
+  it("doesn't give the commits of a pull request that holds as many as GitHub lists: there may be more", async () => {
+    const github = new FakeGitHub();
+    const host = new GitHubCodeHost(github.as("olive"));
+    const number = github.openPullRequest({ head: "hum/SL-1" });
+    let pushed = 0;
+    const push = (count: number) => {
+      for (const last = pushed + count; pushed < last; pushed++) github.push("hum/SL-1", `commit-${pushed}`);
+    };
+
+    push(248);
+    expect(await host.commits(number)).toHaveLength(249);
+
+    push(1);
+    expect(await host.commits(number)).toBeUndefined();
+
+    push(5);
+    expect(await host.commits(number)).toBeUndefined();
+  });
+
   it("reads a revert from what git and GitHub write in a commit's message, and nothing from any other", async () => {
     const github = new FakeGitHub();
     const host = new GitHubCodeHost(github.as("olive"));

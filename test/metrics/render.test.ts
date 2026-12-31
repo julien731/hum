@@ -166,6 +166,19 @@ Ignored: 1 record, 2 comments and 1 pull request from people this project doesn'
     expect(text).toContain("  SL-1  –         0                    0                  –\n");
   });
 
+  it("say that the commits after ready weren't measured when the code host couldn't give them all", () => {
+    const cut = measureItem(
+      facts("SL-1", {
+        entry: entry("SL-1", { steps: [step("build", 0, 60)] }),
+        pullRequest: pull(5, { readyAt: at(60) }),
+        commits: undefined,
+        changeRequests: [],
+      }),
+    );
+
+    expect(renderMetrics(metricsOf([cut]))).toContain("  SL-1  –         not measured         0                  –\n");
+  });
+
   it("leave the mark off a pairing's figures that rest on three items or more", () => {
     const items = [reviewed("SL-1", 0.004), reviewed("SL-2", 0.004), reviewed("SL-3", 0.004)];
 

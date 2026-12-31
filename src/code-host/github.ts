@@ -1,4 +1,10 @@
-import type { Commit, CommitCheck, GitHubClient, Pull } from "../control-room/github/client.js";
+import {
+  type Commit,
+  type CommitCheck,
+  type GitHubClient,
+  MOST_PULL_COMMITS,
+  type Pull,
+} from "../control-room/github/client.js";
 import {
   type ChangeRequest,
   type Ci,
@@ -129,8 +135,11 @@ export class GitHubCodeHost implements CodeHost {
     return this.client.listPullFiles(number);
   }
 
-  async commits(number: number): Promise<PullRequestCommit[]> {
-    return (await this.client.listPullCommits(number))
+  async commits(number: number): Promise<PullRequestCommit[] | undefined> {
+    const listed = await this.client.listPullCommits(number);
+    // A list as long as GitHub makes them may be a cut one.
+    if (listed.length >= MOST_PULL_COMMITS) return undefined;
+    return listed
       .filter((commit) => commit.parents < 2)
       .map((commit) => ({ commit: commit.sha, at: commit.committedAt }));
   }

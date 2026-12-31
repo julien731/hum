@@ -21,7 +21,7 @@ export interface ItemFacts {
   runs: ReadonlyArray<{ id: string; item: RunItem }>;
   /** The pull request that says where the item stands. */
   pullRequest: PullRequest | undefined;
-  /** What that pull request brings, once it was marked ready. */
+  /** What that pull request brings, once it was marked ready. Undefined too when the code host can't give them all. */
   commits: readonly PullRequestCommit[] | undefined;
   /** The changes trusted people asked for on it, once it was marked ready. */
   changeRequests: readonly ChangeRequest[] | undefined;
@@ -79,8 +79,9 @@ export interface ItemMetrics {
   cost: { usd?: number; steps: number; reported: number };
   /** Undefined until it is merged. */
   reverted?: boolean;
-  /** Undefined until its pull request is marked ready. */
+  /** Undefined until its pull request is marked ready, and when the code host can't give all its commits. */
   commitsAfterReady?: number;
+  /** Undefined until its pull request is marked ready. */
   changesRequested?: number;
   /** Undefined until it is merged. */
   defects?: number;

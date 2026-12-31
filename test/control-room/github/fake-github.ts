@@ -24,6 +24,7 @@ import {
   type IssueLink,
   type LabelDefinition,
   type LabelEvent,
+  MOST_PULL_COMMITS,
   type PublishedDocument,
   type Pull,
   type PullReview,
@@ -340,7 +341,11 @@ export class FakeGitHub {
       defaultBranch: read("defaultBranch", () => "main"),
       listPulls: read("listPulls", () => this.pulls.map((pull) => this.listed(pull))),
       listPullFiles: read("listPullFiles", (number) => [...this.pull(number).files]),
-      listPullCommits: read("listPullCommits", (number) => this.pull(number).commits.map((commit) => ({ ...commit }))),
+      listPullCommits: read("listPullCommits", (number) =>
+        this.pull(number)
+          .commits.slice(0, MOST_PULL_COMMITS)
+          .map((commit) => ({ ...commit })),
+      ),
       listPullReviews: read("listPullReviews", (number) => this.pull(number).reviews.map((review) => ({ ...review }))),
       listCommits: read("listCommits", (since) =>
         this.history

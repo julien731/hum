@@ -147,7 +147,7 @@ export function codeHostContract(name: string, factory: () => CodeHostHarness): 
       push("hum/SL-1", NEXT_COMMIT);
       push("hum/SL-1", MERGE_COMMIT, { merge: true });
 
-      const commits = await host.commits(number);
+      const commits = (await host.commits(number)) ?? [];
       const [pull] = await host.listPullRequests();
 
       expect(commits.map(({ commit }) => commit)).toEqual([COMMIT, NEXT_COMMIT]);

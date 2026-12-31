@@ -133,6 +133,9 @@ export interface IssueChanges {
   stateReason?: "completed" | "not_planned";
 }
 
+/** GitHub lists this many commits of a pull request, and says nothing of the ones it left out. */
+export const MOST_PULL_COMMITS = 250;
+
 export interface GitHubClient {
   /** The repository every call is about, as `owner/name`. */
   readonly repository: string;
@@ -156,7 +159,7 @@ export interface GitHubClient {
   listPulls(): Promise<Pull[]>;
   /** The paths a pull request changes, from the repository's root. A renamed file counts under both names. */
   listPullFiles(number: number): Promise<string[]>;
-  /** The commits a pull request holds, oldest first. GitHub lists 250 of them at most. */
+  /** The commits a pull request holds, oldest first: the first `MOST_PULL_COMMITS` of them, and no more. */
   listPullCommits(number: number): Promise<Commit[]>;
   /** Every review of a pull request, oldest first, by anyone. */
   listPullReviews(number: number): Promise<PullReview[]>;

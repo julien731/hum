@@ -120,7 +120,7 @@ An item with no run on record shows dashes: it wasn't built with Hum, or not yet
 A build that passes its review can still cost a person time. Three things show it:
 
 - **Reverted.** The default branch holds a commit, made after the item's merge, that undoes it: its message says `This reverts commit` followed by the merge's commit, as `git revert` writes it, or `Reverts #` followed by the pull request's number, as GitHub's Revert button writes it. A merge undone by hand, with neither, isn't seen.
-- **Rework.** "Commits after ready" counts the commits pushed to the pull request after it was marked ready, not counting a merge of another branch into it. "Changes requested" counts the reviews that asked for changes, from the people [the project trusts](github.md#who-hum-listens-to).
+- **Rework.** "Commits after ready" counts the commits pushed to the pull request after it was marked ready, not counting a merge of another branch into it. GitHub lists 250 commits of a pull request and no more, so one that holds that many shows `not measured`: a cut list would count too few. "Changes requested" counts the reviews that asked for changes, from the people [the project trusts](github.md#who-hum-listens-to).
 - **Defects.** The reports filed with [`hum report defect --item <ID>`](item.md#reporting-what-you-find) that name the item, except the ones a person dismissed or closed as not planned.
 
 Reverted and Defects stay empty until the item is merged, and the other two until its pull request is marked ready.
