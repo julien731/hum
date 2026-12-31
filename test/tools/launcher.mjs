@@ -19,8 +19,8 @@ const TOO_SHORT_MS = 3000;
 /** The launcher gives a tool it stopped five seconds to end by itself. */
 const STOPPED_WITHIN_MS = 30_000;
 
-/** The launcher, bundled from this working copy into `folder`. */
-export async function loadLauncher(root, folder) {
+/** The launcher, and the way it runs a tool's process to its end, bundled from this working copy into `folder`. */
+export async function loadAgents(root, folder) {
   const outfile = join(folder, "launcher.mjs");
   await build({
     entryPoints: [join(root, "src/agents/local.ts")],
@@ -31,8 +31,8 @@ export async function loadLauncher(root, folder) {
     target: "node22",
     logLevel: "warning",
   });
-  const { localLauncher } = await import(pathToFileURL(outfile).href);
-  return localLauncher();
+  const { localLauncher, runToEnd } = await import(pathToFileURL(outfile).href);
+  return { launcher: localLauncher(), runToEnd };
 }
 
 /** A folder git knows, as a project's root is: Codex CLI refuses to work anywhere else. */

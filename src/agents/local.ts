@@ -61,6 +61,8 @@ export interface ToolProcess {
   timeoutMs: number;
   /** How long a command that was told to stop may take before it is killed. */
   graceMs: number;
+  /** Aborting it stops the command as the time limit does. */
+  stop?: AbortSignal;
 }
 
 export interface Ended {
@@ -69,6 +71,8 @@ export interface Ended {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** Stopped because `stop` was aborted. */
+  stopped: boolean;
   /** Why the command couldn't be started. */
   unstarted?: string;
   durationMs: number;
@@ -85,6 +89,7 @@ export function runToEnd(started: ToolProcess): Promise<Ended> {
   return new Promise((resolve) => {
     let child: ChildProcess | undefined;
     let timedOut = false;
+    let stopped = false;
     let settled = false;
     let limit: NodeJS.Timeout | undefined;
     let kill: NodeJS.Timeout | undefined;
@@ -117,17 +122,28 @@ export function runToEnd(started: ToolProcess): Promise<Ended> {
       stdout: read(paths.out),
       stderr: read(paths.err),
       timedOut,
+      stopped,
       ...(unstarted === undefined ? {} : { unstarted }),
       durationMs: Date.now() - since,
     });
+    const stop = () => {
+      clearTimeout(limit);
+      signalTree(child, "SIGTERM");
+      kill = setTimeout(() => signalTree(child, "SIGKILL"), graceMs);
+    };
+    const asked = () => {
+      stopped = true;
+      stop();
+    };
     const finish = (code: number | null, unstarted?: string) => {
       if (settled) return;
       settled = true;
       clearTimeout(limit);
       clearTimeout(kill);
       release();
+      started.stop?.removeEventListener("abort", asked);
       // What the tool started and left behind when it was stopped goes with it.
-      if (timedOut) signalTree(child, "SIGKILL");
+      if (timedOut || stopped) signalTree(child, "SIGKILL");
       try {
         resolve(answer(code, unstarted));
       } finally {
@@ -154,11 +170,12 @@ export function runToEnd(started: ToolProcess): Promise<Ended> {
     limit = setTimeout(
       () => {
         timedOut = true;
-        signalTree(child, "SIGTERM");
-        kill = setTimeout(() => signalTree(child, "SIGKILL"), graceMs);
+        stop();
       },
       Math.min(LONGEST_TIMER_MS, Math.max(1, Math.floor(started.timeoutMs))),
     );
+    if (started.stop?.aborted) asked();
+    else started.stop?.addEventListener("abort", asked, { once: true });
     child.on("error", (error) => finish(null, cantStart(error)));
     child.on("close", (code) => finish(code));
   });

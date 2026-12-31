@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaunchRequest } from "../../src/agents/launcher.js";
-import { type LocalLauncherOptions, localLauncher, SESSION_VARIABLES } from "../../src/agents/local.js";
+import { type LocalLauncherOptions, localLauncher, runToEnd, SESSION_VARIABLES } from "../../src/agents/local.js";
 import { AGENT_TOOLS, type AgentTool } from "../../src/model/roles.js";
 import { repoRoot } from "../helpers.js";
 import { CLAUDE_CODE, CODEX, OPENCODE } from "./outputs.js";
@@ -367,6 +367,66 @@ describe("a run stopped at the time limit", () => {
     expect(result).toMatchObject({ outcome: "timed-out" });
     expect(result.durationMs).toBeGreaterThanOrEqual(800);
     expect(result.durationMs).toBeLessThan(10_000);
+  });
+});
+
+describe("a command stopped by the one that started it", () => {
+  /** The fake run by itself, as a trial runs a session with a command line of its own. */
+  function started(play: Play, stop: AbortSignal) {
+    const dir = folder("stage");
+    const record = join(dir, "record.json");
+    writeFileSync(join(dir, "play.json"), JSON.stringify(play));
+    const running = runToEnd({
+      command: process.execPath,
+      args: [FAKE, "a-prompt"],
+      env: { ...process.env, FAKE_RECORD: record, FAKE_PLAY: join(dir, "play.json") },
+      cwd: dir,
+      timeoutMs: 20_000,
+      graceMs: 200,
+      stop,
+    });
+    const recorded = async () => {
+      for (let tries = 0; tries < 500 && !existsSync(record); tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return JSON.parse(readFileSync(record, "utf8")) as Recorded;
+    };
+    return { running, recorded };
+  }
+
+  it("ends with what it had printed and the command it had started, well before its time limit", async () => {
+    const stop = new AbortController();
+    const { running, recorded } = started({ stdout: "so far\n", hang: true, child: true }, stop.signal);
+    const { child } = await recorded();
+
+    stop.abort();
+    const ended = await running;
+
+    expect(ended).toMatchObject({ code: null, stdout: "so far\n", stopped: true, timedOut: false });
+    expect(ended.durationMs).toBeLessThan(10_000);
+    expect(await gone(child ?? 0)).toBe(true);
+  });
+
+  it("is killed when it doesn't stop when told to", async () => {
+    const stop = new AbortController();
+    const { running, recorded } = started({ hang: true, ignoreTerm: true }, stop.signal);
+    await recorded();
+
+    stop.abort();
+
+    expect(await running).toMatchObject({ code: null, stopped: true });
+  });
+
+  it("is stopped at once when it was to stop before it started", async () => {
+    const { running } = started({ hang: true }, AbortSignal.abort());
+
+    expect(await running).toMatchObject({ stopped: true, timedOut: false });
+  });
+
+  it("says that a command that ended by itself wasn't stopped", async () => {
+    const { running } = started({ stdout: "done\n" }, new AbortController().signal);
+
+    expect(await running).toMatchObject({ code: 0, stdout: "done\n", stopped: false, timedOut: false });
   });
 });
 

@@ -23,13 +23,13 @@
 //          --planning (only the spec and plan skills)
 //          --keep (keep the temporary folders, and what the trial left in the sandbox, for inspection)
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { answerLine, handCheckout, ITEM, standing, wrongInVerdicts } from "./by-hand.mjs";
-import { LAUNCH_CASES, launchFolder, loadLauncher, measured, TOOL_IDS } from "./launcher.mjs";
+import { LAUNCH_CASES, launchFolder, loadAgents, measured, TOOL_IDS } from "./launcher.mjs";
 import { PLANNING_CASES } from "./planning.mjs";
 import { openSandbox, planTrials, readModels, readSandbox } from "./trial.mjs";
 
@@ -41,6 +41,8 @@ const PLANNING_TIMEOUT_MS = 10 * 60 * 1000;
 // A build goes on through its review and its QA pass, each a run of its own.
 const BUILD_TIMEOUT_MS = 50 * 60 * 1000;
 const POLL_MS = 5000;
+/** How long a session that was told to stop may take before it is killed. */
+const GRACE_MS = 5000;
 // Only the CLI prints a skill's marker; finding it in a tool's output proves the skill ran the
 // bundled CLI. Each skill runs in an empty folder, where Hum has no project to open.
 const SKILLS = [
@@ -75,55 +77,43 @@ function installed(command) {
 // would take the session for the outer tool's. So each tool starts without any of them.
 const SESSION_VARIABLES = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"];
 
+const { launcher, runToEnd } = await loadAgents(root, temp("launcher"));
+
 /**
- * Runs a command to its end, or until `timeoutMs`. With `stopWhen`, it also ends as soon as that
- * answers true, the way a session dies when its terminal is closed: with everything it started.
+ * Runs a command to its end, or until `timeoutMs`, the way Hum runs an agent tool: stopped, it goes
+ * with everything it started. With `stopWhen`, it also ends as soon as that answers true, the way a
+ * session dies when its terminal is closed.
  */
-function run(command, commandArgs, { timeoutMs = TIMEOUT_MS, stopWhen, ...options } = {}) {
+async function run(command, commandArgs, { timeoutMs = TIMEOUT_MS, stopWhen, cwd = process.cwd(), ...options } = {}) {
   const env = { ...(options.env ?? process.env) };
   for (const name of SESSION_VARIABLES) delete env[name];
-  return new Promise((resolve) => {
-    const group = stopWhen !== undefined;
-    const child = spawn(command, commandArgs, { stdio: ["ignore", "pipe", "pipe"], ...options, env, detached: group });
-    let output = "";
-    child.stdout.on("data", (chunk) => {
-      output += chunk;
+  const stop = new AbortController();
+  let asking = false;
+  const poll =
+    stopWhen &&
+    setInterval(async () => {
+      if (asking || stop.signal.aborted) return;
+      asking = true;
+      const reached = await stopWhen().catch(() => false);
+      asking = false;
+      if (reached) stop.abort();
+    }, POLL_MS);
+  try {
+    const ended = await runToEnd({
+      command,
+      args: commandArgs,
+      env,
+      cwd,
+      timeoutMs,
+      graceMs: GRACE_MS,
+      stop: stop.signal,
     });
-    child.stderr.on("data", (chunk) => {
-      output += chunk;
-    });
-    const end = (signal) => {
-      try {
-        if (group) process.kill(-child.pid, signal);
-        else child.kill(signal);
-      } catch {
-        // It has ended by itself.
-      }
-    };
-    const timer = setTimeout(() => {
-      output += "\n[timed out]";
-      end("SIGTERM");
-    }, timeoutMs);
-    let stopped = false;
-    let asking = false;
-    const poll =
-      stopWhen &&
-      setInterval(async () => {
-        if (asking || stopped) return;
-        asking = true;
-        stopped = await stopWhen().catch(() => false);
-        asking = false;
-        if (!stopped) return;
-        output += "\n[stopped]";
-        end("SIGTERM");
-        setTimeout(() => end("SIGKILL"), POLL_MS).unref();
-      }, POLL_MS);
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      clearInterval(poll);
-      resolve({ code, output, stopped });
-    });
-  });
+    const notes = [ended.timedOut ? "[timed out]" : "", ended.stopped ? "[stopped]" : "", ended.unstarted ?? ""];
+    const output = [ended.stdout, ended.stderr, ...notes].filter((part) => part !== "").join("\n");
+    return { code: ended.code, output, stopped: ended.stopped };
+  } finally {
+    clearInterval(poll);
+  }
 }
 
 /** Codex CLI's temporary home, with this working copy installed from a local marketplace. Set up once. */
@@ -336,7 +326,6 @@ function report(ok, name, what, detail, output) {
 const models = readModels(root);
 // The cheapest model that will do: these runs show how a tool is started, not what a model can do.
 const launchModels = { ...models, claude: "haiku" };
-const launcher = trialOnly || planningOnly ? undefined : await loadLauncher(root, temp("launcher"));
 
 /** Has a tool write a spec from an idea and a plan from a spec, each in a checkout of its own, at the same time. */
 async function planByHand(name, tool) {
