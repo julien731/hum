@@ -41,8 +41,9 @@ const PLANNING_TIMEOUT_MS = 10 * 60 * 1000;
 // A build goes on through its review and its QA pass, each a run of its own.
 const BUILD_TIMEOUT_MS = 50 * 60 * 1000;
 const POLL_MS = 5000;
-/** How long a session that was told to stop may take before it is killed. */
-const GRACE_MS = 5000;
+// How long a session that was told to stop, and what it started, may take before they are killed. A
+// `hum` the session was running gives the tool it started five seconds, and has to outlive it.
+const GRACE_MS = 15_000;
 // Only the CLI prints a skill's marker; finding it in a tool's output proves the skill ran the
 // bundled CLI. Each skill runs in an empty folder, where Hum has no project to open.
 const SKILLS = [

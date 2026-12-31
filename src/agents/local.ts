@@ -26,6 +26,9 @@ export interface LocalLauncherOptions {
 
 const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
+/** How often what a stopped tool left running is looked at. */
+const LEFT_POLL_MS = 50;
+
 /** A timer set for longer fires at once. */
 const LONGEST_TIMER_MS = 2_147_483_647;
 
@@ -40,6 +43,17 @@ function signalTree(child: ChildProcess | undefined, signal: "SIGTERM" | "SIGKIL
     }
   } catch {
     // It has ended by itself.
+  }
+}
+
+/** Whether anything of the tool's group still runs. Windows has no group to ask. */
+function treeRuns(child: ChildProcess | undefined): boolean {
+  if (child?.pid === undefined || process.platform === "win32") return false;
+  try {
+    process.kill(-child.pid, 0);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -59,7 +73,7 @@ export interface ToolProcess {
   cwd: string;
   /** Past this the command is stopped, with everything it started. */
   timeoutMs: number;
-  /** How long a command that was told to stop may take before it is killed. */
+  /** How long a command that was told to stop, and what it started, may take before they are killed. */
   graceMs: number;
   /** Aborting it stops the command as the time limit does. */
   stop?: AbortSignal;
@@ -91,8 +105,12 @@ export function runToEnd(started: ToolProcess): Promise<Ended> {
     let timedOut = false;
     let stopped = false;
     let settled = false;
+    let told = false;
+    let over = false;
+    let ended: { code: number | null } | undefined;
     let limit: NodeJS.Timeout | undefined;
     let kill: NodeJS.Timeout | undefined;
+    let left: NodeJS.Timeout | undefined;
     let interrupt: NodeJS.Signals | undefined;
     let passedOn = false;
     /** Once the tool is gone, the interrupt reaches Hum itself. */
@@ -104,18 +122,32 @@ export function runToEnd(started: ToolProcess): Promise<Ended> {
       release();
       process.kill(process.pid, interrupt);
     };
-    // A group of its own no longer hears the terminal's Ctrl-C, so Hum passes it on. The tool is told
-    // to stop before it is killed: a `hum` it is running has a tool of its own to stop, in a further group.
+    // The tool is told to stop before it is killed, and what it started gets the same grace after the
+    // tool has ended: a `hum` it was running has a tool of its own to stop, in a further group.
+    const tell = () => {
+      told = true;
+      clearTimeout(limit);
+      signalTree(child, "SIGTERM");
+      kill = setTimeout(() => {
+        over = true;
+        signalTree(child, "SIGKILL");
+        if (ended !== undefined) finish(ended.code);
+        passOn();
+      }, graceMs);
+    };
+    // A group of its own no longer hears the terminal's Ctrl-C, so Hum passes it on.
     const interrupted = (signal: NodeJS.Signals) => {
       if (interrupt !== undefined) return;
       interrupt = signal;
-      clearTimeout(limit);
-      clearTimeout(kill);
-      signalTree(child, "SIGTERM");
-      kill = setTimeout(passOn, graceMs);
+      if (!told) tell();
     };
     const release = () => {
       for (const signal of INTERRUPTS) process.off(signal, interrupted);
+    };
+    const asked = () => {
+      if (told) return;
+      stopped = true;
+      tell();
     };
     const answer = (code: number | null, unstarted: string | undefined): Ended => ({
       code,
@@ -126,24 +158,16 @@ export function runToEnd(started: ToolProcess): Promise<Ended> {
       ...(unstarted === undefined ? {} : { unstarted }),
       durationMs: Date.now() - since,
     });
-    const stop = () => {
-      clearTimeout(limit);
-      signalTree(child, "SIGTERM");
-      kill = setTimeout(() => signalTree(child, "SIGKILL"), graceMs);
-    };
-    const asked = () => {
-      stopped = true;
-      stop();
-    };
     const finish = (code: number | null, unstarted?: string) => {
       if (settled) return;
       settled = true;
       clearTimeout(limit);
       clearTimeout(kill);
+      clearInterval(left);
       release();
       started.stop?.removeEventListener("abort", asked);
-      // What the tool started and left behind when it was stopped goes with it.
-      if (timedOut || stopped) signalTree(child, "SIGKILL");
+      // Where nothing says what a stopped tool left running, it is killed without being asked.
+      if (told) signalTree(child, "SIGKILL");
       try {
         resolve(answer(code, unstarted));
       } finally {
@@ -151,6 +175,16 @@ export function runToEnd(started: ToolProcess): Promise<Ended> {
         rmSync(folder, { recursive: true, force: true });
       }
       passOn();
+    };
+    const closed = (code: number | null) => {
+      if (!told || over || !treeRuns(child)) {
+        finish(code);
+        return;
+      }
+      ended = { code };
+      left = setInterval(() => {
+        if (!treeRuns(child)) finish(code);
+      }, LEFT_POLL_MS);
     };
     const cantStart = (error: unknown) => `\`${command}\` couldn't be started: ${(error as Error).message}`;
     try {
@@ -170,14 +204,14 @@ export function runToEnd(started: ToolProcess): Promise<Ended> {
     limit = setTimeout(
       () => {
         timedOut = true;
-        stop();
+        tell();
       },
       Math.min(LONGEST_TIMER_MS, Math.max(1, Math.floor(started.timeoutMs))),
     );
     if (started.stop?.aborted) asked();
     else started.stop?.addEventListener("abort", asked, { once: true });
     child.on("error", (error) => finish(null, cantStart(error)));
-    child.on("close", (code) => finish(code));
+    child.on("close", closed);
   });
 }
 

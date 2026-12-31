@@ -14,8 +14,9 @@ import { join } from "node:path";
 // would take the session for the outer tool's. So each tool starts without any of them.
 const SESSION_VARIABLES = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"];
 
-/** How long a session that was told to stop may take before it is killed. */
-const GRACE_MS = 5000;
+// How long a session that was told to stop, and what it started, may take before they are killed. A
+// `hum` the session was running gives the tool it started five seconds, and has to outlive it.
+const GRACE_MS = 15_000;
 
 /** How each tool is asked for the build skill. */
 const SKILL = {

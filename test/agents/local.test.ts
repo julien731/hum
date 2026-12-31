@@ -30,8 +30,10 @@ interface Play {
   /** Never ends by itself. */
   hang?: boolean;
   ignoreTerm?: boolean;
-  /** Starts a command of its own, which never ends by itself either. */
-  child?: boolean;
+  /** Starts a command of its own, which never ends by itself either. A stubborn one doesn't stop when told to. */
+  child?: boolean | "stubborn";
+  /** Runs a `hum` that has a tool in a group of its own, and gives that tool this long to stop before it kills it. */
+  hum?: { graceMs: number };
   /** Starts a command in a group of its own, and stops it when told to stop, as a `hum` that runs a tool does. */
   apart?: boolean;
   versionCode?: number;
@@ -85,9 +87,17 @@ function stage(play: Play = {}, options: LocalLauncherOptions = {}) {
     cwd,
     launcher,
     request,
+    record,
     recorded: () => JSON.parse(readFileSync(record, "utf8")) as Recorded,
     started: () => existsSync(record),
   };
+}
+
+/** What a file holds, once something has written it. */
+async function written(file: string): Promise<string> {
+  for (let tries = 0; tries < 500 && !existsSync(file); tries++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  return readFileSync(file, "utf8");
 }
 
 function alive(pid: number): boolean {
@@ -372,7 +382,7 @@ describe("a run stopped at the time limit", () => {
 
 describe("a command stopped by the one that started it", () => {
   /** The fake run by itself, as a trial runs a session with a command line of its own. */
-  function started(play: Play, stop: AbortSignal) {
+  function started(play: Play, stop: AbortSignal, graceMs = 200) {
     const dir = folder("stage");
     const record = join(dir, "record.json");
     writeFileSync(join(dir, "play.json"), JSON.stringify(play));
@@ -382,16 +392,10 @@ describe("a command stopped by the one that started it", () => {
       env: { ...process.env, FAKE_RECORD: record, FAKE_PLAY: join(dir, "play.json") },
       cwd: dir,
       timeoutMs: 20_000,
-      graceMs: 200,
+      graceMs,
       stop,
     });
-    const recorded = async () => {
-      for (let tries = 0; tries < 500 && !existsSync(record); tries++) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      return JSON.parse(readFileSync(record, "utf8")) as Recorded;
-    };
-    return { running, recorded };
+    return { running, record, recorded: async () => JSON.parse(await written(record)) as Recorded };
   }
 
   it("ends with what it had printed and the command it had started, well before its time limit", async () => {
@@ -417,6 +421,33 @@ describe("a command stopped by the one that started it", () => {
     expect(await running).toMatchObject({ code: null, stopped: true });
   });
 
+  it("leaves a `hum` the command was running the time to stop the tool it had started in a further group", async () => {
+    const stop = new AbortController();
+    const { running, record } = started({ hang: true, hum: { graceMs: 200 } }, stop.signal, 8000);
+    const tool = Number(await written(`${record}.tool`));
+
+    stop.abort();
+    const ended = await running;
+
+    expect(ended).toMatchObject({ stopped: true });
+    expect(ended.durationMs).toBeLessThan(6000);
+    expect(await gone(tool)).toBe(true);
+  });
+
+  it("kills what the command left running, once the grace is over", async () => {
+    const stop = new AbortController();
+    const { running, record, recorded } = started({ hang: true, child: "stubborn" }, stop.signal);
+    await written(`${record}.ready`);
+    const since = Date.now();
+
+    stop.abort();
+    const ended = await running;
+
+    expect(ended).toMatchObject({ code: null, stopped: true });
+    expect(Date.now() - since).toBeGreaterThanOrEqual(200);
+    expect(await gone((await recorded()).child ?? 0)).toBe(true);
+  });
+
   it("is stopped at once when it was to stop before it started", async () => {
     const { running } = started({ hang: true }, AbortSignal.abort());
 
@@ -440,8 +471,8 @@ describe("whether a tool is installed", () => {
 
 describe("an interrupt", () => {
   /** Interrupts a run of the fake once it has started, with the signal Hum sends itself written down, not sent. */
-  async function interrupt(play: Play) {
-    const { launcher, request, recorded, started } = stage(play);
+  async function interrupt(play: Play, { graceMs = 200, wait = "" } = {}) {
+    const { launcher, request, record, recorded, started } = stage(play, { graceMs });
     const before = process.listeners("SIGINT");
     const real = process.kill.bind(process);
     const signals: Array<string | number | undefined> = [];
@@ -453,10 +484,11 @@ describe("an interrupt", () => {
 
     const running = launcher.run(request("codex"));
     for (let tries = 0; tries < 500 && !started(); tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+    const waited = wait === "" ? "" : await written(`${record}${wait}`);
     const [passOn] = process.listeners("SIGINT").filter((listener) => !before.includes(listener));
     passOn?.("SIGINT");
 
-    return { result: await running, signals, recorded, before };
+    return { result: await running, signals, recorded, before, waited };
   }
 
   it("stops the tool and what it started, then reaches Hum itself", async () => {
@@ -473,6 +505,16 @@ describe("an interrupt", () => {
 
     expect(signals).toEqual(["SIGINT"]);
     expect(await gone(recorded().apart ?? 0)).toBe(true);
+  });
+
+  it("leaves a `hum` the tool was running the time to stop its own tool, after the tool itself has ended", async () => {
+    const { signals, waited } = await interrupt(
+      { hang: true, hum: { graceMs: 200 } },
+      { graceMs: 8000, wait: ".tool" },
+    );
+
+    expect(signals).toEqual(["SIGINT"]);
+    expect(await gone(Number(waited))).toBe(true);
   });
 
   it("kills a tool that doesn't stop when told to, then reaches Hum itself once", async () => {
