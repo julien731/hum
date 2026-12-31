@@ -24,6 +24,8 @@ The spec is `hum/specs/<feature>/spec.md`. The agent reads what your project alr
 
 **"I don't know" is a good answer.** It becomes an open question. A guess written as a rule would be built, reviewed and accepted as if you had decided it.
 
+The agent also looks up facts from outside that limit the feature, such as a regulation or what a service allows, and gives the source. What the feature should do stays yours to say.
+
 ### Changing a spec
 
 Ask the `spec` skill for the change, for example "record the answer to OQ-2: we don't convert units". An answered question stays in the spec with its answer after it, and the rules and criteria it changes are updated with it:
@@ -42,8 +44,11 @@ The plan is `plan.md`, next to the spec. It is the document to read most closely
 - **work items**, each with what it depends on and why, its footprint, its acceptance criteria and its tests;
 - **shared-file rules**, for the files several items change.
 
+Some decisions rest on something outside your project: a library, a service, a problem the project hasn't met before. The agent looks those up when a wrong choice would be costly to undo. It doesn't for a feature that needs nothing new, and what your project already does wins over a general best practice.
+
 What to look for when you read one:
 
+- **Decisions that say what they rest on.** One that comes from research gives its source and what was turned down. One marked as not verified couldn't be looked up, for example because the session had no web access: check it before you approve.
 - **Items sized by what you can verify.** One item is one capability a user would recognise, in one pull request. Each item costs you a whole review, so an item that is thin for no reason is a cost.
 - **Few steps in sequence.** Items that don't depend on each other can be built at the same time. A dependency that only exists because two items must agree on an interface can go: settle the interface in a technical decision.
 - **A spike for each question that blocks an item.** A spike is an item that answers an open question with a throwaway prototype. Its result is a finding, not code to merge.

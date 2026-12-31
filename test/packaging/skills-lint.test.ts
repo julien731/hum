@@ -367,6 +367,18 @@ describe("skills", () => {
       expect(read("plan/SKILL.md")).toMatch(/the plan can be drafted, but not approved yet/);
     });
 
+    it("the plan skill has research leave its source in the plan, and leaves how much and by whom open", () => {
+      const plan = read("plan/SKILL.md");
+      expect(plan).toMatch(/gives the source, with a link, and what was turned down/);
+      expect(plan).toMatch(/is marked as not verified/);
+      expect(plan).toMatch(/A plan with nothing new in it needs no research/);
+      expect(plan).toMatch(/you can hand it to another agent/);
+    });
+
+    it.each(["spec", "plan"])("the %s skill keeps what is private out of a search", (name) => {
+      expect(read(`${name}/SKILL.md`)).toMatch(/out of a search/);
+    });
+
     it("the plan skill turns a question that blocks an item into a spike, and offers what the history suggests", () => {
       const plan = read("plan/SKILL.md");
       expect(plan).toMatch(/When it blocks an item[^\n]*make it a \*\*spike\*\*/);
