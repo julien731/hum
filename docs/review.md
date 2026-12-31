@@ -240,6 +240,8 @@ Each review and each QA pass is a step in the [run record](formats.md#run-record
 - **Time.** A review gets `review.timeout_minutes`, 20 unless set, and a QA pass `qa.timeout_minutes`, 30 unless set. Neither gets more than the run time the item has left. No agent tool has a time limit of its own, so Hum keeps the time and stops the tool, with every process it started.
 - **Cost.** Hum never estimates one. A tool that reports its cost has it recorded and counted against [`limits.spend_usd`](formats.md#limits). Codex CLI reports tokens and no cost, so its runs show as not measured, which isn't zero.
 
+[`hum metrics`](measurements.md) adds these up for each item and for each pairing of tool and model.
+
 ## How the runs are started
 
 Hum starts the agent tool's own command, `claude`, `codex` or `opencode`, in the project's root, and passes the instructions as the prompt. The reviewing tool needs to be installed and logged in, and doesn't need Hum's plugin.

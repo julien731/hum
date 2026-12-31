@@ -22,12 +22,36 @@ export interface PullRequest {
   mergedAt?: string;
   /** Empty when the code host can't say. */
   mergedBy?: string;
+  /** The commit that brought it to the default branch, when the code host says. */
+  mergeCommit?: string;
 }
 
 export interface PullRequestComment {
   /** Who wrote it. Empty when the code host can't say. */
   author: string;
   body: string;
+}
+
+export interface PullRequestCommit {
+  commit: string;
+  /** When it was committed, which is as close as a code host gets to when it was pushed. */
+  at: string;
+}
+
+/** A review that asks for changes and that nobody withdrew. */
+export interface ChangeRequest {
+  /** Who asked. Empty when the code host can't say. */
+  author: string;
+  at: string;
+}
+
+/** A commit of the default branch that says it undoes earlier work. */
+export interface Revert {
+  at: string;
+  /** The commits it says it reverts. */
+  commits: string[];
+  /** The pull requests it says it reverts, by number. */
+  pullRequests: number[];
 }
 
 export const CI_STATES = ["passing", "failing", "running", "absent"] as const;
@@ -95,4 +119,16 @@ export interface CodeHost {
    * since a project's history can hold thousands of them.
    */
   changedFiles(number: number): Promise<string[]>;
+  /**
+   * The commits a pull request brings, oldest first. One that only merges another branch into the
+   * pull request's own is left out: it brings none of the pull request's work.
+   */
+  commits(number: number): Promise<PullRequestCommit[]>;
+  /**
+   * The times someone asked for changes on a pull request, oldest first, including by people who
+   * have no say in the project: see items.ts.
+   */
+  listChangeRequests(number: number): Promise<ChangeRequest[]>;
+  /** What the default branch reverted from a moment on, oldest first. */
+  reverts(since: string): Promise<Revert[]>;
 }

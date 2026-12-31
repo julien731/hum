@@ -38,6 +38,7 @@
           "depth": "full",
           "independent": true,
           "changedLines": 86,
+          "commentLines": 7,
           "verdicts": [{ "criterion": "AC-1", "verdict": "passes" }, { "criterion": "AC-2", "verdict": "fails" }],
           "findings": { "major": 2, "minor": 1, "fixed": 0 },
           "contested": [

@@ -6,7 +6,13 @@ export interface Trial {
   branch: string;
   otherFamily: boolean;
   independent: boolean;
+  /** More of hum/config.yaml, written after the roles. */
+  settings?: string;
 }
+
+export type Tool = "claude" | "codex" | "opencode";
+export const TOOL_IDS: Record<Tool, "claude-code" | "codex" | "opencode">;
+export const REVIEWERS: Record<Tool, Tool>;
 
 export type Models = Record<"claude" | "codex" | "opencode", string>;
 
@@ -42,7 +48,17 @@ export function openSandbox(options: {
   run: string;
   script: string;
   temp(name: string): string;
-}): { env: Record<string, string | undefined>; scrub(text: string): string };
+}): Sandbox;
+
+export interface Sandbox {
+  env: Record<string, string | undefined>;
+  scrub(text: string): string;
+  publish(trials: readonly Trial[]): Promise<void>;
+  checkout(trial: Trial, name: string): string;
+  pushed(trial: Trial): Promise<boolean>;
+  wrongWith(trial: Trial, builders: readonly string[]): Promise<string | undefined>;
+  cleanup(trials: readonly Trial[]): Promise<string[]>;
+}
 export function wrongInRuns(
   runs: readonly { name: string; status: string; conclusion: string | null }[],
 ): string | undefined;

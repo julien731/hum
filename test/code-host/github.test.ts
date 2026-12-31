@@ -12,7 +12,14 @@ codeHostContract("GitHub as the code host", () => {
     comment: (author, number, body) => github.as(author).createComment(number, body),
     merge: (number, by) => github.mergePullRequest(number, by),
     close: (number) => github.closePullRequest(number),
-    push: (branch, commit) => github.push(branch, commit),
+    push: (branch, commit, how) => github.push(branch, commit, how),
+    requestChanges: (author, number) => github.reviewPullRequest(author, number, "CHANGES_REQUESTED"),
+    revert: (number, naming) =>
+      github.commitToMain(
+        naming === "commit"
+          ? `Revert "A pull request"\n\nThis reverts commit ${github.pull(number).mergeCommit}.`
+          : `Revert "A pull request" (#99)\n\nReverts ${github.repository}#${number}`,
+      ),
     report: (commit, checks) =>
       github.report(
         commit,
@@ -88,6 +95,36 @@ describe("GitHub as the code host", () => {
     expect(github.pull(number)).toMatchObject({ draft: false, state: "open" });
   });
 
+  it("counts a review as asking for changes only while it does: not one that approves, comments, waits or was dismissed", async () => {
+    const github = new FakeGitHub({ people: { colin: "write" } });
+    const number = github.openPullRequest();
+    for (const state of ["APPROVED", "COMMENTED", "CHANGES_REQUESTED", "DISMISSED", "PENDING"]) {
+      github.reviewPullRequest("colin", number, state);
+    }
+
+    const requests = await new GitHubCodeHost(github.as("olive")).listChangeRequests(number);
+
+    expect(requests).toEqual([{ author: "colin", at: expect.stringMatching(/^2026-/) }]);
+  });
+
+  it("reads a revert from what git and GitHub write in a commit's message, and nothing from any other", async () => {
+    const github = new FakeGitHub();
+    const host = new GitHubCodeHost(github.as("olive"));
+    github.commitToMain("feat: reverts to the old list when the new one is empty (#31)");
+    github.commitToMain('Revert "feat: the list"\n\nThis reverts commit 3f2a1b9c4d.');
+    github.commitToMain("Revert two\n\nThis reverts commit 1111111.\nThis reverts commit 2222222.");
+    github.commitToMain("Revert the list (#40)\n\nReverts #12\nReverts Olive/Recipe-Box#14");
+    github.commitToMain("Take their fix back\n\nReverts someone-else/recipe-box#7");
+
+    const reverts = await host.reverts("2026-01-01T00:00:00Z");
+
+    expect(reverts.map(({ commits, pullRequests }) => ({ commits, pullRequests }))).toEqual([
+      { commits: ["3f2a1b9c4d"], pullRequests: [] },
+      { commits: ["1111111", "2222222"], pullRequests: [] },
+      { commits: [], pullRequests: [12, 14] },
+    ]);
+  });
+
   it("changes nothing when it reads", async () => {
     const github = new FakeGitHub();
     const number = github.openPullRequest({ files: ["README.md"] });
@@ -98,6 +135,9 @@ describe("GitHub as the code host", () => {
     await host.listPullRequestComments(number);
     await host.defaultBranch();
     await host.ci("3f2a1b9");
+    await host.commits(number);
+    await host.listChangeRequests(number);
+    await host.reverts("2026-01-01T00:00:00Z");
 
     expect(github.writes).toBe(0);
   });

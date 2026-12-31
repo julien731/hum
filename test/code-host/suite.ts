@@ -12,14 +12,19 @@ export interface CodeHostHarness {
   comment(author: string, number: number, body: string): void | Promise<void>;
   merge(number: number, by: string): void;
   close(number: number): void;
-  /** A branch someone pushed with git. */
-  push(branch: string, commit: string): void;
+  /** A branch someone pushed with git. With `merge`, the commit only brings another branch into it. */
+  push(branch: string, commit: string, how?: { merge: boolean }): void;
+  /** A review that asks for changes, as anyone can leave one. */
+  requestChanges(author: string, number: number): void;
+  /** The default branch undoing a merged pull request, in a commit that names its merge or its number. */
+  revert(number: number, naming: "commit" | "pull-request"): void;
   /** What CI says of a commit from now on. */
   report(commit: string, checks: CiCheck[]): void;
 }
 
 const COMMIT = "3f2a1b9c4d5e6f708192a3b4c5d6e7f8091a2b3c";
 const NEXT_COMMIT = "9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b";
+const MERGE_COMMIT = "5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9c8b7a6f";
 /** The account each harness's code host acts as. */
 const HUM = "olive";
 
@@ -118,6 +123,74 @@ export function codeHostContract(name: string, factory: () => CodeHostHarness): 
 
       expect(await host.changedFiles(number)).toEqual(["src/lists/list.ts", "db/migrations/004.sql"]);
       expect(await host.changedFiles(empty)).toEqual([]);
+    });
+
+    it("says which commit brought a merged pull request to the default branch", async () => {
+      const { host, open, merge } = factory();
+      const number = open({ author: "olive" });
+      const other = open({ author: "olive" });
+      expect((await host.listPullRequests())[0]?.mergeCommit).toBeUndefined();
+
+      merge(number, "colin");
+      merge(other, "colin");
+
+      const [first, second] = await host.listPullRequests();
+      expect(first?.mergeCommit).toMatch(/^[0-9a-f]{7,64}$/);
+      expect(second?.mergeCommit).not.toBe(first?.mergeCommit);
+    });
+
+    it("lists the commits a pull request brings, oldest first, without one that merges another branch in", async () => {
+      const { host, open, push } = factory();
+      push("hum/SL-1", COMMIT);
+      const number = open({ author: "olive", branch: "hum/SL-1", draft: true });
+      await host.markReady(number);
+      push("hum/SL-1", NEXT_COMMIT);
+      push("hum/SL-1", MERGE_COMMIT, { merge: true });
+
+      const commits = await host.commits(number);
+      const [pull] = await host.listPullRequests();
+
+      expect(commits.map(({ commit }) => commit)).toEqual([COMMIT, NEXT_COMMIT]);
+      expect(pull?.commit).toBe(MERGE_COMMIT);
+      const [before, after] = commits.map(({ at }) => Date.parse(at));
+      expect(before).toBeLessThan(Date.parse(pull?.readyAt ?? ""));
+      expect(after).toBeGreaterThan(Date.parse(pull?.readyAt ?? ""));
+    });
+
+    it("lists the times someone asked for changes on a pull request, oldest first, whoever asked", async () => {
+      const { host, open, requestChanges } = factory();
+      const number = open({ author: "olive" });
+      const quiet = open({ author: "olive" });
+
+      requestChanges("mallory", number);
+      requestChanges("colin", number);
+
+      const requests = await host.listChangeRequests(number);
+      expect(requests.map(({ author }) => author)).toEqual(["mallory", "colin"]);
+      expect(Date.parse(requests[1]?.at ?? "")).toBeGreaterThan(Date.parse(requests[0]?.at ?? ""));
+      expect(await host.listChangeRequests(quiet)).toEqual([]);
+    });
+
+    it("says what the default branch reverted from a moment on, by commit or by pull request", async () => {
+      const { host, open, merge, revert } = factory();
+      const first = open({ author: "olive" });
+      const second = open({ author: "olive" });
+      merge(first, "colin");
+      merge(second, "colin");
+      const [merged, kept] = await host.listPullRequests();
+      expect(await host.reverts(merged?.mergedAt ?? "")).toEqual([]);
+
+      revert(first, "commit");
+      revert(second, "pull-request");
+
+      const reverts = await host.reverts(merged?.mergedAt ?? "");
+      expect(reverts).toMatchObject([
+        { commits: [merged?.mergeCommit], pullRequests: [] },
+        { commits: [], pullRequests: [second] },
+      ]);
+      expect(Date.parse(reverts[0]?.at ?? "")).toBeGreaterThan(Date.parse(kept?.mergedAt ?? ""));
+      expect(await host.reverts(reverts[1]?.at ?? "")).toHaveLength(1);
+      expect(await host.reverts("2100-01-01T00:00:00Z")).toEqual([]);
     });
 
     it("opens a draft pull request from a pushed branch into the default branch", async () => {

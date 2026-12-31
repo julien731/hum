@@ -2,7 +2,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PullRequest } from "../../src/code-host/contract.js";
-import { currentPullRequest, readItemPullRequests, readTrustedComments } from "../../src/code-host/items.js";
+import {
+  currentPullRequest,
+  readItemPullRequests,
+  readTrustedChangeRequests,
+  readTrustedComments,
+} from "../../src/code-host/items.js";
 import { MemoryCodeHost } from "../../src/code-host/memory.js";
 import { MemoryRoom } from "../../src/control-room/memory/room.js";
 import { trustPolicy } from "../../src/trust/trust.js";
@@ -16,7 +21,8 @@ function setup() {
   const policy = () => trustPolicy(tracker.as("olive"), ["sam-cook"]);
   const read = () => readItemPullRequests(host, policy());
   const comments = (number: number) => readTrustedComments(host, policy(), number);
-  return { host, read, comments };
+  const changeRequests = (number: number) => readTrustedChangeRequests(host, policy(), number);
+  return { host, read, comments, changeRequests };
 }
 
 describe("an item's pull requests", () => {
@@ -80,6 +86,19 @@ describe("the comments on an item's pull request", () => {
   });
 });
 
+describe("the changes asked for on an item's pull request", () => {
+  it("are the ones trusted people asked for, oldest first", async () => {
+    const { host, changeRequests } = setup();
+    const number = host.open({ author: "olive", description: marker("SL-1") });
+    host.requestChanges("mallory", number);
+    host.requestChanges("Colin", number);
+    host.requestChanges("", number);
+    host.requestChanges("sam-cook", number);
+
+    expect((await changeRequests(number)).map(({ author }) => author)).toEqual(["Colin", "sam-cook"]);
+  });
+});
+
 describe("the pull request that says where an item stands", () => {
   const pull = (number: number, state: PullRequest["state"]): PullRequest => ({
     number,
@@ -105,8 +124,9 @@ describe("the pull request that says where an item stands", () => {
   });
 });
 
-// Listing pull requests anywhere else would let an outsider's pull request pass for an item's, and
-// listing their comments an outsider's comment pass for one of Hum's.
+// Listing pull requests anywhere else would let an outsider's pull request pass for an item's,
+// listing their comments an outsider's comment pass for one of Hum's, and listing the changes asked
+// for on one an outsider's review count as a person's.
 describe("the trust rules are the only reader of pull requests", () => {
   const source = (folder: string): string[] =>
     readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
@@ -118,6 +138,13 @@ describe("the trust rules are the only reader of pull requests", () => {
   it("nothing in src/ calls listPullRequests but src/code-host/items.ts", () => {
     const callers = source(join(repoRoot, "src"))
       .filter((path) => /\.listPullRequests\(/.test(readFileSync(path, "utf8")))
+      .map((path) => relative(repoRoot, path));
+    expect(callers).toEqual(["src/code-host/items.ts"]);
+  });
+
+  it("nothing in src/ calls listChangeRequests but src/code-host/items.ts", () => {
+    const callers = source(join(repoRoot, "src"))
+      .filter((path) => /\.listChangeRequests\(/.test(readFileSync(path, "utf8")))
       .map((path) => relative(repoRoot, path));
     expect(callers).toEqual(["src/code-host/items.ts"]);
   });

@@ -4,6 +4,7 @@
 import { Octokit } from "@octokit/rest";
 import { HUM_VERSION } from "../../version.js";
 import {
+  type Commit,
   type CommitCheck,
   type GitHubClient,
   GitHubError,
@@ -154,6 +155,7 @@ const LIST_PULLS = `query ($owner: String!, $name: String!, $after: String) {
         headRepositoryOwner { login }
         createdAt
         mergedAt
+        mergeCommit { oid }
         author { login }
         mergedBy { login }
         timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) {
@@ -180,6 +182,7 @@ interface ListedPull {
   /** Null when the account was deleted. */
   author: { login: string } | null;
   mergedBy: { login: string } | null;
+  mergeCommit: { oid: string } | null;
   timelineItems: { nodes: Array<{ createdAt?: string } | null> };
 }
 
@@ -204,6 +207,22 @@ function fromListedPull(raw: ListedPull): Pull {
     readyAt: raw.timelineItems.nodes[0]?.createdAt ?? null,
     mergedAt: raw.mergedAt,
     mergedBy: merged ? (raw.mergedBy?.login ?? "") : null,
+    mergeCommit: merged ? (raw.mergeCommit?.oid ?? null) : null,
+  };
+}
+
+interface RawCommit {
+  sha: string;
+  commit: { message: string; committer?: { date?: string } | null; author?: { date?: string } | null };
+  parents: unknown[];
+}
+
+function toCommit(raw: RawCommit): Commit {
+  return {
+    sha: raw.sha,
+    message: raw.commit.message,
+    committedAt: raw.commit.committer?.date ?? raw.commit.author?.date ?? "",
+    parents: raw.parents.length,
   };
 }
 
@@ -498,6 +517,39 @@ export function octokitClient(options: OctokitClientOptions): GitHubClient {
         );
       }),
 
+    listPullCommits: (number) =>
+      call(async () => {
+        const all = await octokit.paginate(octokit.rest.pulls.listCommits, {
+          owner,
+          repo,
+          pull_number: number,
+          per_page: 100,
+        });
+        return all.map(toCommit);
+      }),
+
+    listPullReviews: (number) =>
+      call(async () => {
+        const all = await octokit.paginate(octokit.rest.pulls.listReviews, {
+          owner,
+          repo,
+          pull_number: number,
+          per_page: 100,
+        });
+        return all.map((review) => ({
+          author: review.user?.login ?? "",
+          state: review.state,
+          submittedAt: review.submitted_at ?? null,
+        }));
+      }),
+
+    // Without a branch, GitHub lists the default one's commits, newest first.
+    listCommits: (since) =>
+      call(async () => {
+        const all = await octokit.paginate(octokit.rest.repos.listCommits, { owner, repo, since, per_page: 100 });
+        return all.map(toCommit).reverse();
+      }),
+
     createPull: ({ head, base, title, body, draft }) =>
       call(async () => {
         const { data } = await octokit.rest.pulls.create({ owner, repo, head, base, title, body, draft });
@@ -514,6 +566,7 @@ export function octokitClient(options: OctokitClientOptions): GitHubClient {
           readyAt: null,
           mergedAt: null,
           mergedBy: null,
+          mergeCommit: null,
         };
       }),
 

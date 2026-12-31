@@ -4,7 +4,7 @@
 
 import { evidenceItem } from "../formats/evidence.js";
 import type { TrustPolicy } from "../trust/trust.js";
-import type { CodeHost, PullRequest, PullRequestComment } from "./contract.js";
+import type { ChangeRequest, CodeHost, PullRequest, PullRequestComment } from "./contract.js";
 
 export interface ItemPullRequests {
   /** Each item's pull requests, oldest first: opened by a trusted person, with the item's evidence marker. */
@@ -40,6 +40,22 @@ export async function readTrustedComments(
   const trusted: PullRequestComment[] = [];
   for (const comment of await host.listPullRequestComments(number)) {
     if (await policy.isTrusted(comment.author)) trusted.push(comment);
+  }
+  return trusted;
+}
+
+/**
+ * The times a trusted person asked for changes on a pull request, oldest first. Anyone can review a
+ * pull request on a public repository, and ask for changes on it.
+ */
+export async function readTrustedChangeRequests(
+  host: CodeHost,
+  policy: TrustPolicy,
+  number: number,
+): Promise<ChangeRequest[]> {
+  const trusted: ChangeRequest[] = [];
+  for (const request of await host.listChangeRequests(number)) {
+    if (await policy.isTrusted(request.author)) trusted.push(request);
   }
   return trusted;
 }

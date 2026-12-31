@@ -9,7 +9,9 @@ codeHostContract("the in-memory code host", () => {
     comment: (author, number, body) => host.commentAs(author, number, body),
     merge: (number, by) => host.merge(number, by),
     close: (number) => host.close(number),
-    push: (branch, commit) => host.push(branch, commit),
+    push: (branch, commit, how) => host.push(branch, commit, how),
+    requestChanges: (author, number) => host.requestChanges(author, number),
+    revert: (number, naming) => host.revert(number, naming),
     report: (commit, checks) => host.report(commit, checks),
   };
 });

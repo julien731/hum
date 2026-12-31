@@ -81,6 +81,28 @@ export interface Pull {
   mergedAt: string | null;
   /** Null until it is merged. Empty when the account no longer exists. */
   mergedBy: string | null;
+  /** The commit the merge left on the base branch. Null until it is merged. */
+  mergeCommit: string | null;
+}
+
+/** A commit, of a pull request or of a branch. */
+export interface Commit {
+  sha: string;
+  message: string;
+  /** ISO 8601. */
+  committedAt: string;
+  /** How many parents it has: two or more for a merge. */
+  parents: number;
+}
+
+/** A review of a pull request, in GitHub's own words. */
+export interface PullReview {
+  /** Empty when the account no longer exists. */
+  author: string;
+  /** `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED` or `PENDING`. */
+  state: string;
+  /** Null for a review that isn't submitted yet. */
+  submittedAt: string | null;
 }
 
 /** A check run or a commit status on a commit, in GitHub's own words. */
@@ -134,6 +156,12 @@ export interface GitHubClient {
   listPulls(): Promise<Pull[]>;
   /** The paths a pull request changes, from the repository's root. A renamed file counts under both names. */
   listPullFiles(number: number): Promise<string[]>;
+  /** The commits a pull request holds, oldest first. GitHub lists 250 of them at most. */
+  listPullCommits(number: number): Promise<Commit[]>;
+  /** Every review of a pull request, oldest first, by anyone. */
+  listPullReviews(number: number): Promise<PullReview[]>;
+  /** The commits the default branch gained from a moment on, oldest first. */
+  listCommits(since: string): Promise<Commit[]>;
   createPull(pull: NewPull): Promise<Pull>;
   updatePull(number: number, changes: { body: string }): Promise<void>;
   /** Takes a pull request out of draft. Does nothing to one that isn't a draft. */

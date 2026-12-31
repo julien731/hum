@@ -6,6 +6,7 @@ import type { Comparison } from "../checks/comparison.js";
 import { describeFinding } from "../checks/findings.js";
 import { type OwnSettings, runOwnChecks } from "../checks/own.js";
 import { deviationsIn } from "../formats/evidence.js";
+import { commentLinesAdded } from "../metrics/comment-lines.js";
 import type { ReviewCycle, RunItem } from "../model/records.js";
 import type { Project } from "../project/project.js";
 import {
@@ -102,7 +103,7 @@ function shortfall(review: PostedReview): string {
   ].join(", ");
 }
 
-function cycleOf(review: PostedReview, reviewer: Reviewer, at: Date): ReviewCycle {
+function cycleOf(review: PostedReview, reviewer: Reviewer, commentLines: number, at: Date): ReviewCycle {
   return {
     commit: review.commit,
     at: stamp(at),
@@ -113,6 +114,7 @@ function cycleOf(review: PostedReview, reviewer: Reviewer, at: Date): ReviewCycl
     depth: review.depth,
     independent: review.independent,
     changedLines: review.changedLines,
+    commentLines,
     verdicts: review.verdicts.map(({ criterion, verdict }) => ({ criterion, verdict })),
     findings: {
       major: review.findings.filter((finding) => finding.severity === "major").length,
@@ -241,7 +243,8 @@ export async function reviewItem(project: Project, env: RunEnv, id: string): Pro
     };
   }
   const posted = await latest(asked);
-  const counted = withReview(posted.item, cycleOf(review, reviewer, now));
+  const commentLines = commentLinesAdded(comparison, reviewed.kept);
+  const counted = withReview(posted.item, cycleOf(review, reviewer, commentLines, now));
   const out = report(review, reviewer, depth, `Posted on pull request #${pull.number}.`);
   if (review.result === "passes") {
     await save(posted.open, posted.run, counted);

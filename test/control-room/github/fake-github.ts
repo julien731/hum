@@ -14,6 +14,7 @@
 // - a pull request's conversation is the comments of the issue with its number, so anyone can add to it.
 
 import {
+  type Commit,
   type CommitCheck,
   type GitHubClient,
   GitHubError,
@@ -25,6 +26,7 @@ import {
   type LabelEvent,
   type PublishedDocument,
   type Pull,
+  type PullReview,
 } from "../../../src/control-room/github/client.js";
 
 /** GitHub's repository roles, weakest first. `none` is everyone else on a public repository. */
@@ -50,6 +52,8 @@ interface StoredIssue extends Issue {
 
 interface StoredPull extends Pull {
   files: string[];
+  commits: Commit[];
+  reviews: PullReview[];
 }
 
 export interface OpenedPull {
@@ -94,6 +98,8 @@ export class FakeGitHub {
   private readonly pulls: StoredPull[] = [];
   private readonly branches = new Map<string, string>();
   private readonly checks = new Map<string, CommitCheck[]>();
+  /** The commits of `main`, oldest first. */
+  private readonly history: Commit[] = [];
   private minutes = 0;
   private commentIds = 9000;
 
@@ -128,6 +134,9 @@ export class FakeGitHub {
     const { author = "olive", body = "", draft = false, files = [], base = "main" } = opened;
     const { number } = this.add(author, "A pull request", body, true);
     const head = opened.head ?? `patch-${number}`;
+    // A branch nobody pushed here, such as a fork's, still has a commit of its own.
+    const headCommit = this.branches.get(head) ?? String(number).padStart(40, "0");
+    const createdAt = this.tick();
     this.pulls.push({
       number,
       body,
@@ -136,13 +145,15 @@ export class FakeGitHub {
       draft,
       base,
       head,
-      // A branch nobody pushed here, such as a fork's, still has a commit of its own.
-      headCommit: this.branches.get(head) ?? String(number).padStart(40, "0"),
-      createdAt: this.tick(),
+      headCommit,
+      createdAt,
       readyAt: null,
       mergedAt: null,
       mergedBy: null,
+      mergeCommit: null,
       files: [...files],
+      commits: [{ sha: headCommit, message: "Work", committedAt: createdAt, parents: 1 }],
+      reviews: [],
     });
     return number;
   }
@@ -165,17 +176,39 @@ export class FakeGitHub {
     pull.state = "merged";
     pull.mergedAt = this.tick();
     pull.mergedBy = by;
+    pull.mergeCommit = String(number).padEnd(40, "e");
+    if (pull.base === "main") {
+      const message = `Merge pull request #${number}`;
+      this.history.push({ sha: pull.mergeCommit, message, committedAt: pull.mergedAt, parents: 2 });
+    }
+  }
+
+  /** A review someone submits, in GitHub's own words: `CHANGES_REQUESTED`, `APPROVED`, `COMMENTED`… */
+  reviewPullRequest(login: string, number: number, state: string): void {
+    this.pull(number).reviews.push({ author: login, state, submittedAt: state === "PENDING" ? null : this.tick() });
+  }
+
+  /** A commit that reaches `main`, however it got there. Answers its ID. */
+  commitToMain(message: string): string {
+    const sha = String(this.history.length + 1).padStart(40, "c");
+    this.history.push({ sha, message, committedAt: this.tick(), parents: 1 });
+    return sha;
   }
 
   closePullRequest(number: number): void {
     this.pull(number).state = "closed";
   }
 
-  /** A branch as git pushed it, which is no request to the API. */
-  push(branch: string, commit: string): void {
+  /**
+   * A branch as git pushed it, which is no request to the API. With `merge`, the commit is one that
+   * brings another branch into this one.
+   */
+  push(branch: string, commit: string, how: { merge?: boolean } = {}): void {
     this.branches.set(branch, commit);
     for (const pull of this.pulls) {
-      if (pull.state === "open" && pull.head === branch) pull.headCommit = commit;
+      if (pull.state !== "open" || pull.head !== branch || pull.headCommit === commit) continue;
+      pull.headCommit = commit;
+      pull.commits.push({ sha: commit, message: "Work", committedAt: this.tick(), parents: how.merge ? 2 : 1 });
     }
   }
 
@@ -194,6 +227,11 @@ export class FakeGitHub {
         return { name: check.name, completed, conclusion, url: check.url ?? null, summary: check.summary ?? null };
       }),
     );
+  }
+
+  /** A pull request as the API lists it. */
+  private listed({ files: _, commits: __, reviews: ___, ...pull }: StoredPull): Pull {
+    return { ...pull };
   }
 
   /** Each thing that happens to a pull request happens a minute after the one before. */
@@ -300,8 +338,15 @@ export class FakeGitHub {
       }),
 
       defaultBranch: read("defaultBranch", () => "main"),
-      listPulls: read("listPulls", () => this.pulls.map(({ files: _, ...pull }) => ({ ...pull }))),
+      listPulls: read("listPulls", () => this.pulls.map((pull) => this.listed(pull))),
       listPullFiles: read("listPullFiles", (number) => [...this.pull(number).files]),
+      listPullCommits: read("listPullCommits", (number) => this.pull(number).commits.map((commit) => ({ ...commit }))),
+      listPullReviews: read("listPullReviews", (number) => this.pull(number).reviews.map((review) => ({ ...review }))),
+      listCommits: read("listCommits", (since) =>
+        this.history
+          .filter((commit) => Date.parse(commit.committedAt) >= Date.parse(since))
+          .map((commit) => ({ ...commit })),
+      ),
 
       createPull: write("createPull", ({ head, base, body, draft }) => {
         if (!this.branches.has(head)) {
@@ -311,8 +356,7 @@ export class FakeGitHub {
           throw new GitHubError(422, `GitHub answered 422: A pull request already exists for ${head}.`);
         }
         const number = this.openPullRequest({ author: login, body, draft, base, head });
-        const { files: _, ...pull } = this.pull(number);
-        return { ...pull };
+        return this.listed(this.pull(number));
       }),
 
       updatePull: write("updatePull", (number, changes) => {
