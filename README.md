@@ -23,6 +23,10 @@ Hum changes how work is planned and sized, not just how it is carried out:
 
 See [PRINCIPLES.md](PRINCIPLES.md) for the rules behind the design.
 
+## The workflow
+
+[From an idea to an accepted item](docs/workflow.md) goes through Hum once: setting a project up, writing a spec and a plan, syncing them to the control room, asking what comes next, building an item and accepting it.
+
 ## Supported agent tools
 
 Hum is not tied to one model or one agent tool. The first release targets:
