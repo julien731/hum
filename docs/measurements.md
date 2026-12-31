@@ -182,7 +182,31 @@ A published result holds the date, the versions of Hum and of each tool, the tab
 
 #### 31 December 2026: Claude in Claude Code, GLM in OpenCode
 
-One run of each of the two default pairings, on Hum 0.0.0-dev at `9a5bd4a`, with Claude Code 2.1.358, Codex CLI 0.180.0 and OpenCode 2.5.1. The review and the QA pass of the GLM builds ran on `openrouter/deepseek/deepseek-v4.1-flash`, set with `HUM_TEST_OPENCODE_MODEL`: an earlier run of that pairing measured nothing, because OpenCode's free model had reached its usage limit and no review could start.
+Three runs of each of the two default pairings, on Hum 0.0.0-dev at `9a5bd4a`, with Claude Code 2.1.358, Codex CLI 0.180.0 and OpenCode 2.5.1.
+
+Codex CLI reviewed the Claude builds on `gpt-6-luna`, and their QA pass ran in Claude Code on `sonnet`. OpenCode reviewed the GLM builds and ran their QA pass on `openrouter/deepseek/deepseek-v4.1-flash`, set with `HUM_TEST_OPENCODE_MODEL`. An earlier run of the GLM pairing measured nothing and isn't counted: OpenCode's free model had reached its usage limit, so no review could start.
+
+The twelve builds, put together from the runs' output, with one value for each run:
+
+| Built by | Extra structure | Handed over | Building | Review cycles | Findings | Build session cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| claude-code (opus) | without | 3 of 3 | 13m, 8m, 16m | 2, 1, 2 | none | $0.79, $0.74, $1.05 |
+| claude-code (opus) | with | 3 of 3 | 6m, 18m, 16m | 1, 2, 2 | none | $0.75, $0.86, $0.90 |
+| opencode (openrouter/z-ai/glm-5.3-flash) | without | 3 of 3 | 8m, 9m, 7m | 1, 1, 1 | none | $0.01, $0.01, $0.01 |
+| opencode (openrouter/z-ai/glm-5.3-flash) | with | 3 of 3 | 8m, 9m, 10m | 1, 1, 1 | none | $0.04, $0.02, $0.01 |
+
+What it shows:
+
+- **Neither pairing needed the extra structure on this item.** Every build reached a pull request a person can review, with a review that passed, no finding and no fix round, with it and without it. These runs give no `structure` entry to set for either pairing.
+- **The extra structure changed nothing that was measured.** Claude's builds took 6 to 18 minutes and one or two review cycles either way, and GLM's 7 to 10 minutes and one cycle either way.
+- **The item is too small to tell the pairings apart.** A build changed 21 to 49 lines. A pairing that needs the extra structure would show it on work with more to plan.
+- **The second review cycles came from the QA pass, not from the review.** In four of the six Claude builds, the QA pass showed that the project's own `toGrams` answers `NaN` for a unit named like a property every object has, such as `toString`, where the item's third criterion wants an error. The build fixed it, and the fix was reviewed again. No review found it, Codex CLI's or OpenCode's. The other two Claude builds and the six GLM builds were handed over with it.
+- **So the rows differ by who checked, as much as by who built.** The trial gives each tool its own model for the review and the QA pass. The Claude builds and the GLM builds were checked by different models, and it is the QA pass on `sonnet` that made four Claude builds longer, and right where the others are wrong. Comparing builders takes the same reviewer and the same QA pass for both.
+- **One difference showed where nothing was measured.** In the run whose review couldn't start, the GLM build with the extra structure tried again once, reported the problem and blocked the item, as the build skill says. The one without it scheduled a retry of its own in OpenCode instead of blocking. That is one build each.
+
+What each run printed, up to the figures for each 1,000 lines. Left out: the tables after the hand-over, where nothing is measured, and the tables for each pairing.
+
+Run 1, Claude in Claude Code:
 
 ```text
 | Item | Built by | Extra structure | Outcome | Strict review results | Build session cost |
@@ -204,11 +228,9 @@ Findings and comments, per 1,000 changed lines
   Item        Changed lines  Major findings  Minor findings  Comment lines
   P3F3AAA0-1  40             0.0             0.0             25.0
   P3F3AAA1-1  29             0.0             0.0             34.5
-
-Who built and reviewed
-  P3F3AAA0-1  built by claude-code (claude-opus-5-6), reviewed by codex (gpt-6-luna): passes, passes
-  P3F3AAA1-1  built by claude-code (claude-opus-5-6), reviewed by codex (gpt-6-luna): passes
 ```
+
+Run 1, GLM in OpenCode:
 
 ```text
 | Item | Built by | Extra structure | Outcome | Strict review results | Build session cost |
@@ -230,18 +252,68 @@ Findings and comments, per 1,000 changed lines
   Item        Changed lines  Major findings  Minor findings  Comment lines
   PD1A8610-1  30             0.0             0.0             33.3
   PD1A8611-1  27             0.0             0.0             37.0
-
-Who built and reviewed
-  PD1A8610-1  built by opencode (openrouter/z-ai/glm-5.3-flash), reviewed by opencode (openrouter/deepseek/deepseek-v4.1-flash): passes
-  PD1A8611-1  built by opencode (openrouter/z-ai/glm-5.3-flash), reviewed by opencode (openrouter/deepseek/deepseek-v4.1-flash): passes
 ```
 
-The tables for each pairing are left out: each holds the means of its pairing's two rows.
+Run 2:
 
-What it shows:
+```text
+| Item | Built by | Extra structure | Outcome | Strict review results | Build session cost |
+| --- | --- | --- | --- | --- | --- |
+| PB94AB50-1 | claude-code (opus) | without | handed over | passes | $0.74 |
+| PB94AB51-1 | claude-code (opus) | with | handed over | passes, passes | $0.86 |
+| PB94AB52-1 | opencode (openrouter/z-ai/glm-5.3-flash) | without | handed over | passes | $0.01 |
+| PB94AB53-1 | opencode (openrouter/z-ai/glm-5.3-flash) | with | handed over | passes | $0.02 |
 
-- **Both pairings built the item both ways.** All four builds reached a pull request a person can review, with a review that passed, no finding and no fix round. Nothing here says either pairing needs the extra structure, so this run gives no `structure` entry to set.
-- **The item may be too small to tell.** A build changed 27 to 40 lines. A pairing that needs the extra structure would show it on work with more to plan.
-- **The reviews aren't the same reviewer.** Codex CLI reviewed the Claude builds, and OpenCode on another model reviewed the GLM ones, so "passes" doesn't weigh the same in the two tables.
-- **The builds of one pairing differ, and one run can't say why.** Claude's build without the extra structure took 13 minutes and two review cycles, which both passed, and the one with it 6 minutes and one cycle. Two builds of the same item by the same model differ by as much.
-- **One difference showed where nothing was measured.** In the run whose review couldn't start, the GLM build with the extra structure tried again once, reported the problem and blocked the item, as the build skill says. The one without it scheduled a retry of its own in OpenCode instead of blocking. That is one build each.
+Time and cost
+  Item        Building  Machine review  Person's review  Blocked  Cost
+  PB94AB50-1  8m        25s             not merged yet   0s       $0.0672 for 1 of 3 steps
+  PB94AB51-1  18m       51s             not merged yet   0s       $0.12 for 2 of 5 steps
+  PB94AB52-1  9m        23s             not merged yet   0s       $0.0047 for 2 of 3 steps
+  PB94AB53-1  9m        27s             not merged yet   0s       $0.0053 for 2 of 3 steps
+
+Fix rounds and review cycles
+  Item        Local fix rounds  CI fix rounds  Review cycles
+  PB94AB50-1  0                 0              1
+  PB94AB51-1  0                 0              2
+  PB94AB52-1  0                 0              1
+  PB94AB53-1  0                 0              1
+
+Findings and comments, per 1,000 changed lines
+  Item        Changed lines  Major findings  Minor findings  Comment lines
+  PB94AB50-1  29             0.0             0.0             34.5
+  PB94AB51-1  42             0.0             0.0             23.8
+  PB94AB52-1  21             0.0             0.0             47.6
+  PB94AB53-1  21             0.0             0.0             47.6
+```
+
+Run 3:
+
+```text
+| Item | Built by | Extra structure | Outcome | Strict review results | Build session cost |
+| --- | --- | --- | --- | --- | --- |
+| P59F6040-1 | claude-code (opus) | without | handed over | passes, passes | $1.05 |
+| P59F6041-1 | claude-code (opus) | with | handed over | passes, passes | $0.90 |
+| P59F6042-1 | opencode (openrouter/z-ai/glm-5.3-flash) | without | handed over | passes | $0.01 |
+| P59F6043-1 | opencode (openrouter/z-ai/glm-5.3-flash) | with | handed over | passes | $0.01 |
+
+Time and cost
+  Item        Building  Machine review  Person's review  Blocked  Cost
+  P59F6040-1  16m       50s             not merged yet   0s       $0.12 for 2 of 5 steps
+  P59F6041-1  16m       47s             not merged yet   0s       $0.12 for 2 of 5 steps
+  P59F6042-1  7m        22s             not merged yet   0s       $0.0044 for 2 of 3 steps
+  P59F6043-1  10m       27s             not merged yet   0s       $0.0053 for 2 of 3 steps
+
+Fix rounds and review cycles
+  Item        Local fix rounds  CI fix rounds  Review cycles
+  P59F6040-1  0                 0              2
+  P59F6041-1  0                 0              2
+  P59F6042-1  0                 0              1
+  P59F6043-1  0                 0              1
+
+Findings and comments, per 1,000 changed lines
+  Item        Changed lines  Major findings  Minor findings  Comment lines
+  P59F6040-1  41             0.0             0.0             24.4
+  P59F6041-1  49             0.0             0.0             20.4
+  P59F6042-1  23             0.0             0.0             43.5
+  P59F6043-1  21             0.0             0.0             47.6
+```
