@@ -88,11 +88,26 @@ export function runToEnd(started: ToolProcess): Promise<Ended> {
     let settled = false;
     let limit: NodeJS.Timeout | undefined;
     let kill: NodeJS.Timeout | undefined;
-    // A group of its own no longer hears the terminal's Ctrl-C, so Hum passes it on.
-    const interrupted = (signal: NodeJS.Signals) => {
+    let interrupt: NodeJS.Signals | undefined;
+    let passedOn = false;
+    /** Once the tool is gone, the interrupt reaches Hum itself. */
+    const passOn = () => {
+      if (interrupt === undefined || passedOn) return;
+      passedOn = true;
+      clearTimeout(kill);
       signalTree(child, "SIGKILL");
       release();
-      process.kill(process.pid, signal);
+      process.kill(process.pid, interrupt);
+    };
+    // A group of its own no longer hears the terminal's Ctrl-C, so Hum passes it on. The tool is told
+    // to stop before it is killed: a `hum` it is running has a tool of its own to stop, in a further group.
+    const interrupted = (signal: NodeJS.Signals) => {
+      if (interrupt !== undefined) return;
+      interrupt = signal;
+      clearTimeout(limit);
+      clearTimeout(kill);
+      signalTree(child, "SIGTERM");
+      kill = setTimeout(passOn, graceMs);
     };
     const release = () => {
       for (const signal of INTERRUPTS) process.off(signal, interrupted);
@@ -119,6 +134,7 @@ export function runToEnd(started: ToolProcess): Promise<Ended> {
         for (const fd of fds) closeSync(fd);
         rmSync(folder, { recursive: true, force: true });
       }
+      passOn();
     };
     const cantStart = (error: unknown) => `\`${command}\` couldn't be started: ${(error as Error).message}`;
     try {

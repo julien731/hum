@@ -32,6 +32,8 @@ interface Play {
   ignoreTerm?: boolean;
   /** Starts a command of its own, which never ends by itself either. */
   child?: boolean;
+  /** Starts a command in a group of its own, and stops it when told to stop, as a `hum` that runs a tool does. */
+  apart?: boolean;
   versionCode?: number;
 }
 
@@ -41,6 +43,7 @@ interface Recorded {
   env: Record<string, string>;
   stdin: string;
   child?: number;
+  apart?: number;
 }
 
 const scratch: string[] = [];
@@ -376,8 +379,9 @@ describe("whether a tool is installed", () => {
 });
 
 describe("an interrupt", () => {
-  it("stops the tool and what it started, then reaches Hum itself", async () => {
-    const { launcher, request, recorded, started } = stage({ hang: true, child: true });
+  /** Interrupts a run of the fake once it has started, with the signal Hum sends itself written down, not sent. */
+  async function interrupt(play: Play) {
+    const { launcher, request, recorded, started } = stage(play);
     const before = process.listeners("SIGINT");
     const real = process.kill.bind(process);
     const signals: Array<string | number | undefined> = [];
@@ -392,9 +396,33 @@ describe("an interrupt", () => {
     const [passOn] = process.listeners("SIGINT").filter((listener) => !before.includes(listener));
     passOn?.("SIGINT");
 
-    expect(await running).toMatchObject({ outcome: "failed" });
+    return { result: await running, signals, recorded, before };
+  }
+
+  it("stops the tool and what it started, then reaches Hum itself", async () => {
+    const { result, signals, recorded, before } = await interrupt({ hang: true, child: true });
+
+    expect(result).toMatchObject({ outcome: "failed" });
     expect(signals).toEqual(["SIGINT"]);
     expect(await gone(recorded().child ?? 0)).toBe(true);
+    expect(process.listeners("SIGINT")).toEqual(before);
+  });
+
+  it("leaves the tool the time to stop what it started in a group of its own", async () => {
+    const { signals, recorded } = await interrupt({ hang: true, apart: true });
+
+    expect(signals).toEqual(["SIGINT"]);
+    expect(await gone(recorded().apart ?? 0)).toBe(true);
+  });
+
+  it("kills a tool that doesn't stop when told to, then reaches Hum itself once", async () => {
+    const since = Date.now();
+
+    const { result, signals, before } = await interrupt({ hang: true, ignoreTerm: true });
+
+    expect(result).toMatchObject({ outcome: "failed" });
+    expect(Date.now() - since).toBeGreaterThanOrEqual(200);
+    expect(signals).toEqual(["SIGINT"]);
     expect(process.listeners("SIGINT")).toEqual(before);
   });
 });
