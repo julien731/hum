@@ -61,11 +61,15 @@ const machine = {
       : undefined,
 };
 
-/** How Hum reads what a tool's session reported, bundled from this working copy. */
-async function loadParser() {
-  const outfile = join(temp("parser"), "parse.mjs");
+/** How Hum runs an agent tool and reads what its session reported, bundled from this working copy. */
+async function loadAgents() {
+  const outfile = join(temp("agents"), "agents.mjs");
   await bundle({
-    entryPoints: [join(root, "src/agents/parse.ts")],
+    stdin: {
+      contents: 'export { runToEnd } from "./local.js";\nexport { parseRun } from "./parse.js";\n',
+      resolveDir: join(root, "src/agents"),
+      loader: "ts",
+    },
     outfile,
     bundle: true,
     platform: "node",
@@ -73,12 +77,12 @@ async function loadParser() {
     target: "node22",
     logLevel: "warning",
   });
-  return (await import(pathToFileURL(outfile).href)).parseRun;
+  return import(pathToFileURL(outfile).href);
 }
 
 execFileSync("node", [join(root, "tools/build.mjs")], { stdio: "inherit" });
-const parseRun = await loadParser();
-const start = buildSessions({ plugin, temp });
+const { parseRun, runToEnd } = await loadAgents();
+const start = buildSessions({ plugin, temp, runToEnd });
 const sandbox = readSandbox(root);
 const pairings = readPairings(root);
 

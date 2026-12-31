@@ -51,18 +51,32 @@ function read(file: string): string {
   }
 }
 
-interface Started {
-  tool: AgentTool;
+/** A command run the way an agent tool is: in a process group of its own, stopped at a time limit. */
+export interface ToolProcess {
   command: string;
-  args: string[];
+  args: readonly string[];
   env: NodeJS.ProcessEnv;
   cwd: string;
+  /** Past this the command is stopped, with everything it started. */
   timeoutMs: number;
+  /** How long a command that was told to stop may take before it is killed. */
   graceMs: number;
 }
 
-function launch(started: Started): Promise<Launched> {
-  const { tool, command, args, env, cwd, graceMs } = started;
+export interface Ended {
+  /** Null for a command that was stopped, or that never started. */
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  /** Why the command couldn't be started. */
+  unstarted?: string;
+  durationMs: number;
+}
+
+/** Throws only when there is nowhere to keep the command's output. */
+export function runToEnd(started: ToolProcess): Promise<Ended> {
+  const { command, args, env, cwd, graceMs } = started;
   // Files, not pipes: a tool prints an event for everything it does, and a full pipe would stop it.
   const folder = mkdtempSync(join(tmpdir(), "hum-agent-"));
   const paths = { out: join(folder, "stdout"), err: join(folder, "stderr") };
@@ -83,13 +97,14 @@ function launch(started: Started): Promise<Launched> {
     const release = () => {
       for (const signal of INTERRUPTS) process.off(signal, interrupted);
     };
-    const answer = (code: number | null, unstarted: string | undefined): Launched => {
-      const durationMs = Date.now() - since;
-      const stdout = read(paths.out);
-      if (timedOut) return { outcome: "timed-out", durationMs, ...reportedSoFar(tool, stdout) };
-      if (unstarted !== undefined) return { outcome: "failed", error: unstarted, durationMs };
-      return { ...parseRun(tool, code, stdout, read(paths.err)), durationMs };
-    };
+    const answer = (code: number | null, unstarted: string | undefined): Ended => ({
+      code,
+      stdout: read(paths.out),
+      stderr: read(paths.err),
+      timedOut,
+      ...(unstarted === undefined ? {} : { unstarted }),
+      durationMs: Date.now() - since,
+    });
     const finish = (code: number | null, unstarted?: string) => {
       if (settled) return;
       settled = true;
@@ -107,7 +122,7 @@ function launch(started: Started): Promise<Launched> {
     };
     const cantStart = (error: unknown) => `\`${command}\` couldn't be started: ${(error as Error).message}`;
     try {
-      child = spawn(command, args, {
+      child = spawn(command, [...args], {
         cwd,
         env,
         stdio: ["ignore", fds[0], fds[1]],
@@ -131,6 +146,13 @@ function launch(started: Started): Promise<Launched> {
     child.on("error", (error) => finish(null, cantStart(error)));
     child.on("close", (code) => finish(code));
   });
+}
+
+async function launch(tool: AgentTool, started: ToolProcess): Promise<Launched> {
+  const { code, stdout, stderr, timedOut, unstarted, durationMs } = await runToEnd(started);
+  if (timedOut) return { outcome: "timed-out", durationMs, ...reportedSoFar(tool, stdout) };
+  if (unstarted !== undefined) return { outcome: "failed", error: unstarted, durationMs };
+  return { ...parseRun(tool, code, stdout, stderr), durationMs };
 }
 
 export function localLauncher(options: LocalLauncherOptions = {}): Launcher {
@@ -158,8 +180,7 @@ export function localLauncher(options: LocalLauncherOptions = {}): Launcher {
       const line = commandLine(request);
       const { command, first } = commandOf(request.tool);
       try {
-        return await launch({
-          tool: request.tool,
+        return await launch(request.tool, {
           command,
           args: [...first, ...line.args],
           env: { ...environment(), ...line.env },

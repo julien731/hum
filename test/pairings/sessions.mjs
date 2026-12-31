@@ -6,7 +6,6 @@
 //   - Codex CLI gets a temporary CODEX_HOME that links to your login and holds a local marketplace.
 //   - OpenCode gets an opencode.json in the project's folder that points at the plugin.
 
-import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -15,33 +14,8 @@ import { join } from "node:path";
 // would take the session for the outer tool's. So each tool starts without any of them.
 const SESSION_VARIABLES = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"];
 
-/** Runs a command to its end, or until `timeoutMs`. The two outputs are kept apart: only the standard one is JSON. */
-function run(command, args, { cwd, env, timeoutMs }) {
-  const clean = { ...env };
-  for (const name of SESSION_VARIABLES) delete clean[name];
-  return new Promise((resolve) => {
-    const child = spawn(command, args, { cwd, env: clean, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    const timer = setTimeout(() => {
-      stderr += "\n[timed out]";
-      child.kill("SIGTERM");
-    }, timeoutMs);
-    child.on("error", (error) => {
-      stderr += `\n${error.message}`;
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ code, stdout, stderr, output: `${stdout}\n${stderr}` });
-    });
-  });
-}
+/** How long a session that was told to stop may take before it is killed. */
+const GRACE_MS = 5000;
 
 /** How each tool is asked for the build skill. */
 const SKILL = {
@@ -54,12 +28,24 @@ const UNATTENDED =
   "Nobody is at the keyboard in this session: carry on without asking until `hum item ready` has handed the pull request to a person, or block the item.";
 
 /**
- * `plugin` is the folder that ships, and `temp(name)` makes a temporary folder. The answer starts a
- * build of `item` in `cwd` with `tool` on `model`, and resolves with the session's exit `code`, its
- * `stdout`, and `output`, which holds both outputs.
+ * `plugin` is the folder that ships, `temp(name)` makes a temporary folder, and `runToEnd` is the
+ * launcher's own way to run a command (src/agents/local.ts): a session stopped at its time limit goes
+ * with everything it started. The answer starts a build of `item` in `cwd` with `tool` on `model`, and
+ * resolves with the session's exit `code`, its `stdout`, and `output`, which holds both outputs.
  */
-export function buildSessions({ plugin, temp }) {
+export function buildSessions({ plugin, temp, runToEnd }) {
   let codexHome;
+
+  /** The two outputs are kept apart: only the standard one is JSON. */
+  async function run(command, args, { cwd = process.cwd(), env, timeoutMs }) {
+    const clean = { ...env };
+    for (const name of SESSION_VARIABLES) delete clean[name];
+    const ended = await runToEnd({ command, args, env: clean, cwd, timeoutMs, graceMs: GRACE_MS });
+    const stderr = [ended.stderr, ended.timedOut ? "[timed out]" : "", ended.unstarted ?? ""]
+      .filter((part) => part !== "")
+      .join("\n");
+    return { code: ended.code, stdout: ended.stdout, stderr, output: `${ended.stdout}\n${stderr}` };
+  }
 
   async function setUpCodex(env) {
     const sourceHome = env.CODEX_HOME ?? join(homedir(), ".codex");

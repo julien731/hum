@@ -174,7 +174,7 @@ The rows above are made up, to show the shape. "Outcome" is `handed over` when t
 
 Each row rests on one build. The tables for each pairing put a pairing's two builds together, so read the rows, and run the trial more than once before concluding anything: two builds of the same item by the same model differ.
 
-`test/pairings/trial.mjs` holds the trial and `test/pairings/sessions.mjs` starts the sessions. `test/pairings/trial.test.ts` runs the trial with the tools, the sandbox and `hum metrics` replaced by fakes.
+`test/pairings/trial.mjs` holds the trial and `test/pairings/sessions.mjs` starts the sessions. `test/pairings/trial.test.ts` runs the trial with the tools, the sandbox and `hum metrics` replaced by fakes, and `test/pairings/sessions.test.ts` starts the sessions with a fake in place of each tool.
 
 ### Results
 
