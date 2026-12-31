@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 import { answerLine, handCheckout, ITEM, standing, wrongInVerdicts } from "./by-hand.mjs";
 import { LAUNCH_CASES, launchFolder, loadAgents, measured, TOOL_IDS } from "./launcher.mjs";
 import { PLANNING_CASES } from "./planning.mjs";
-import { openSandbox, planTrials, readModels, readSandbox } from "./trial.mjs";
+import { openSandbox, planTrials, readModels, readSandbox, SESSION_GRACE_MS } from "./trial.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const plugin = join(root, "plugin");
@@ -41,9 +41,6 @@ const PLANNING_TIMEOUT_MS = 10 * 60 * 1000;
 // A build goes on through its review and its QA pass, each a run of its own.
 const BUILD_TIMEOUT_MS = 50 * 60 * 1000;
 const POLL_MS = 5000;
-// How long a session that was told to stop, and what it started, may take before they are killed. A
-// `hum` the session was running gives the tool it started five seconds, and has to outlive it.
-const GRACE_MS = 15_000;
 // Only the CLI prints a skill's marker; finding it in a tool's output proves the skill ran the
 // bundled CLI. Each skill runs in an empty folder, where Hum has no project to open.
 const SKILLS = [
@@ -106,7 +103,7 @@ async function run(command, commandArgs, { timeoutMs = TIMEOUT_MS, stopWhen, cwd
       env,
       cwd,
       timeoutMs,
-      graceMs: GRACE_MS,
+      graceMs: SESSION_GRACE_MS,
       stop: stop.signal,
     });
     const notes = [ended.timedOut ? "[timed out]" : "", ended.stopped ? "[stopped]" : "", ended.unstarted ?? ""];

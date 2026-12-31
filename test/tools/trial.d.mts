@@ -11,6 +11,7 @@ export interface Trial {
 }
 
 export type Tool = "claude" | "codex" | "opencode";
+export const SESSION_GRACE_MS: number;
 export const TOOL_IDS: Record<Tool, "claude-code" | "codex" | "opencode">;
 export const REVIEWERS: Record<Tool, Tool>;
 

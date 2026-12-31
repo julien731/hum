@@ -26,6 +26,9 @@ const FEATURE = "pantry-totals";
 const KEY = "PT";
 const MADE_UP_REPOSITORY = "example-org/pantry";
 const TOOL_NAMES = { claude: "Claude Code", codex: "Codex CLI", opencode: "OpenCode" };
+// How long a session that was told to stop, and what it started, may take before they are killed. A
+// `hum` the session was running gives the tool it started five seconds, and has to outlive it.
+export const SESSION_GRACE_MS = 15_000;
 /** How `hum/config.yaml` names each tool. */
 export const TOOL_IDS = { claude: "claude-code", codex: "codex", opencode: "opencode" };
 /** The tool that reviews what each tool built, as Hum chooses it when the project doesn't say. */

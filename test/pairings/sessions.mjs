@@ -9,14 +9,11 @@
 import { cpSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { SESSION_GRACE_MS } from "../tools/trial.mjs";
 
 // A tool started from inside another tool's session inherits that session's variables, and `hum item`
 // would take the session for the outer tool's. So each tool starts without any of them.
 const SESSION_VARIABLES = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"];
-
-// How long a session that was told to stop, and what it started, may take before they are killed. A
-// `hum` the session was running gives the tool it started five seconds, and has to outlive it.
-const GRACE_MS = 15_000;
 
 /** How each tool is asked for the build skill. */
 const SKILL = {
@@ -41,7 +38,7 @@ export function buildSessions({ plugin, temp, runToEnd }) {
   async function run(command, args, { cwd = process.cwd(), env, timeoutMs }) {
     const clean = { ...env };
     for (const name of SESSION_VARIABLES) delete clean[name];
-    const ended = await runToEnd({ command, args, env: clean, cwd, timeoutMs, graceMs: GRACE_MS });
+    const ended = await runToEnd({ command, args, env: clean, cwd, timeoutMs, graceMs: SESSION_GRACE_MS });
     const stderr = [ended.stderr, ended.timedOut ? "[timed out]" : "", ended.unstarted ?? ""]
       .filter((part) => part !== "")
       .join("\n");
